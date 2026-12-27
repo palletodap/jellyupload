@@ -4,7 +4,7 @@ From an empty PC to your first ripped DVD, step by step. You do not need to know
 
 The ready-made USB stick installs both Debian and JellyUpload and asks only three questions. If you would rather install Debian yourself, see [the manual way](#the-manual-way).
 
-> **Not ready yet:** the USB image is still being tested and cannot be downloaded. Until then, use [the manual way](#the-manual-way).
+> **Test version:** the USB image can be downloaded, but has not been tested from start to finish yet. If it gives you trouble, use [the manual way](#the-manual-way).
 
 **Contents:** [What you need](#what-you-need) · [1. Make the USB stick](#1-make-the-usb-stick) · [2. Start the PC from the stick](#2-start-the-pc-from-the-stick) · [3. Answer three questions](#3-answer-three-questions) · [4. Set it up](#4-set-it-up) · [5. Rip your first DVD](#5-rip-your-first-dvd) · [Connect with SSH](#connect-with-ssh) · [Later](#later) · [The manual way](#the-manual-way) · [Problems](#problems)
 
@@ -21,7 +21,7 @@ The ready-made USB stick installs both Debian and JellyUpload and asks only thre
 
 On your normal computer:
 
-1. Download `jellyupload-usb.iso` from the [latest release](https://github.com/palletodap/jellyupload/releases/latest). It is about 760 MB.
+1. Download `jellyupload-usb.iso` from the newest release under [Releases](https://github.com/palletodap/jellyupload/releases). It is about 760 MB.
 2. Download and open [balenaEtcher](https://etcher.balena.io).
 3. Choose **Flash from file** and pick the file.
 4. Choose **Select target** and pick your USB stick. Check that it really is the stick.
