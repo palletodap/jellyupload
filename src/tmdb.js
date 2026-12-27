@@ -24,7 +24,7 @@ export class Tmdb {
     const original = r.original_title ?? r.original_name;
     const local = r.title ?? r.name;
     return {
-      type, tmdb: r.id, original,
+      type, tmdb: r.id, original, originalLang: r.original_language ?? null,
       title: this.originalLanguages.includes(r.original_language) ? original : local,
       year: Number((r.release_date ?? r.first_air_date ?? '').slice(0, 4)) || null,
       poster: r.poster_path ?? null,
@@ -72,15 +72,18 @@ export class Tmdb {
     return { candidates, certain, match: best ? await this.details(type, best.tmdb) : null };
   }
 
-  async episodeTitle(id, season, episode) {
+  async season(id, season) {
     const key = `${id}/${season}`;
     if (!this.seasons.has(key)) {
-      const p = this.get(`/tv/${Number(id)}/season/${season}`);
+      const p = this.get(`/tv/${Number(id)}/season/${Number(season)}`);
       this.seasons.set(key, p);
       p.catch(() => this.seasons.delete(key));
     }
     const data = await this.seasons.get(key);
-    const name = data?.episodes?.find((e) => e.episode_number === episode)?.name;
+    return (data?.episodes ?? []).map((e) => ({ number: e.episode_number, name: e.name ?? '', minutes: e.runtime ?? null }));
+  }
+  async episodeTitle(id, season, episode) {
+    const name = (await this.season(id, season)).find((e) => e.number === episode)?.name;
     return name && !/^(episode|afsnit) \d+$/i.test(name) ? name : null;
   }
 }

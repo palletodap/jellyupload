@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
+import { createApp } from '../src/server.js';
+import { parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
+import { mockTmdb } from './mock-tmdb.js';
+
+test('discnavne', () => {
+  assert.deepEqual(parseLabel('THE_BEAR_S2_D1'), { title: 'The Bear', season: 2, disc: 1 });
+  assert.deepEqual(parseLabel('THE_BEAR_S2D3'), { title: 'The Bear', season: 2, disc: 3 });
+  assert.deepEqual(parseLabel('BLUE_MOUNTAIN_STATE_SEASON_1_DISC_2'), { title: 'Blue Mountain State', season: 1, disc: 2 });
+  assert.deepEqual(parseLabel('101_DALMATIANS'), { title: '101 Dalmatians', season: null, disc: null });
+  assert.equal(parseLabel('DVD_VIDEO').title, '');
+  assert.equal(parseLabel('8_MILE_16X9').title, '8 Mile');
+});
+test('valg af titler', () => {
+  const t = [130, 22, 23, 21, 22, 44].map((m, index) => ({ index, seconds: m * 60 }));
+  assert.deepEqual(pickTitles(t, 'tv'), [1, 2, 3, 4]);
+  assert.deepEqual(pickTitles(t, 'movie'), [0]);
+});
+test('MakeMKV-linjer med komma og citationstegn', () => {
+  assert.deepEqual(parseLine('MSG:5,0,1,"a, \\"b\\"","%1"'), { kind: 'MSG', fields: ['5', '0', '1', 'a, "b"', '%1'] });
+});
+
+test('disc til færdige afsnit, rettet mens der rippes', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-dvd-'));
+  for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
+  const device = join(root, 'disc');
+  const tmdb = mockTmdb().listen(0, '127.0.0.1');
+  await once(tmdb, 'listening');
+  const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 20, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  settings.update(settings.merge({ storage: 'local', moviesDir: join(root, 'film'), showsDir: join(root, 'serier'), tmdbKey: 'k', dvdDevice: device }));
+  queue.applySettings();
+  const until = async (check) => { for (let i = 0; i < 400; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`Ventede for længe: ${JSON.stringify([drive.state, queue.state()])}`); };
+  const insert = async (label) => {
+    const image = Buffer.alloc(34816);
+    image.write('\x01CD001', 32768, 'latin1');
+    image.write(label.padEnd(32), 32768 + 40, 'latin1');
+    await fs.writeFile(device, image);
+  };
+  const items = () => [...queue.items.values()];
+
+  await insert('THE_BEAR_S2_D1');
+  assert.equal(await readLabel(device), 'THE_BEAR_S2_D1');
+  await until(() => items().length === 4 && items()[0].dest);
+  assert.deepEqual(items().map((i) => [i.selected, i.season, i.episode]), [[true, 2, 1], [true, 2, 2], [true, 2, 3], [false, null, null]]);
+  const group = [...queue.groups.values()][0];
+  assert.equal(group.auto, false);
+  assert.equal((await queue.tmdb.season(136315, 2))[2].name, 'Sundae');
+
+  await drive.start(group.id, { auto: true });
+  assert.throws(() => drive.start(group.id, {}), /optaget/);
+  assert.equal(items().length, 3);
+  await assert.rejects(queue.approve(group.id), /Vent/);
+  await queue.editGroup(group.id, { season: '2', firstEpisode: '2' });
+  await until(() => items().every((i) => i.status === 'done'));
+  const season = join(root, 'serier/The Bear (2022) [tmdbid-136315]/Season 02');
+  assert.deepEqual((await fs.readdir(season)).sort(), ['The Bear (2022) S02E02 - Pasta.mkv', 'The Bear (2022) S02E03 - Sundae.mkv', 'The Bear (2022) S02E04 - Honeydew.mkv']);
+  assert.equal(await fs.readFile(join(season, 'The Bear (2022) S02E03 - Sundae.mkv'), 'utf8'), 'rip 1');
+
+  // Disc 2: startafsnittet er ukendt og skal udfyldes. Tages discen ud, forsvinder forslaget.
+  await insert('THE_BEAR_S2_D2');
+  await until(() => items().filter((i) => i.rip === 'pending').length === 4);
+  assert.equal(items().find((i) => i.selected && i.rip === 'pending').episode, null);
+  await fs.rm(device);
+  await until(() => !items().some((i) => i.rip === 'pending') && drive.state.status === 'none');
+
+  // Afbryd midt i en rip.
+  await insert('THE_BEAR_S2_D1');
+  await until(() => drive.state.status === 'ready' && items().some((i) => i.rip === 'pending'));
+  const again = [...queue.groups.values()].find((g) => g.disc && queue.itemsOf(g, 'review').length);
+  await drive.start(again.id, { auto: false });
+  await until(() => items().some((i) => i.rip === 'ripping'));
+  await queue.removeGroup(again.id);
+  await until(() => drive.state.status === 'finished');
+  assert.deepEqual(await fs.readdir(queue.stage), []);
+});

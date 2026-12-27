@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { kindOf, normalize, parse } from './parse.js';
 import { clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
+import { pickTitles } from './dvd.js';
 import { createTarget, sendFile } from './target.js';
 import { Tmdb } from './tmdb.js';
 import { readJson, writeJson } from './settings.js';
@@ -23,10 +24,13 @@ export class Queue {
     mkdirSync(this.stage, { recursive: true });
     const saved = readJson(this.stateFile, { items: [], groups: [] });
     this.items = new Map(saved.items.map((i) => [i.id, { ...i, status: i.status === 'sending' ? 'queued' : i.status, nextTry: 0 }]));
+    // En rip kan ikke genoptages; discen læses igen efter genstart.
+    for (const i of this.items.values()) if (i.rip && i.rip !== 'done') this.items.delete(i.id);
     this.groups = new Map(saved.groups.map((g) => [g.id, { ...g, searching: false }]));
     this.needScan = saved.needScan ?? false;
     this.receiving = new Set();
     this.applySettings();
+    this.prune();
     this.saver = setInterval(() => this.dirty && this.save(), 2000);
     this.timer = setInterval(() => this.kick(), Math.min(1000, retryMs));
     this.saver.unref(); this.timer.unref();
@@ -71,7 +75,7 @@ export class Queue {
     if (known && known.status !== 'done') return known;
 
     const disk = await fs.statfs(this.stage);
-    const promised = [...this.items.values()].reduce((sum, i) => sum + (i.status === 'done' ? 0 : i.size - i.received), 0);
+    const promised = [...this.items.values()].reduce((sum, i) => sum + (i.status === 'done' || i.rip === 'pending' || i.rip === 'failed' ? 0 : i.size - i.received), 0);
     if (disk.bavail * disk.bsize - promised - RESERVE < size) throw new HttpError(507, 'Ikke plads nok i mellemlageret');
     await fs.writeFile(join(this.stage, id), '');
     if (this.items.has(id) && this.items.get(id).status !== 'done') return this.items.get(id);
@@ -97,6 +101,7 @@ export class Queue {
 
   async receive(id, offset, stream) {
     const item = this.item(id);
+    if (item.rip) throw new HttpError(409, 'Filen kommer fra dvd-drevet');
     if (this.receiving.has(id)) throw new HttpError(423, 'Filen modtages allerede');
     if (offset !== item.received) throw new HttpError(409, 'Forkert position');
     this.receiving.add(id);
@@ -115,6 +120,84 @@ export class Queue {
     }
     if (item.received === item.size) { this.save(); this.kick(); }
     return item;
+  }
+
+  // --- Dvd ---
+  addDisc({ title, season, disc, label, type, titles }) {
+    const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc } };
+    this.groups.set(group.id, group);
+    for (const t of titles) {
+      const id = randomUUID().replaceAll('-', '').slice(0, 24);
+      this.items.set(id, {
+        id, group: group.id, rel: `${label}, titel ${t.index + 1}`, name: 'titel.mkv', kind: 'video', title: t.index, seconds: t.seconds,
+        size: t.bytes, received: 0, sent: 0, status: 'review', rip: 'pending', ripped: 0, selected: false, resolution: null,
+        discTracks: t.tracks, season: null, episode: null, episodeEnd: null, added: Date.now(), attempts: 0, nextTry: 0,
+      });
+    }
+    this.chooseTitles(group);
+    this.identify(group, true);
+  }
+  chooseTitles(group) {
+    const items = this.itemsOf(group).filter((i) => i.rip === 'pending');
+    const picked = pickTitles(items.map((i) => ({ index: i.title, seconds: i.seconds })), group.type);
+    for (const i of items) i.selected = picked.includes(i.title);
+    this.numberEpisodes(group, group.disc.season ?? 1, group.disc.number > 1 ? null : 1);
+  }
+  // Fortløbende afsnit. Er starten ukendt (disc 2 og frem), skal den udfyldes, så intet får forkert nummer.
+  numberEpisodes(group, season, first) {
+    let next = first;
+    for (const i of this.itemsOf(group, 'review')) {
+      const on = group.type === 'tv' && (i.rip !== 'pending' || i.selected);
+      i.season = on ? season : null;
+      i.episode = i.episodeEnd = on && next !== null ? next++ : null;
+    }
+  }
+  dropDisc() {
+    for (const i of this.items.values()) if (i.rip === 'pending') this.items.delete(i.id);
+    this.prune();
+  }
+  async startRip(groupId, { auto }) {
+    const group = this.group(groupId);
+    const pending = this.itemsOf(group).filter((i) => i.rip === 'pending');
+    const items = pending.filter((i) => i.selected);
+    if (!items.length) throw new HttpError(400, 'Vælg mindst én titel på discen');
+    const disk = await fs.statfs(this.stage);
+    const promised = [...this.items.values()].reduce((sum, i) => sum + (i.rip || i.status === 'done' ? 0 : i.size - i.received), 0);
+    if (disk.bavail * disk.bsize - promised - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Ikke plads nok til at rippe discen');
+    for (const i of pending) if (i.selected) i.rip = 'waiting'; else this.items.delete(i.id);
+    group.auto = Boolean(auto);
+    this.save();
+    return items;
+  }
+  async ripDone(item, file) {
+    if (!this.items.has(item.id)) return;
+    await fs.rename(file, this.stagePath(item));
+    const { size } = await fs.stat(this.stagePath(item));
+    Object.assign(item, { rip: 'done', ripped: 1, phase: null, size, received: size });
+    this.save();
+  }
+  async autoApprove() {
+    if (this.approving) return;
+    this.approving = true;
+    try {
+      for (const group of [...this.groups.values()]) {
+        if (!group.disc || !group.auto || !group.match || group.nextAuto > Date.now()) continue;
+        const items = this.itemsOf(group, 'review');
+        if (!items.length || items.some((i) => i.rip !== 'done')) continue;
+        try { await this.approve(group.id); group.error = null; } catch (e) {
+          group.error = e.message;
+          if (e.status === 502) group.nextAuto = Date.now() + 30000; // serveren svarer ikke lige nu
+          else group.auto = false; // brugeren skal rette noget
+        }
+      }
+    } finally { this.approving = false; }
+  }
+  async editGroup(id, input) {
+    const group = this.group(id);
+    if ('auto' in input) group.auto = Boolean(input.auto);
+    if ('firstEpisode' in input) this.numberEpisodes(group, integer(input.season) ?? 1, integer(input.firstEpisode));
+    await this.refresh(group);
+    this.save();
   }
 
   // --- Titel og sti ---
@@ -188,7 +271,9 @@ export class Queue {
     const match = tmdb ? await this.tmdb.details(type, tmdb)
       : { type, title: clean(String(title ?? '').trim()), year: integer(year) || null, tmdb: null, imdb: null };
     if (!tmdb && !String(title ?? '').trim()) throw new HttpError(400, 'Skriv en titel');
+    const changed = group.type !== type;
     Object.assign(group, { type, match, certain: true, error: null });
+    if (group.disc && changed) this.chooseTitles(group);
     await this.refresh(group);
     this.save();
   }
@@ -197,6 +282,7 @@ export class Queue {
     if (item.status !== 'review') throw new HttpError(409, 'Filen er allerede godkendt');
     for (const key of ['season', 'episode', 'episodeEnd']) if (key in input) item[key] = integer(input[key]);
     if (!(item.episodeEnd > item.episode)) item.episodeEnd = item.episode;
+    if ('selected' in input && item.rip === 'pending') item.selected = Boolean(input.selected);
     if ('lang' in input) item.lang = /^[a-z]{2,3}$/.test(input.lang) ? input.lang : null;
     await this.refresh(this.group(item.group));
     this.save();
@@ -207,7 +293,11 @@ export class Queue {
     if (!this.settings.ready) throw new HttpError(400, 'Udfyld forbindelse og mapper under Indstillinger først');
     if (!group.match) throw new HttpError(400, 'Vælg en titel først');
     const items = this.itemsOf(group, 'review');
+    if (items.some((i) => i.rip && i.rip !== 'done')) throw new HttpError(409, 'Vent, til discen er rippet, eller fjern de titler, der fejlede');
+    const turn = group.turn;
     const paths = await this.plan(group, items, true);
+    // Blev titlen eller et afsnit rettet imens, må den gamle sti ikke bruges.
+    if (turn !== group.turn) return this.approve(id);
     if (paths.includes(null)) throw new HttpError(400, 'Udfyld sæson og afsnit for alle filer');
     const taken = new Set([...this.items.values()].filter((i) => !['review', 'done'].includes(i.status)).map((i) => i.dest));
     for (const p of paths) {
@@ -232,6 +322,7 @@ export class Queue {
   async remove(id) {
     const item = this.item(id);
     this.items.delete(id);
+    this.onRemove?.(item);
     if (this.active === item) { this.abort.abort(new Error('Annulleret')); await this.working; }
     await fs.rm(this.stagePath(item), { force: true });
     if (item.part && item.status !== 'done') this.target.remove(item.part).catch(() => {});
@@ -249,7 +340,9 @@ export class Queue {
 
   // --- Afsendelse ---
   kick() {
-    if (this.working || this.closed) return;
+    if (this.closed) return;
+    this.autoApprove();
+    if (this.working) return;
     const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now());
     const work = next ? this.send(next) : this.needScan && ![...this.items.values()].some((i) => i.status === 'queued') ? this.scan() : null;
     if (!work) return;
@@ -312,7 +405,7 @@ export class Queue {
   state() {
     return {
       ready: this.settings.ready, tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null,
-      groups: [...this.groups.values()].map(({ turn, key, ...g }) => g),
+      groups: [...this.groups.values()].map(({ turn, key, nextAuto, ...g }) => g),
       items: [...this.items.values()].map(({ part, ...i }) => i),
     };
   }

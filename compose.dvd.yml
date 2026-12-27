@@ -1,0 +1,9 @@
+# Tilføjer rip af dvd. Bygger MakeMKV med; ved at bruge filen accepterer du MakeMKV's licens (makemkv.com).
+services:
+  jellyupload:
+    build:
+      args:
+        MAKEMKV_ACCEPT_EULA: "yes"
+    devices:
+      - ${DVD_DEVICE:-/dev/sr0}:/dev/sr0
+      - ${DVD_SG:?Kør kommandoen i README for at finde drevets sg-enhed}:${DVD_SG}

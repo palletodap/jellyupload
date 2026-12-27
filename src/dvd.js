@@ -1,0 +1,247 @@
+// Dvd-drevet: opdager discs, læser titler og ripper med MakeMKV. Uploaden klares af køen.
+import { constants, promises as fs } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { applyTracks, language, languageList } from './tracks.js';
+
+const MIN_SECONDS = 600; // kortere titler er menuer og trailere
+const NO_MEDIA = new Set(['ENOMEDIUM', 'EIO', 'EMEDIUMTYPE', 'ENXIO', 'EBUSY', 'EAGAIN']);
+const GENERIC = /^(dvd ?(video|volume|rom)?( ?\d+)?|logical volume id|undefined|untitled|disc ?\d*|disk ?\d*|new|cdrom|video ts)$/i;
+
+// null: ingen disc. Ellers discens navn, som kan være tomt.
+export async function readLabel(device) {
+  // O_NONBLOCK gør, at en åben skuffe ikke trækkes ind, hver gang vi kigger.
+  const file = await fs.open(device, constants.O_RDONLY | constants.O_NONBLOCK).catch((e) => {
+    if (NO_MEDIA.has(e.code) || e.errno === -123) return null;
+    throw e;
+  });
+  if (!file) return null;
+  try {
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(2048), 0, 2048, 32768);
+    if (!bytesRead) return null;
+    return buffer.toString('latin1', 1, 6) === 'CD001' ? buffer.toString('latin1', 40, 72).replace(/\0/g, '').trim() : '';
+  } catch (e) {
+    if (NO_MEDIA.has(e.code) || e.errno === -123) return null;
+    throw e;
+  } finally { await file.close(); }
+}
+
+export function parseLabel(label) {
+  let text = label.replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const take = (pattern) => {
+    const m = pattern.exec(text);
+    if (!m) return null;
+    text = (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim();
+    return Number(m[1]);
+  };
+  const season = take(/\b(?:season|sæson|series|s) ?(\d{1,2})(?!\d)/i);
+  const disc = take(/\b(?:disc|disk|dvd|d) ?(\d{1,2})\b/i) ?? (season !== null ? take(/d(?:isc)? ?(\d{1,2})\b/i) : null);
+  text = text.replace(/\b(16x9|4x3|pal|ntsc|ws|nordic|scandinavian|dk|r2)\b/gi, '').replace(/\s+/g, ' ').trim();
+  if (GENERIC.test(text)) text = '';
+  if (text === text.toUpperCase()) text = text.toLowerCase().replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase());
+  return { title: text, season, disc };
+}
+
+// Afsnit: den største gruppe titler med nogenlunde samme længde. Film: den længste.
+export function pickTitles(titles, type) {
+  if (!titles.length) return [];
+  if (type === 'movie') return [titles.reduce((a, b) => (b.seconds > a.seconds ? b : a)).index];
+  const groups = titles.map((t) => titles.filter((o) => Math.abs(o.seconds - t.seconds) <= t.seconds * 0.2));
+  return groups.reduce((a, b) => (b.length > a.length ? b : a)).map((t) => t.index);
+}
+export const looksLikeSeries = (titles, season) => season !== null || pickTitles(titles, 'tv').length >= 3;
+
+const unquote = (s) => s.replace(/^"|"$/g, '').replace(/\\(["\\])/g, '$1');
+export function parseLine(line) {
+  const at = line.indexOf(':');
+  const fields = (line.slice(at + 1).match(/"(?:\\.|[^"\\])*"|[^,]+/g) ?? []).map(unquote);
+  return { kind: line.slice(0, at), fields };
+}
+const seconds = (text) => text.split(':').reduce((sum, n) => sum * 60 + Number(n), 0);
+
+export class MakeMkv {
+  constructor({ dataDir, command = 'makemkvcon' }) { this.command = command; this.home = join(dataDir, 'makemkv'); }
+
+  run(args, { onLine, signal, key }) {
+    const dir = join(this.home, '.MakeMKV');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'settings.conf'), [key && `app_Key = "${key}"`, 'app_DefaultSelectionString = "+sel:all"', ''].filter((l) => l !== '').join('\n') + '\n', { mode: 0o600 });
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.command, ['-r', '--messages=-stdout', '--progress=-same', `--minlength=${MIN_SECONDS}`, ...args],
+        { env: { ...process.env, HOME: this.home }, stdio: ['ignore', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });
+      let rest = '';
+      let message = '';
+      child.stdout.setEncoding('utf8').on('data', (data) => {
+        const lines = (rest + data).split(/\r?\n/);
+        rest = lines.pop();
+        for (const text of lines) {
+          const line = parseLine(text);
+          if (line.kind === 'MSG') message = line.fields[3] ?? message;
+          onLine(line);
+        }
+      });
+      child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error('MakeMKV er ikke installeret. Se README under "Rip af dvd"') : e));
+      child.on('close', (code) => resolve({ code, message }));
+    });
+  }
+
+  async titles(source, options) {
+    const found = new Map();
+    let name = '';
+    const streams = new Map();
+    const { message } = await this.run(['info', source], { ...options, onLine: ({ kind, fields }) => {
+      if (kind === 'SINFO') { // titel, spor, attribut, kode, værdi. 1: type, 3: sprog, 14: kanaler
+        const key = `${fields[0]}/${fields[1]}`;
+        streams.set(key, { ...streams.get(key), title: Number(fields[0]), [fields[2]]: fields[4], [`code${fields[2]}`]: fields[3] });
+      }
+      if (kind === 'CINFO' && (fields[0] === '32' || (fields[0] === '2' && !name))) name = fields[2] ?? '';
+      if (kind !== 'TINFO') return;
+      const index = Number(fields[0]);
+      const title = found.get(index) ?? { index, seconds: 0, bytes: 0 };
+      if (fields[1] === '9') title.seconds = seconds(fields[3]);
+      if (fields[1] === '11') title.bytes = Number(fields[3]);
+      found.set(index, title);
+    } });
+    if (!found.size) throw new Error(message ? `MakeMKV: ${message}` : 'Der blev ikke fundet film på discen');
+    const list = (title, code) => [...streams.values()].filter((s) => s.title === title && s.code1 === code).map((s) => ({ lang: language(s[3]), channels: Number(s[14]) || null }));
+    return { name, titles: [...found.values()].map((t) => ({ ...t, tracks: { audio: list(t.index, '6202'), subs: list(t.index, '6203') } })) };
+  }
+
+  async rip(source, index, dir, options) {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.mkdir(dir, { recursive: true });
+    const { onProgress, ...rest } = options;
+    const { message } = await this.run(['--noscan', 'mkv', source, String(index), dir], { ...rest, onLine: ({ kind, fields }) => {
+      if (kind === 'PRGV') onProgress(Number(fields[1]) / Number(fields[2]));
+      // 5004: "N titles saved, M failed". MakeMKV kan slutte med kode 0, selvom noget fejlede.
+      if (kind === 'MSG' && fields[0] === '5004' && Number(fields[6]) > 0) this.failed = true;
+    } });
+    const failed = this.failed;
+    this.failed = false;
+    const files = (await fs.readdir(dir)).filter((n) => n.endsWith('.mkv'));
+    if (failed || files.length !== 1) throw new Error(message ? `MakeMKV: ${message}` : 'Rip fejlede');
+    return join(dir, files[0]);
+  }
+}
+
+export class Drive {
+  constructor({ dataDir, settings, queue, command, pollMs = 3000 }) {
+    Object.assign(this, { settings, queue, dataDir });
+    this.makemkv = new MakeMkv({ dataDir, command });
+    this.state = { status: 'none' };
+    this.timer = setInterval(() => this.poll(), pollMs);
+    this.timer.unref();
+    queue.onRemove = (item) => this.removed(item);
+  }
+  get device() { return this.settings.values.dvdDevice; }
+  get source() { return `${this.device.startsWith('/dev/') ? 'dev' : 'iso'}:${this.device}`; }
+  get options() { return { key: this.settings.values.makemkvKey, signal: this.abort.signal }; }
+  set(status, extra = {}) { this.state = { status, label: this.label, ...extra }; }
+
+  poll() {
+    if (this.busy || this.closed) return this.busy;
+    const busy = this.busy = this.check().catch((e) => this.set('error', { error: e.message })).finally(() => { if (this.busy === busy) this.busy = null; });
+    return this.busy;
+  }
+  async check() {
+    let label;
+    try { label = this.device ? await readLabel(this.device) : null; } catch (e) {
+      if (e.code !== 'ENOENT') throw new Error(e.code === 'EACCES' || e.code === 'EPERM' ? `Ingen adgang til ${this.device}` : e.message);
+      label = undefined;
+    }
+    if (label === null || label === undefined) {
+      if (this.label !== null && this.label !== undefined) this.queue.dropDisc();
+      this.label = null;
+      return this.set(label === undefined || !this.device ? 'none' : 'empty');
+    }
+    if (label === this.label) return; // samme disc som sidst
+    this.queue.dropDisc();
+    this.label = label;
+    await this.scan();
+  }
+
+  async scan() {
+    this.set('scanning');
+    this.abort = new AbortController();
+    const { name, titles } = await this.makemkv.titles(this.source, this.options);
+    const parsed = parseLabel(this.label || name);
+    this.label ||= '';
+    this.set('ready');
+    this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles });
+  }
+  async rescan() {
+    await (['scanning', 'ripping'].includes(this.state.status) ? null : this.busy); // et rutinetjek er hurtigt overstået
+    if (this.busy) return;
+    this.queue.dropDisc();
+    this.label = null;
+    this.poll();
+  }
+
+  start(groupId, input) {
+    if (this.starting || this.state.status !== 'ready') throw Object.assign(new Error('Drevet er optaget. Prøv igen om lidt'), { status: 409 });
+    this.starting = true;
+    // Et rutinetjek af drevet kan være i gang; vent på det i stedet for at afvise brugeren.
+    const run = Promise.resolve(this.busy).then(() => this.queue.startRip(groupId, input)).finally(() => { this.starting = false; }).then((items) => { started(); return this.rip(items); });
+    let started;
+    const begun = new Promise((resolve, reject) => { started = resolve; run.catch(reject); });
+    const busy = this.busy = run.catch(() => {}).finally(() => { if (this.busy === busy) this.busy = null; });
+    return begun;
+  }
+  async rip(items) {
+    this.set('ripping');
+    let saved = 0;
+    for (const item of items) {
+      if (item.rip !== 'waiting') continue; // fjernet imens
+      this.current = item;
+      this.abort = new AbortController();
+      item.rip = 'ripping';
+      const dir = join(this.queue.stage, `rip-${item.id}`);
+      try {
+        const file = await this.makemkv.rip(this.source, item.title, dir, { ...this.options, onProgress: (p) => { item.ripped = p; } });
+        await this.queue.ripDone(item, await this.sortTracks(item, file, dir));
+        saved++;
+      } catch (e) {
+        if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', error: e.name === 'AbortError' ? 'Afbrudt' : e.message });
+      } finally {
+        this.current = null;
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    }
+    if (saved === items.length && this.device.startsWith('/dev/')) spawn('eject', [this.device], { stdio: 'ignore' }).on('error', () => {});
+    this.set('finished', { ok: saved === items.length });
+  }
+  // Går sporvalget galt, beholdes den fulde rip med alle spor.
+  async sortTracks(item, file, dir) {
+    const v = this.settings.values;
+    item.phase = 'tracks';
+    const output = join(dir, 'valgt.mkv');
+    try {
+      const original = this.queue.groups.get(item.group)?.match?.originalLang ?? null;
+      item.tracks = await applyTracks(file, output, { audioLangs: languageList(v.audioLangs), subLangs: languageList(v.subLangs), others: v.otherLangs, subsOn: v.subsOn, original }, this.abort.signal);
+      return output;
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      item.trackNote = `Lyd og undertekster blev ikke sorteret: ${e.message}`;
+      return file;
+    }
+  }
+  removed(item) {
+    if (!item.rip || item.rip === 'done') return;
+    item.rip = 'removed';
+    if (this.current === item) this.abort.abort();
+  }
+
+  async test(draft) {
+    const problem = await readLabel(draft.dvdDevice).then(() => null, (e) => (e.code === 'ENOENT' ? 'Drevet blev ikke fundet' : e.message));
+    if (problem) throw new Error(`${draft.dvdDevice}: ${problem}`);
+    await this.makemkv.run([], { key: draft.makemkvKey, onLine() {} });
+    return 'Drevet og MakeMKV er klar';
+  }
+  async close() {
+    this.closed = true;
+    clearInterval(this.timer);
+    this.abort?.abort();
+    await this.busy;
+  }
+}

@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { spawn } from 'node:child_process';
 import { Settings } from './settings.js';
 import { HttpError, Queue, jellyfin } from './queue.js';
+import { Drive } from './dvd.js';
 import { createTarget } from './target.js';
 import { Tmdb } from './tmdb.js';
 
@@ -24,9 +26,10 @@ async function json(req) {
   try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Ugyldig JSON'); }
 }
 
-export function createApp({ dataDir, tmdbBase, retryMs }) {
+export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
   const settings = new Settings(join(dataDir, 'settings.json'));
   const queue = new Queue({ dataDir, settings, tmdbBase, retryMs });
+  const drive = new Drive({ dataDir, settings, queue, command: makemkv, pollMs });
 
   async function withTarget(draft, work) {
     const target = createTarget(draft);
@@ -48,11 +51,26 @@ export function createApp({ dataDir, tmdbBase, retryMs }) {
       await new Tmdb({ key: draft.tmdbKey, language: draft.language, ...(tmdbBase && { base: tmdbBase }) }).get('/configuration');
       return 'TMDB-nøglen virker';
     },
+    async dvd(draft) { return drive.test(draft); },
     async jellyfin(draft) {
       const info = await (await jellyfin(draft, '/System/Info')).json();
       return `Forbundet til ${info.ServerName ?? 'Jellyfin'} ${info.Version ?? ''}`.trim();
     },
   };
+
+  // Kort klip i et format, browseren kan afspille, så man kan se, hvilket afsnit det er.
+  function clip(id, at, res) {
+    const item = queue.item(id);
+    if (item.received !== item.size || item.status === 'done') throw new HttpError(409, 'Filen er ikke klar til afspilning');
+    const args = ['-v', 'error', '-ss', String(Math.max(0, Math.trunc(at) || 0)), '-i', queue.stagePath(item), '-t', '60', '-map', '0:v:0', '-map', '0:a:0?', '-sn',
+      '-vf', 'yadif=deint=interlaced,scale=640:-2,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-ac', '2',
+      '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1'];
+    const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'inherit'] });
+    child.on('error', () => { if (!res.headersSent) res.statusCode = 501; res.end(); });
+    child.on('spawn', () => { res.setHeader('content-type', 'video/mp4'); child.stdout.pipe(res); });
+    res.on('close', () => child.kill('SIGKILL'));
+    return res;
+  }
 
   const login = (req, res) => {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
@@ -82,16 +100,21 @@ export function createApp({ dataDir, tmdbBase, retryMs }) {
 
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
-      case 'GET state': return queue.state();
+      case 'GET state': return { ...queue.state(), drive: drive.state };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
       case 'PUT items/:id/data': return { received: (await queue.receive(id, Number(url.searchParams.get('offset')), req)).received };
+      case 'GET items/:id/clip': return clip(id, Number(url.searchParams.get('at')), res);
+      case 'GET groups/:id/season': { const { match } = queue.group(id); return match?.tmdb && match.type === 'tv' ? queue.tmdb.season(match.tmdb, url.searchParams.get('n')) : []; }
       case 'PATCH items/:id': return queue.editItem(id, await json(req));
       case 'DELETE items/:id': return queue.remove(id);
       case 'POST items/:id/retry': return queue.retry(id, false);
       case 'POST items/:id/overwrite': return queue.retry(id, true);
       case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
+      case 'PATCH groups/:id': return queue.editGroup(id, await json(req));
+      case 'POST groups/:id/rip': return drive.start(id, await json(req));
+      case 'POST rescan': return drive.rescan();
       case 'POST groups/:id/approve': return queue.approve(id);
       case 'DELETE groups/:id': return queue.removeGroup(id);
       case 'DELETE done': return queue.clearDone();
@@ -123,7 +146,9 @@ export function createApp({ dataDir, tmdbBase, retryMs }) {
     try {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname.startsWith('/api/')) {
-        const body = JSON.stringify((await api(req, res, url)) ?? { ok: true });
+        const result = await api(req, res, url);
+        if (result === res) return;
+        const body = JSON.stringify(result ?? { ok: true });
         res.setHeader('content-type', 'application/json');
         return res.end(body);
       }
@@ -141,7 +166,7 @@ export function createApp({ dataDir, tmdbBase, retryMs }) {
     }
   });
   server.requestTimeout = 0; // store bidder over langsomt wifi
-  return { server, queue, settings };
+  return { server, queue, settings, drive };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -152,6 +177,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.once(signal, async () => {
       app.server.close();
       app.server.closeAllConnections();
+      await app.drive.close();
       await app.queue.close();
       process.exit(0);
     });

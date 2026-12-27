@@ -27,6 +27,7 @@
     </div>
     <p id="local" aria-live="polite"></p>
   </section>
+  <section id="drive" hidden><p id="drive-text" role="status"></p><button id="rescan" class="plain">Læs discen igen</button></section>
   <section id="review-section" hidden><h2>Tjek og godkend</h2><div id="review"></div></section>
   <section id="transfer-section" hidden>
     <div class="between"><h2>På vej til Jellyfin</h2><button id="clear-done" class="plain">Ryd færdige</button></div>
@@ -35,6 +36,7 @@
   </section>
 </main>
 <main id="settings" hidden></main>
+<dialog id="clip" aria-label="Klip"><video id="clip-video" controls autoplay></video><div class="row"><button id="clip-start" class="plain">Fra start</button><button id="clip-later" class="plain">2 minutter frem</button><button id="clip-end" class="plain">Rulletekster</button><button id="clip-close">Luk</button></div></dialog>
 <footer>Titler og plakater kommer fra TMDB. Dette produkt bruger TMDB's API, men er ikke godkendt eller certificeret af TMDB.</footer>
 <script type="module" src="/app.js"></script>
 </body>

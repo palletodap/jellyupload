@@ -31,6 +31,34 @@ Uden Docker (Node.js 22 eller nyere), på port 8080:
 npm ci --omit=dev && npm start
 ```
 
+## Rip af dvd
+
+Sæt drevet til, og find dets sg-enhed (fx `sg1`):
+
+```bash
+ls /sys/block/sr0/device/scsi_generic
+```
+
+Skriv den i en fil ved navn `.env` i mappen (`DVD_SG=/dev/sg1`), og start med dvd-delen slået til:
+
+```bash
+docker compose -f compose.yml -f compose.dvd.yml up -d --build
+```
+
+Første gang bygges MakeMKV med, og du accepterer dermed [MakeMKV's licens](https://www.makemkv.com). Læg nøglen ind under **Indstillinger**, og tryk **Test drev**. Tages usb-drevet ud og sættes i igen, skal kommandoen køres igen; tjek også, om `sg`-nummeret er ændret.
+
+1. Sæt en disc i. Den læses, titlen slås op, og de sandsynlige titler på discen vælges.
+2. Tryk **Rip og upload**, eller rip først og tjek bagefter. Titel, ID, sæson og afsnit kan ændres, mens der rippes.
+3. Discen skubbes ud, når den er færdig.
+
+**Serier:** Discen fortæller ikke, hvilke afsnit den indeholder. Skriv det første afsnit, og nummerér i rækkefølge. Brug **Se klip** på en færdig rip til at tjekke. Passer længden ikke med TMDB, får du en advarsel.
+
+**Lyd og undertekster:** Under Indstillinger vælger du en prioriteret liste for hver, fx dansk og så engelsk. Det første sprog, der findes på discen, bliver standard. Andre sprog kan beholdes eller fjernes; originalsproget og spor uden sprogangivelse beholdes altid.
+
+Uden Docker skal `makemkvcon`, `mkvtoolnix`, `ffmpeg` og `eject` være installeret, og brugeren skal være med i gruppen `cdrom`.
+
+Kopibeskyttede discs må som udgangspunkt ikke omgås i Danmark, heller ikke dem, du selv ejer.
+
 ## Godt at vide
 
 - `data/settings.json` indeholder SFTP-adgangskode og API-nøgler i klartekst, kun læsbar for ejeren. Del den ikke.
@@ -45,5 +73,3 @@ npm ci --omit=dev && npm start
 ```bash
 npm test
 ```
-
-Næste trin er rip fra dvd-drev, koblet på den samme kø.

@@ -1,12 +1,14 @@
 // Tolker filnavne fra release-navne til titel, år, sæson, afsnit og undertekstsprog.
 const VIDEO = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'ts', 'm2ts', 'wmv', 'webm', 'mpg', 'mpeg']);
 const SUBTITLE = new Set(['srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'sup']);
-const LANGS = {
+export const LANGS = {
   da: 'da', dan: 'da', danish: 'da', dansk: 'da', en: 'en', eng: 'en', english: 'en', engelsk: 'en',
   sv: 'sv', swe: 'sv', swedish: 'sv', no: 'no', nor: 'no', nob: 'no', norwegian: 'no',
   fi: 'fi', fin: 'fi', finnish: 'fi', de: 'de', ger: 'de', deu: 'de', german: 'de',
   fr: 'fr', fre: 'fr', fra: 'fr', french: 'fr', es: 'es', spa: 'es', spanish: 'es',
-  it: 'it', ita: 'it', italian: 'it', nl: 'nl', dut: 'nl', dutch: 'nl',
+  it: 'it', ita: 'it', italian: 'it', nl: 'nl', dut: 'nl', nld: 'nl', dutch: 'nl',
+  ja: 'ja', jpn: 'ja', ko: 'ko', kor: 'ko', zh: 'zh', chi: 'zh', zho: 'zh', pl: 'pl', pol: 'pl', pt: 'pt', por: 'pt',
+  ru: 'ru', rus: 'ru', tr: 'tr', tur: 'tr', ar: 'ar', ara: 'ar', isl: 'is', ice: 'is', el: 'el', gre: 'el', ell: 'el', hun: 'hu', cze: 'cs', ces: 'cs',
 };
 const JUNK = /\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|web-?rip|web|hdtv|dvdrip|dvd|remux|x26[45]|h\s?26[45]|hevc|xvid|hdr10?|proper|repack|extended|unrated|directors cut|multi|nordic|complete)\b.*$/i;
 const EPISODE = /(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})((?:[ ._]*-?[ ._]*e\d{1,3}|-\d{1,3}(?![0-9a-z]))*)/i;

@@ -2,6 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { dirname } from 'node:path';
+import { languageList } from './tracks.js';
 
 export function writeJson(file, value) {
   mkdirSync(dirname(file), { recursive: true });
@@ -14,8 +15,10 @@ export const readJson = (file, fallback) => (existsSync(file) ? JSON.parse(readF
 const DEFAULTS = {
   storage: 'sftp', host: '', port: 22, username: '', password: '', privateKey: '', passphrase: '', hostKey: '',
   moviesDir: '', showsDir: '', tmdbKey: '', language: 'da-DK', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
+  dvdDevice: '/dev/sr0', makemkvKey: '',
+  audioLangs: 'da,en', subLangs: 'da,en', otherLangs: 'keep', subsOn: 'auto',
 };
-const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey'];
+const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
 const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);
 
 export class Settings {
@@ -35,6 +38,9 @@ export class Settings {
       if (SECRETS.includes(key) && !input[key]) continue;
       next[key] = key === 'port' ? Number(input[key]) || 22 : String(input[key]).trim();
     }
+    for (const key of ['audioLangs', 'subLangs']) next[key] = languageList(next[key]).join(',');
+    if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('MakeMKV-nøglen indeholder ugyldige tegn');
+    if (next.dvdDevice && !next.dvdDevice.startsWith('/')) throw new Error('Drevet skal angives som fx /dev/sr0');
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
     for (const key of ['moviesDir', 'showsDir']) if (next[key].length > 1) next[key] = next[key].replace(/\/+$/, '');
     for (const key of input.clear ?? []) if (SECRETS.includes(key)) next[key] = '';
