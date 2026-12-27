@@ -386,7 +386,7 @@ function transferRow(item) {
   const type = state.groups.find((g) => g.id === item.group)?.type;
   const until = item.deleteAt && new Date(item.deleteAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const status = {
-    queued: receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : 'Waiting',
+    queued: receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : 'Waiting',
     sending: `Uploading, ${percent}% of ${bytes(item.size)}`,
     conflict: 'The file already exists on the server',
     done: !item.local ? 'Done' : until ? `Done. Local copy is deleted on ${until}` : 'Done. Local copy is kept',
@@ -430,7 +430,7 @@ function render() {
 
   const order = { sending: 0, conflict: 1, queued: 2, done: 3 };
   const moving = state.items.filter((i) => i.status !== 'review').sort((a, b) => order[a.status] - order[b.status] || (b.finished ?? 0) - (a.finished ?? 0));
-  const signature = JSON.stringify(moving);
+  const signature = JSON.stringify([moving, state.drawing]);
   if (signature !== lastTransfers) {
     const focused = document.activeElement.dataset;
     const { act: action, id } = focused ?? {};
@@ -603,7 +603,8 @@ async function showSettings() {
     group(row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
       row('Other languages', choice('otherLangs', { keep: 'Keep', drop: 'Remove, except the original language' })),
       row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })))),
-  pane('jellyfin', 'Jellyfin', 'Optional. Scans the library when an upload has finished. Create the key in Jellyfin under Dashboard, API Keys.',
+  pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when an upload has finished. Create the key in Jellyfin under Dashboard, API Keys.',
+    group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'Turn on trickplay and "Save trickplay images next to media" for the library in Jellyfin.')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
   pane('copies', 'Local copies', 'How long a file stays on this machine after a successful upload. This also applies to copies already here.',
     group(row('Delete the copy', choice('keepDays', { 0: 'Immediately', 1: 'After 1 day', 3: 'After 3 days', 7: 'After 7 days', 14: 'After 14 days', 30: 'After 30 days', forever: 'Never' })))),

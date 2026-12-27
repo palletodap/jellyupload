@@ -116,7 +116,7 @@ class SftpTarget {
 export const createTarget = (settings, onHostKey) => (settings.storage === 'local' ? new LocalTarget() : new SftpTarget(settings, onHostKey));
 
 // Sends a local file from `offset`. Always waits for the oldest block, so gaps can only be in the last window.
-export async function sendFile(target, source, path, { offset, exists, signal, onProgress }) {
+export async function sendFile(target, source, path, { offset, exists, signal, onProgress = () => {} }) {
   const input = await fs.open(source, 'r');
   let output;
   const pending = [];
@@ -133,9 +133,9 @@ export async function sendFile(target, source, path, { offset, exists, signal, o
       write.catch(() => {});
       pending.push(write);
       pos += bytesRead;
-      if (pending.length >= WINDOW) onProgress?.(await pending.shift());
+      if (pending.length >= WINDOW) onProgress(await pending.shift());
     }
-    while (pending.length) onProgress?.(await pending.shift());
+    while (pending.length) onProgress(await pending.shift());
     await output.close();
     output = null;
   } finally {

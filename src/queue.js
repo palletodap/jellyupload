@@ -6,6 +6,7 @@ import { join, posix } from 'node:path';
 import { kindOf, normalize, parse } from './parse.js';
 import { clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
 import { findCopies, pickTitles } from './dvd.js';
+import { makeTrickplay, trickplayDir } from './trickplay.js';
 import { createTarget, sendFile } from './target.js';
 import { Tmdb } from './tmdb.js';
 import { readJson, writeJson } from './settings.js';
@@ -54,6 +55,8 @@ export class Queue {
     clearInterval(this.saver); clearInterval(this.timer);
     this.closed = true;
     this.abort?.abort(new Error('Shutting down'));
+    this.drawing?.abort.abort();
+    await this.drawing?.done;
     this.target.close();
     await this.working;
     this.save();
@@ -64,6 +67,11 @@ export class Queue {
   missing() { throw new HttpError(404, 'No longer in the queue'); }
   itemsOf(group, status) { return [...this.items.values()].filter((i) => i.group === group.id && (!status || i.status === status)); }
   stagePath(item) { return join(this.stage, item.id); }
+  tilesPath(item) { return `${this.stagePath(item)}.trickplay`; }
+  async removeStaged(item) {
+    await fs.rm(this.stagePath(item), { force: true });
+    await fs.rm(this.tilesPath(item), { recursive: true, force: true });
+  }
 
   // --- Receiving from the browser ---
   async add({ path, size, modified }) {
@@ -340,7 +348,8 @@ export class Queue {
     this.items.delete(id);
     this.onRemove?.(item);
     if (this.active === item) { this.abort.abort(new Error('Cancelled')); await this.working; }
-    await fs.rm(this.stagePath(item), { force: true });
+    if (this.drawing?.item === item) { this.drawing.abort.abort(); await this.drawing.done; }
+    await this.removeStaged(item);
     if (item.part && item.status !== 'done') this.target.remove(item.part).catch(() => {});
     this.prune();
   }
@@ -355,7 +364,7 @@ export class Queue {
       if (item.status !== 'done' || !item.local || this.deleteAt(item) > Date.now()) continue;
       item.local = false;
       this.dirty = true;
-      await fs.rm(this.stagePath(item), { force: true }).catch((e) => { item.local = true; console.error(e.message); });
+      await this.removeStaged(item).catch((e) => { item.local = true; console.error(e.message); });
     }
   }
   resend(id) {
@@ -374,13 +383,43 @@ export class Queue {
     this.save();
   }
 
+  // --- Timeline images ---
+  // Made one at a time in the background, as soon as a video is here. The upload of that video waits for them.
+  needsTiles(i) { return this.settings.values.trickplay === 'on' && i.kind === 'video' && i.tiles === undefined && ['review', 'queued'].includes(i.status) && i.received === i.size && (!i.rip || i.rip === 'done'); }
+  draw() {
+    if (this.drawing) return;
+    const waiting = [...this.items.values()].filter((i) => this.needsTiles(i));
+    const item = waiting.find((i) => i.status === 'queued') ?? waiting[0];
+    if (!item) return;
+    const abort = new AbortController();
+    const done = makeTrickplay(this.stagePath(item), this.tilesPath(item), abort.signal).then((n) => { item.tiles = n; }, (e) => {
+      if (abort.signal.aborted) return;
+      item.tiles = 0; // the video is uploaded without them, and Jellyfin can make its own
+      console.error(`No timeline images for ${item.name}: ${e.message}`);
+    }).finally(() => { this.drawing = null; this.dirty = true; this.kick(); });
+    this.drawing = { item, abort, done };
+  }
+  async sendTiles(item, signal) {
+    const { target } = this;
+    const dir = trickplayDir(item.dest);
+    await target.mkdirp(dir);
+    for (let n = 0; n < item.tiles; n++) {
+      const part = `${item.part}.${n}.jpg`;
+      await sendFile(target, join(this.tilesPath(item), `${n}.jpg`), part, { offset: 0, exists: false, signal });
+      await target.rename(part, posix.join(dir, `${n}.jpg`), true);
+    }
+    // Left over from a longer video with the same name.
+    for (let n = item.tiles; (await target.size(posix.join(dir, `${n}.jpg`))) !== null; n++) await target.remove(posix.join(dir, `${n}.jpg`));
+  }
+
   // --- Sending ---
   kick() {
     if (this.closed) return;
     this.autoApprove();
     this.expire();
+    this.draw();
     if (this.working) return;
-    const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now());
+    const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.needsTiles(i));
     const work = next ? this.send(next) : this.needScan && ![...this.items.values()].some((i) => i.status === 'queued') ? this.scan() : null;
     if (!work) return;
     this.working = work.catch((e) => console.error(e)).finally(() => { this.working = null; if (next) this.kick(); });
@@ -409,6 +448,12 @@ export class Queue {
         signal.throwIfAborted();
         await target.mkdirp(posix.dirname(item.dest));
         if (!item.overwrite && (await target.size(item.dest)) !== null) { item.status = 'conflict'; return; }
+        if (item.tiles) {
+          try { await this.sendTiles(item, signal); } catch (e) {
+            signal.throwIfAborted();
+            console.error(`The timeline images for ${item.dest} were not uploaded: ${e.message}`);
+          }
+        }
         item.finishing = true;
         this.save();
         await target.rename(item.part, item.dest, item.overwrite);
@@ -441,7 +486,7 @@ export class Queue {
 
   state() {
     return {
-      ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null,
+      ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, ...g }) => g),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) } : i)),
     };

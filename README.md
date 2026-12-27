@@ -28,7 +28,7 @@ Working through a pile of DVDs looks like this:
 2. Check the suggestion, turn on **Upload when ripped**, and press **Rip and upload**.
 3. The disc is ejected when it has been ripped. Insert the next one while the last is still uploading.
 
-One disc is ripped at a time. Files can go to as many movie and show libraries as you have. Your Jellyfin server can be another machine or a NAS you reach over SFTP, or the files can be saved in a folder on the same machine. There are no accounts and no cloud: everything runs on your own network and is set up in the browser.
+One disc is ripped at a time. Files can go to as many movie and show libraries as you have. JellyUpload also makes the preview images for Jellyfin's timeline (trickplay), so your server does not have to; this needs trickplay and *Save trickplay images next to media* turned on for the library in Jellyfin. Your Jellyfin server can be another machine or a NAS you reach over SFTP, or the files can be saved in a folder on the same machine. There are no accounts and no cloud: everything runs on your own network and is set up in the browser.
 
 ## How it works
 

@@ -4,7 +4,9 @@ import { parse } from '../src/parse.js';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { Settings } from '../src/settings.js';
+import { makeTrickplay, trickplayDir } from '../src/trickplay.js';
 import { episodeFile, findExisting, findSeason, folderName, movieFile } from '../src/naming.js';
 
 const cases = {
@@ -57,4 +59,15 @@ test('folders saved by an older version become libraries', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'jellyupload-old-')), 'settings.json');
   writeFileSync(file, JSON.stringify({ values: { moviesDir: '/film', showsDir: '/serier' } }));
   assert.deepEqual(new Settings(file).libraries().map((l) => [l.type, l.path]), [['movie', '/film'], ['tv', '/serier']]);
+});
+
+test('timeline images have the name and form Jellyfin expects', async (t) => {
+  assert.equal(trickplayDir('/serier/Show/Season 01/Show S01E02 - Mr. X.mkv'), '/serier/Show/Season 01/Show S01E02 - Mr. X.trickplay/320 - 10x10');
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-trick-'));
+  const video = join(dir, 'v.mkv');
+  if (spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=72x57:r=1', '-t', '1015', '-aspect', '4:3', '-c:v', 'mpeg4', '-g', '5', video]).error) return t.skip('ffmpeg is not installed');
+  assert.equal(await makeTrickplay(video, join(dir, 'tiles')), 2);
+  const size = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', join(dir, 'tiles/1.jpg')]).stdout.toString().trim();
+  assert.equal(size, '3200,2400');
+  await assert.rejects(makeTrickplay(join(dir, 'missing.mkv'), join(dir, 'tiles')), /No such file/);
 });
