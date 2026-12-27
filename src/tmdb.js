@@ -80,7 +80,7 @@ export class Tmdb {
       p.catch(() => this.seasons.delete(key));
     }
     const data = await this.seasons.get(key);
-    return (data?.episodes ?? []).map((e) => ({ number: e.episode_number, name: e.name ?? '', minutes: e.runtime ?? null }));
+    return (data?.episodes ?? []).map((e) => ({ number: e.episode_number, name: e.name ?? '', minutes: e.runtime ?? null, overview: e.overview ?? '', still: e.still_path ?? null }));
   }
   async episodeTitle(id, season, episode) {
     const name = (await this.season(id, season)).find((e) => e.number === episode)?.name;

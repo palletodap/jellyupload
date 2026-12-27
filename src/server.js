@@ -58,11 +58,11 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     },
   };
 
-  // A short clip in a format the browser can play, to see which episode it is.
+  // Converts from `at` onwards to a format the browser can play. ffmpeg waits while the browser has enough, and stops with it.
   function clip(id, at, res) {
     const item = queue.item(id);
     if (item.received !== item.size || (item.status === 'done' && !item.local)) throw new HttpError(409, 'The file is not ready to play');
-    const args = ['-v', 'error', '-ss', String(Math.max(0, Math.trunc(at) || 0)), '-i', queue.stagePath(item), '-t', '60', '-map', '0:v:0', '-map', '0:a:0?', '-sn',
+    const args = ['-v', 'error', '-ss', String(Math.max(0, Math.trunc(at) || 0)), '-i', queue.stagePath(item), '-map', '0:v:0', '-map', '0:a:0?', '-sn',
       '-vf', 'yadif=deint=interlaced,scale=640:-2,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-ac', '2',
       '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1'];
     const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'inherit'] });

@@ -67,7 +67,7 @@ Connect a DVD drive to the JellyUpload machine. It is found by itself and shown 
 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
 - **Edit while it rips.** Title, season and episode can be changed at any time before the upload.
-- **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Use **Watch clip** to check, and look out for the warning when a length does not match TMDB.
+- **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Press the play button to compare it with the description from TMDB, and look out for the warning when a length does not match TMDB.
 - **Audio and subtitles:** choose your languages in order of preference. The first one on the disc becomes the default. Other languages can be kept or removed.
 
 ![Language priorities for DVDs](docs/dvd-settings.png)

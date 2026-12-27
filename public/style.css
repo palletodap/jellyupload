@@ -121,3 +121,5 @@ button,.button,input,select{min-height:44px}.icon{width:44px}input:not([type=che
 #sources .buttons{width:100%}#sources .button{flex:1}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.about{display:flex;gap:12px;}.about img{width:150px;border-radius:8px;align-self:flex-start}.about div{min-width:0}

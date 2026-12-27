@@ -85,7 +85,10 @@ function openDialog(title, ...content) {
 }
 const closeDialog = () => $('dialog').close();
 $('dialog-close').onclick = closeDialog;
-$('dialog').addEventListener('close', () => $('dialog-body').replaceChildren());
+$('dialog').addEventListener('close', () => {
+  for (const v of $('dialog-body').querySelectorAll('video')) { v.removeAttribute('src'); v.load(); } // stops the download at once
+  $('dialog-body').replaceChildren();
+});
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog')) closeDialog(); });
 
 // --- Upload from the browser ---
@@ -228,14 +231,17 @@ function episodesOf(group, season) {
   }
   return seasons.get(key);
 }
-function openClip(item) {
-  let at = 0;
+function openClip(group, item) {
+  let from = 0;
   const video = h('video', { controls: true, autoplay: true });
-  const play = (to) => { at = Math.max(0, to); video.src = `/api/items/${item.id}/clip?at=${at}`; };
-  video.addEventListener('error', () => { if (video.isConnected) notice('The clip could not be played. Is ffmpeg installed?'); });
+  const play = (to) => { from = Math.max(0, item.seconds ? Math.min(to, item.seconds - 10) : to); video.src = `/api/items/${item.id}/clip?at=${Math.trunc(from)}`; };
+  video.addEventListener('error', () => { if (video.isConnected) notice('The video could not be played. Is ffmpeg installed?'); });
+  const about = episodesOf(group, item.season).filter((e) => e.number >= item.episode && e.number <= item.episodeEnd);
   openDialog(item.dest ? base(item.dest) : item.name, video, h('div', { className: 'buttons' },
-    h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(at + 120) }, '2 minutes ahead'),
-    item.seconds && h('button', { onclick: () => play(item.seconds - 60) }, 'End credits')));
+    h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(from + video.currentTime + 120) }, '2 minutes ahead'),
+    item.seconds && h('button', { onclick: () => play(item.seconds - 60) }, 'Last minute')),
+  ...about.map((e) => h('div', { className: 'about' }, e.still && h('img', { src: `https://image.tmdb.org/t/p/w300${e.still}`, alt: '' }),
+    h('div', {}, h('p', { className: 'name' }, `TMDB: ${e.number}. ${e.name}`), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.')))));
   play(0);
 }
 
@@ -285,7 +291,7 @@ function fileRow(group, item, alone) {
       tv && (isDouble || doubles.has(item.id)) && number('To', 'episodeEnd', isDouble ? item.episodeEnd : null),
       item.kind === 'subtitle' && h('label', {}, 'Language', h('input', { id: `lang-${item.id}`, defaultValue: item.lang ?? '', maxLength: 3, placeholder: 'en', onchange: (e) => patch({ lang: e.target.value.toLowerCase() }) }))),
     !pending && h('div', { className: 'tools' },
-      item.kind === 'video' && item.received === item.size && h('button', { className: 'icon', icon: 'play', title: 'Watch clip', 'aria-label': 'Watch clip', onclick: () => openClip(item) }),
+      item.kind === 'video' && item.received === item.size && h('button', { className: 'icon', icon: 'play', title: 'Watch', 'aria-label': 'Watch', onclick: () => openClip(group, item) }),
       !alone && h('button', { className: 'icon', icon: item.rip === 'ripping' ? 'close' : 'trash', title: item.rip === 'ripping' ? 'Cancel' : 'Remove', 'aria-label': `${item.rip === 'ripping' ? 'Cancel' : 'Remove'} ${source}`, onclick: () => act(() => api('DELETE', `items/${item.id}`)) })));
 }
 function numbering(group, items) {
