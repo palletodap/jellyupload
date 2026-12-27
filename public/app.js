@@ -15,7 +15,7 @@ function h(tag, props = {}, ...children) {
 const ICONS = {
   upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', close: 'M6 6l12 12M18 6 6 18',
   play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7',
-  up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
+  link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -241,7 +241,7 @@ function openClip(group, item) {
     h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(from + video.currentTime + 120) }, '2 minutes ahead'),
     item.seconds && h('button', { onclick: () => play(item.seconds - 60) }, 'Last minute')),
   ...about.map((e) => h('div', { className: 'about' }, e.still && h('img', { src: `https://image.tmdb.org/t/p/w300${e.still}`, alt: '' }),
-    h('div', {}, h('p', { className: 'name' }, `TMDB: ${e.number}. ${e.name}`), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.')))));
+    h('div', {}, h('p', { className: 'name' }, `TMDB: ${e.number}. ${e.name}`), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.'), h('div', { className: 'links' }, tmdbEpisode(group, item.season, e.number))))));
   play(0);
 }
 
@@ -252,6 +252,8 @@ function trackText({ audio, subs }) {
   const line = (list) => list.map((t) => `${langName(t.lang)}${channels(t.channels)}${t.on ? ' (default)' : ''}`).join(', ') || 'none';
   return `Audio: ${line(audio)}. Subtitles: ${line(subs)}.`;
 }
+const external = (text, href, label) => h('a', { className: 'button external', href, target: '_blank', rel: 'noreferrer', title: label, 'aria-label': label }, text, icon('link'));
+const tmdbEpisode = (group, season, number) => external('TMDB', `https://www.themoviedb.org/tv/${group.match.tmdb}/season/${season}/episode/${number}`, `Open season ${season}, episode ${number} on TMDB`);
 function fileRow(group, item, alone) {
   const patch = (body) => act(() => api('PATCH', `items/${item.id}`, body));
   const number = (text, key, value = item[key]) => h('label', {}, text, h('input', { id: `${key}-${item.id}`, inputMode: 'numeric', defaultValue: value ?? '', onchange: (e) => patch({ [key]: e.target.value }) }));
@@ -289,6 +291,7 @@ function fileRow(group, item, alone) {
     on && (tv || item.kind === 'subtitle') && h('div', { className: 'fields' },
       tv && [number('Season', 'season'), episode],
       tv && (isDouble || doubles.has(item.id)) && number('To', 'episodeEnd', isDouble ? item.episodeEnd : null),
+      tv && group.match?.tmdb && item.season !== null && item.episode !== null && tmdbEpisode(group, item.season, item.episode),
       item.kind === 'subtitle' && h('label', {}, 'Language', h('input', { id: `lang-${item.id}`, defaultValue: item.lang ?? '', maxLength: 3, placeholder: 'en', onchange: (e) => patch({ lang: e.target.value.toLowerCase() }) }))),
     !pending && h('div', { className: 'tools' },
       item.kind === 'video' && item.received === item.size && h('button', { className: 'icon', icon: 'play', title: 'Watch', 'aria-label': 'Watch', onclick: () => openClip(group, item) }),
@@ -339,7 +342,10 @@ function renderCard(group, force) {
       poster(m?.poster, m?.title),
       h('div', { className: 'grow' },
         h('h3', {}, m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title'),
-        h('p', { className: 'soft' }, group.searching ? 'Looking up the title ...' : [group.type === 'tv' ? 'Show' : 'Movie', m?.imdb, m?.tmdb && `TMDB ${m.tmdb}`, group.disc && `DVD: ${group.disc.label}`].filter(Boolean).join(' · ')),
+        h('p', { className: 'soft' }, group.searching ? 'Looking up the title ...' : [group.type === 'tv' ? 'Show' : 'Movie', group.disc && `DVD: ${group.disc.label}`].filter(Boolean).join(' · ')),
+        (m?.tmdb || m?.imdb) && h('div', { className: 'links' },
+          m.tmdb && external(`TMDB ${m.tmdb}`, `https://www.themoviedb.org/${group.type}/${m.tmdb}`, `Open ${m.title} on TMDB`),
+          m.imdb && external(`IMDb ${m.imdb}`, `https://www.imdb.com/title/${m.imdb}/`, `Open ${m.title} on IMDb`)),
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
         group.existing && group.type === 'movie' && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
