@@ -47,7 +47,7 @@ test('from upload to finished file', async (t) => {
   assert.equal((await fetch(`${base}/api/setup`, { method: 'POST', body: '{"password":"secret-pw-1"}' })).status, 403);
   await call('POST', 'setup', { password: 'secret-pw-1' });
   assert.equal((await call('POST', 'setup', { password: 'stolen-pw-1' })).status, 409);
-  await call('PUT', 'settings', { storage: 'local', moviesDir: `${film}/`, showsDir: serier, tmdbKey: 'topsecret' });
+  await call('PUT', 'settings', { storage: 'local', libraries: [{ name: 'Film', type: 'movie', path: `${film}/` }, { name: 'Serier', type: 'tv', path: serier }], tmdbKey: 'topsecret' });
   assert.ok(!JSON.stringify(await call('GET', 'settings')).includes('topsecret'));
   assert.equal((await call('POST', 'test/storage', {})).status, 200);
 
@@ -107,5 +107,26 @@ test('from upload to finished file', async (t) => {
     await assert.rejects(fs.stat(stage), { code: 'ENOENT' });
     assert.equal(await fs.readFile(item.dest, 'utf8'), 'kept');
     assert.equal((await call('POST', `items/${id}/resend`)).status, 409);
+  });
+  await t.test('several libraries: an existing title decides, and the user can choose', async () => {
+    const kids = join(root, 'kids');
+    await fs.mkdir(join(kids, '101 Dalmatinere - Hund og hund imellem (1961)'), { recursive: true });
+    await fs.rm(join(film, '101 Dalmatinere - Hund og hund imellem (1961)'), { recursive: true });
+    const { libraries } = await call('GET', 'settings');
+    const saved = await call('PUT', 'settings', { libraries: [...libraries, { name: 'Kids', type: 'movie', path: `${kids}/` }, { name: 'Empty', type: 'tv', path: '' }] });
+    assert.deepEqual(saved.libraries.map((l) => [l.name, l.type, l.path]), [['Film', 'movie', film], ['Serier', 'tv', serier], ['Kids', 'movie', kids], ['Empty', 'tv', '']]);
+    assert.deepEqual(saved.libraries.slice(0, 2).map((l) => l.id), libraries.map((l) => l.id));
+    assert.equal((await call('GET', 'state')).libraries.length, 3);
+
+    const known = await upload('/101.Dalmatinere.Hund.og.hund.imellem.1961.mkv', 'in kids');
+    assert.ok((await matched(known)).item.dest.startsWith(kids));
+    const other = await upload('/Home.Alone.2.Lost.in.New.York.1992.720p.mkv', 'chosen');
+    const { group, item } = await matched(other);
+    assert.ok(item.dest.startsWith(film));
+    await call('PATCH', `groups/${group.id}`, { library: saved.libraries[2].id });
+    await call('POST', `groups/${group.id}/approve`);
+    const done = await until(async () => { const f = await find(other); return f.item.status === 'done' && f.item; });
+    assert.ok(done.dest.startsWith(kids));
+    assert.equal(await fs.readFile(done.dest, 'utf8'), 'chosen');
   });
 });

@@ -1,6 +1,6 @@
 // Everything is set up in the web UI and saved in settings.json in the data folder (readable by the owner only).
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { dirname } from 'node:path';
 import { languageList } from './tracks.js';
 
@@ -14,12 +14,23 @@ export const readJson = (file, fallback) => (existsSync(file) ? JSON.parse(readF
 
 const DEFAULTS = {
   storage: 'sftp', host: '', port: 22, username: '', password: '', privateKey: '', passphrase: '', hostKey: '',
-  moviesDir: '', showsDir: '', tmdbKey: '', language: 'en-US', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
+  libraries: [{ id: 'movies', name: 'Movies', type: 'movie', path: '' }, { id: 'shows', name: 'Shows', type: 'tv', path: '' }], tmdbKey: '', language: 'en-US', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
   dvdDrive: 'auto', makemkvKey: '',
   audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto',
   keepDays: '0',
 };
 const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
+// Folders on the server, each with movies or shows. There can be as many as Jellyfin has.
+function cleanLibraries(list) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).slice(0, 50).map((l) => {
+    const type = l?.type === 'tv' ? 'tv' : 'movie';
+    const path = String(l?.path ?? '').trim().replace(/(?<=.)\/+$/, '');
+    const id = /^[\w-]{1,40}$/.test(l?.id ?? '') && !seen.has(l.id) ? l.id : randomUUID();
+    seen.add(id);
+    return { id, name: String(l?.name ?? '').trim().slice(0, 60) || path.split('/').at(-1) || (type === 'tv' ? 'Shows' : 'Movies'), type, path };
+  });
+}
 const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);
 
 export class Settings {
@@ -28,6 +39,9 @@ export class Settings {
     const saved = readJson(file, {});
     this.auth = saved.auth ?? null;
     this.values = { ...DEFAULTS, ...saved.values };
+    if (saved.values && !saved.values.libraries) { // saved before there could be several
+      this.values.libraries = cleanLibraries([{ ...DEFAULTS.libraries[0], path: saved.values.moviesDir }, { ...DEFAULTS.libraries[1], path: saved.values.showsDir }]);
+    }
   }
   save() { writeJson(this.file, { auth: this.auth, values: this.values }); }
 
@@ -35,7 +49,7 @@ export class Settings {
   merge(input = {}) {
     const next = { ...this.values };
     for (const key of Object.keys(DEFAULTS)) {
-      if (key === 'hostKey' || input[key] === undefined) continue;
+      if (key === 'hostKey' || key === 'libraries' || input[key] === undefined) continue;
       if (SECRETS.includes(key) && !input[key]) continue;
       next[key] = key === 'port' ? Number(input[key]) || 22 : String(input[key]).trim();
     }
@@ -44,7 +58,7 @@ export class Settings {
     if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('The MakeMKV key contains invalid characters');
     if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
-    for (const key of ['moviesDir', 'showsDir']) if (next[key].length > 1) next[key] = next[key].replace(/\/+$/, '');
+    if (input.libraries) next.libraries = cleanLibraries(input.libraries);
     for (const key of input.clear ?? []) if (SECRETS.includes(key)) next[key] = '';
     if (input.forgetHostKey || next.host !== this.values.host || next.port !== this.values.port) next.hostKey = '';
     return next;
@@ -55,9 +69,10 @@ export class Settings {
     for (const key of SECRETS) { out.saved[key] = Boolean(out[key]); out[key] = ''; }
     return out;
   }
+  libraries(type) { return this.values.libraries.filter((l) => l.path && (!type || l.type === type)); }
   get ready() {
     const v = this.values;
-    return Boolean(v.moviesDir && v.showsDir && (v.storage === 'local' || (v.host && v.username)));
+    return Boolean(this.libraries().length && (v.storage === 'local' || (v.host && v.username)));
   }
 
   setPassword(password) {

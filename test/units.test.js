@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parse.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Settings } from '../src/settings.js';
 import { episodeFile, findExisting, findSeason, folderName, movieFile } from '../src/naming.js';
 
 const cases = {
@@ -48,4 +52,9 @@ test('existing folders are reused, but not with another id', () => {
 });
 test('episode name', () => {
   assert.equal(episodeFile({ title: 'The Bear', year: 2022 }, { name: 'a.mkv', kind: 'video', season: 2, episode: 3, episodeEnd: 3 }, 'Sundae'), 'The Bear (2022) S02E03 - Sundae.mkv');
+});
+test('folders saved by an older version become libraries', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'jellyupload-old-')), 'settings.json');
+  writeFileSync(file, JSON.stringify({ values: { moviesDir: '/film', showsDir: '/serier' } }));
+  assert.deepEqual(new Settings(file).libraries().map((l) => [l.type, l.path]), [['movie', '/film'], ['tv', '/serier']]);
 });

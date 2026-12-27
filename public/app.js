@@ -173,7 +173,7 @@ for (const id of ['pick-files', 'pick-folder']) {
 }
 
 // --- Review ---
-let state = { groups: [], items: [], drive: { status: 'none' } };
+let state = { groups: [], items: [], libraries: [], drive: { status: 'none' } };
 const cards = new Map();
 const doubles = new Set(); // rows where the "To" episode field is shown
 const base = (path) => path.split('/').at(-1);
@@ -295,6 +295,13 @@ function numbering(group, items) {
     h('label', {}, 'starts with episode', h('input', { name: 'firstEpisode', id: `f-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.episode ?? '' })),
     h('button', {}, 'Number all'));
 }
+function libraryRow(group) {
+  const options = state.libraries.filter((l) => l.type === group.type);
+  if (options.length < 2) return null;
+  const select = h('select', { id: `lib-${group.id}`, onchange: () => act(() => api('PATCH', `groups/${group.id}`, { library: select.value })) }, options.map((l) => h('option', { value: l.id }, l.name)));
+  select.value = group.target ?? options[0].id;
+  return h('div', { className: 'numbering library' }, h('label', {}, 'Library', select));
+}
 function footer(group, items) {
   const pending = items.some((i) => i.rip === 'pending');
   const ripping = items.some((i) => ['waiting', 'ripping'].includes(i.rip));
@@ -309,7 +316,7 @@ function footer(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (old && !force) {
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) $(`rip-${i.id}`).value = i.ripped;
@@ -329,9 +336,11 @@ function renderCard(group, force) {
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
         group.existing && group.type === 'movie' && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
-        !state.ready && h('p', { className: 'pill' }, 'Set up the connection under Settings first'),
+        !state.ready ? h('p', { className: 'pill' }, 'Set up the connection and libraries under Settings first')
+          : !state.libraries.some((l) => l.type === group.type) && h('p', { className: 'pill' }, `Add a library for ${group.type === 'tv' ? 'shows' : 'movies'} under Settings first`),
         group.error && h('p', { className: 'bad' }, group.error)),
       h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Change title' : 'Find title')),
+    libraryRow(group),
     numbering(group, items),
     h('ul', {}, items.map((i) => fileRow(group, i, items.length === 1))),
     footer(group, items));
@@ -477,6 +486,27 @@ function drivePicker(value, changed) {
   const timer = setInterval(() => { if (!box.isConnected) clearInterval(timer); else if (box.offsetParent) refresh(); }, 3000);
   return h('div', {}, input, box);
 }
+function libraryList(saved, changed, browse) {
+  const rows = [];
+  const list = h('div', {});
+  const add = ({ id, name = '', type = 'movie', path = '' } = {}) => {
+    const label = h('input', { value: name, placeholder: 'Name', 'aria-label': 'Library name', maxLength: 60 });
+    const kind = h('select', { 'aria-label': 'Content' }, h('option', { value: 'movie' }, 'Movies'), h('option', { value: 'tv' }, 'Shows'));
+    kind.value = type;
+    const folder = h('input', { value: path, placeholder: 'Folder', 'aria-label': 'Folder', autocomplete: 'off' });
+    const row = { read: () => ({ id, name: label.value, type: kind.value, path: folder.value }), label };
+    row.el = h('div', { className: 'setting lib' }, label, kind, h('div', { className: 'with' }, folder, h('button', { type: 'button', onclick: () => browse(folder, folder.value) }, 'Browse')),
+      h('button', { type: 'button', className: 'icon', icon: 'trash', title: 'Remove', 'aria-label': 'Remove library', onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); changed(); } }));
+    rows.push(row);
+    list.append(row.el);
+    return row;
+  };
+  saved.forEach(add);
+  return {
+    read: () => rows.map((r) => r.read()),
+    el: h('div', { className: 'panel group' }, list, h('div', { className: 'setting' }, h('div', {}, h('button', { type: 'button', onclick: () => { add().label.focus(); changed(); } }, 'Add library')))),
+  };
+}
 let tab = 'connection';
 async function showSettings() {
   const v = await api('GET', 'settings');
@@ -492,7 +522,7 @@ async function showSettings() {
   };
   const group = (...rows) => h('div', { className: 'panel group' }, rows);
   const pane = (id, title, text, ...content) => h('section', { className: 'pane', 'data-tab': id }, h('h2', {}, title), h('p', { className: 'soft' }, text), content);
-  const read = () => ({ ...Object.fromEntries(new FormData(form)), forgetHostKey: forget?.checked });
+  const read = () => ({ ...Object.fromEntries(new FormData(form)), libraries: libraries.read(), forgetHostKey: forget?.checked });
   const tester = (what, text) => {
     const out = h('span', { role: 'status' });
     return h('div', { className: 'test' }, h('button', { type: 'button', onclick: async () => {
@@ -500,19 +530,18 @@ async function showSettings() {
       try { out.textContent = (await api('POST', `test/${what}`, read())).message; out.className = 'good'; } catch (e) { out.textContent = e.message; out.className = 'bad'; }
     } }, text), out);
   };
-  async function browse(name, path) {
+  async function browse(field, path) {
     try {
       const { path: at, dirs } = await api('POST', 'browse', { path, settings: read() });
       const join = (d) => `${at.replace(/\/$/, '')}/${d}`;
-      openDialog(name === 'moviesDir' ? 'Choose movie folder' : 'Choose show folder', h('p', { className: 'name' }, at),
-        h('div', { className: 'dirs' }, at !== '/' && h('button', { type: 'button', icon: 'back', onclick: () => browse(name, at.replace(/\/[^/]+\/?$/, '') || '/') }, 'Back'),
-          dirs.map((d) => h('button', { type: 'button', icon: 'folder', onclick: () => browse(name, join(d)) }, d))),
+      openDialog('Choose folder', h('p', { className: 'name' }, at),
+        h('div', { className: 'dirs' }, at !== '/' && h('button', { type: 'button', icon: 'back', onclick: () => browse(field, at.replace(/\/[^/]+\/?$/, '') || '/') }, 'Back'),
+          dirs.map((d) => h('button', { type: 'button', icon: 'folder', onclick: () => browse(field, join(d)) }, d))),
         h('div', { className: 'end' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'),
-          h('button', { type: 'button', className: 'primary', onclick: () => { form.elements[name].value = at; changed(); closeDialog(); } }, 'Choose folder')));
+          h('button', { type: 'button', className: 'primary', onclick: () => { field.value = at; changed(); closeDialog(); } }, 'Choose folder')));
     } catch (e) { notice(e.message); }
   }
-  const folder = (text, name) => h('div', { className: 'setting' }, h('label', { htmlFor: `set-${name}` }, text),
-    h('div', { className: 'with' }, input(name), h('button', { type: 'button', onclick: () => browse(name, form.elements[name].value) }, 'Browse')));
+  const libraries = libraryList(v.libraries, changed, browse);
 
   const storage = choice('storage', { sftp: 'Server over SFTP', local: 'This machine' });
   const forget = v.hostKey ? h('input', { type: 'checkbox', role: 'switch', id: 'forget' }) : null;
@@ -531,7 +560,9 @@ async function showSettings() {
     try { await api('PUT', 'settings', read()); notice('Settings saved'); await showSettings(); } catch (err) { notice(err.message); }
   } },
   pane('connection', 'Connection', 'Where movies and shows are stored. Use the same details as in your SFTP program, such as FileZilla.',
-    group(row('Location', storage)), sftp, group(folder('Movies', 'moviesDir'), folder('Shows', 'showsDir')), tester('storage', 'Test connection')),
+    group(row('Location', storage)), sftp, tester('storage', 'Test connection')),
+  pane('libraries', 'Libraries', 'The folders your Jellyfin libraries use, as seen on the server. Add as many as you like. A title goes to the library that already has it, or else to the first of its kind, and you can always choose another.',
+    libraries.el, tester('storage', 'Test folders')),
   pane('titles', 'Titles', 'Titles and posters come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-tmdbKey' }, 'TMDB key', h('p', { className: 'soft' }, 'Free. Create it on ', h('a', { href: 'https://www.themoviedb.org/settings/api', target: '_blank', rel: 'noreferrer' }, 'TMDB'), ' after logging in.')), secret('tmdbKey')), row('Title language', choice('language', Object.fromEntries(Object.entries(LOCALES).map(([locale, code]) => [locale, langName(code)]))))),
     group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders))), tester('tmdb', 'Test TMDB')),
@@ -562,7 +593,7 @@ async function showSettings() {
     for (const el of $('settings').querySelectorAll('.pane')) el.hidden = el.dataset.tab !== id;
     for (const el of tabs.children) el.toggleAttribute('aria-current', el.dataset.tab === id);
   };
-  tabs.append(...[['connection', 'server', 'Connection'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password']]
+  tabs.append(...[['connection', 'server', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password']]
     .map(([id, name, text]) => h('button', { type: 'button', icon: name, 'data-tab': id, onclick: () => pick(id) }, text)));
   $('settings').replaceChildren(tabs, h('div', {}, form, passwords));
   pick(tab);

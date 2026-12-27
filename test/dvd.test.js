@@ -78,7 +78,7 @@ test('disc to finished episodes, edited while ripping', async (t) => {
   await once(tmdb, 'listening');
   const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 20, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
   t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
-  settings.update(settings.merge({ storage: 'local', moviesDir: join(root, 'film'), showsDir: join(root, 'serier'), tmdbKey: 'k', dvdDrive: device }));
+  settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', path: join(root, 'film') }, { type: 'tv', path: join(root, 'serier') }], tmdbKey: 'k', dvdDrive: device }));
   queue.applySettings();
   const until = async (check) => { for (let i = 0; i < 400; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`Timed out: ${JSON.stringify([drive.state, queue.state()])}`); };
   const insert = async (label) => {

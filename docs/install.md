@@ -48,7 +48,7 @@ On your normal computer:
 
 1. **Keyboard:** choose your own, so the password is typed correctly.
 2. **Password:** choose one for the upload machine itself, and type it twice. **Write it down.** You need it if you ever connect with SSH. The username is `jelly`.
-3. **Disk:** choose the disk inside the PC, not the USB stick; check the size. Then answer **Yes** to write the changes. **This erases the disk.**
+3. **Disk:** choose **Guided - use entire disk**, and then the disk inside the PC, not the USB stick; check the size. Then answer **Yes** to write the changes. **This erases the disk.**
 
 The rest runs by itself. When it says the installation is complete, remove the USB stick and press **Continue**.
 
@@ -62,17 +62,17 @@ Open the address in a browser on your normal computer or phone, for example `htt
 
 1. **Connection:** where your Jellyfin movies and shows are.
    - *On another machine or a NAS:* choose **Server over SFTP** and enter the same address, username and password as in FileZilla or another SFTP program. The port is usually 22.
-   - Press **Browse** to pick the movie folder and the show folder.
    - Press **Test connection**.
-2. **Titles:** the key that lets JellyUpload look up titles and posters. It is free:
+2. **Libraries:** the folders your Jellyfin libraries use. Press **Browse** to pick each one. Press **Add library** if you have more, such as kids' movies or anime. Finish with **Test folders**.
+3. **Titles:** the key that lets JellyUpload look up titles and posters. It is free:
    - [Create a user at TMDB](https://www.themoviedb.org/signup) and log in.
    - Open [Settings, API](https://www.themoviedb.org/settings/api) and ask for a key for personal use.
    - Copy the **API key** into JellyUpload and press **Test TMDB**.
-3. **DVD:** connect the drive to the upload machine. It appears in the list after a few seconds.
+4. **DVD:** connect the drive to the upload machine. It appears in the list after a few seconds.
    - Follow the link next to **MakeMKV key**, and copy the key into the field.
    - Press **Test drive**.
    - Put your audio and subtitle languages in the order you prefer.
-4. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the library when an upload is done.
+5. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the library when an upload is done.
 
 ## 5. Rip your first DVD
 

@@ -39,12 +39,12 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     async storage(draft) {
       return withTarget(draft, async (target) => {
         await target.home();
-        const dirs = [draft.moviesDir, draft.showsDir].filter(Boolean);
+        const dirs = [...new Set(draft.libraries.map((l) => l.path).filter(Boolean))];
         for (const dir of dirs) {
           try { await target.list(dir); } catch (e) { throw new Error(`Cannot read ${dir}: ${e.message}`); }
           try { await target.mkdirp(posix.join(dir, '.jellyupload')); } catch (e) { throw new Error(`Cannot write to ${dir}: ${e.message}`); }
         }
-        return dirs.length ? 'The connection works and the folders are writable' : 'The connection works. Now choose the folders';
+        return dirs.length ? 'The connection works and the folders are writable' : 'The connection works. Now choose the folders under Libraries';
       });
     },
     async tmdb(draft) {

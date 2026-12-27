@@ -194,6 +194,7 @@ export class Queue {
   }
   async editGroup(id, input) {
     const group = this.group(id);
+    if ('library' in input) group.library = this.settings.libraries(group.type).find((l) => l.id === input.library)?.id ?? null;
     if ('auto' in input) group.auto = Boolean(input.auto);
     if ('firstEpisode' in input) this.numberEpisodes(group, integer(input.season) ?? 1, integer(input.firstEpisode));
     await this.refresh(group);
@@ -242,12 +243,25 @@ export class Queue {
     return names;
   }
 
+  // The chosen library, or the one that already has the title, or the first of its kind.
+  async libraryOf(group, strict) {
+    const all = this.settings.libraries(group.type);
+    const fixed = all.find((l) => l.id === group.library) ?? (strict && all.find((l) => l.id === group.target));
+    if (fixed || all.length < 2) return fixed || all[0];
+    for (const l of all) if (findExisting(await this.list(l.path), group.match)) return l;
+    return all[0];
+  }
+
   async plan(group, items, strict) {
-    const { moviesDir, showsDir } = this.settings.values;
     const { match } = group;
     const tv = group.type === 'tv';
-    const root = tv ? showsDir : moviesDir;
-    if (!root) return items.map(() => null);
+    const library = await this.libraryOf(group, strict);
+    group.target = library?.id ?? null;
+    if (!library) {
+      if (strict) throw new HttpError(400, `Add a library for ${tv ? 'shows' : 'movies'} under Settings first`);
+      return items.map(() => null);
+    }
+    const root = library.path;
     const existing = findExisting(await this.list(root, strict), match);
     group.existing = existing;
     const folder = existing ?? folderName(match, this.settings.values[tv ? 'showIds' : 'movieIds']);
@@ -304,9 +318,10 @@ export class Queue {
       if (taken.has(p)) throw new HttpError(409, `Two files get the same name: ${p.split('/').at(-1)}`);
       taken.add(p);
     }
+    const root = this.settings.libraries().find((l) => l.id === group.target).path;
     items.forEach((i, n) => Object.assign(i, {
       status: 'queued', dest: paths[n], sent: 0, error: null,
-      part: posix.join(group.type === 'tv' ? this.settings.values.showsDir : this.settings.values.moviesDir, '.jellyupload', `${i.id}.part`),
+      part: posix.join(root, '.jellyupload', `${i.id}.part`),
     }));
     this.save();
     this.kick();
@@ -425,7 +440,7 @@ export class Queue {
 
   state() {
     return {
-      ready: this.settings.ready, tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null,
+      ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, ...g }) => g),
       items: [...this.items.values()].map(({ part, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) } : i)),
     };
