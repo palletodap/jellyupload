@@ -82,3 +82,7 @@ npm test
 ```
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+## License
+
+[MIT](LICENSE). MakeMKV is separate software with its own license.
