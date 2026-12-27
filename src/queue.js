@@ -354,6 +354,11 @@ export class Queue {
     this.prune();
   }
   async removeGroup(id) { for (const i of this.itemsOf(this.group(id), 'review')) await this.remove(i.id); }
+  // Stops the rip but keeps what has been ripped. Those waiting go first, so that none of them is started.
+  async stopRip(id) {
+    const left = this.itemsOf(this.group(id)).filter((i) => ['waiting', 'ripping'].includes(i.rip));
+    for (const i of left.sort((a, b) => (a.rip === 'ripping') - (b.rip === 'ripping'))) await this.remove(i.id);
+  }
   // Local copies are deleted once they have been kept for the chosen time after a successful upload.
   deleteAt(item) {
     const { keepDays } = this.settings.values;

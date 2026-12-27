@@ -139,4 +139,19 @@ test('disc to finished episodes, edited while ripping', async (t) => {
   await queue.removeGroup(again.id);
   await until(() => drive.state.status === 'finished');
   assert.deepEqual(await fs.readdir(queue.stage), []);
+
+  // Stop after the first title, and keep it.
+  settings.update(settings.merge({ trickplay: 'off' }));
+  await fs.rm(device);
+  await until(() => drive.state.status === 'none');
+  await insert('THE_BEAR_S2_D1');
+  await until(() => drive.state.status === 'ready' && items().some((i) => i.rip === 'pending'));
+  const third = [...queue.groups.values()].find((g) => g.disc && queue.itemsOf(g, 'review').length);
+  await drive.start(third.id, { auto: false });
+  await until(() => queue.itemsOf(third).some((i) => i.rip === 'done') && queue.itemsOf(third).some((i) => i.rip === 'ripping'));
+  const kept = queue.itemsOf(third).filter((i) => i.rip === 'done').map((i) => i.id);
+  await queue.stopRip(third.id);
+  await until(() => drive.state.status === 'finished');
+  assert.deepEqual(queue.itemsOf(third).map((i) => [i.id, i.rip]), kept.map((id) => [id, 'done']));
+  assert.deepEqual(await fs.readdir(queue.stage), kept);
 });

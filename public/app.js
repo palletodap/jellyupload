@@ -390,6 +390,20 @@ function libraryRow(group) {
   select.value = group.target ?? options[0].id;
   return h('div', { className: 'numbering library' }, h('label', {}, 'Library', select));
 }
+const titles = (n) => `${n} ${n === 1 ? 'title' : 'titles'}`;
+function stopRipping(id) {
+  const items = state.items.filter((i) => i.group === id && i.status === 'review');
+  const ripped = items.filter((i) => i.rip === 'done').length;
+  const left = items.filter((i) => ['waiting', 'ripping'].includes(i.rip)).length;
+  const run = (work) => { closeDialog(); act(work); };
+  const stop = () => run(() => api('POST', `groups/${id}/stop`));
+  openDialog('Stop ripping?',
+    h('p', {}, ripped ? `${titles(ripped)} ripped, ${left} not finished. Do you want to keep what has been ripped?` : 'No title is finished yet, so there is nothing to keep.'),
+    h('div', { className: 'buttons' },
+      ripped ? h('button', { className: 'primary', onclick: stop }, `Stop and keep ${titles(ripped)}`) : h('button', { className: 'danger', onclick: stop }, 'Stop'),
+      ripped > 0 && h('button', { className: 'danger', onclick: () => run(() => api('DELETE', `groups/${id}`)) }, 'Stop and delete all'),
+      h('button', { onclick: closeDialog }, 'Continue ripping')));
+}
 function footer(group, items) {
   const pending = items.some((i) => i.rip === 'pending');
   const ripping = items.some((i) => ['waiting', 'ripping'].includes(i.rip));
@@ -397,9 +411,12 @@ function footer(group, items) {
   return h('div', { className: 'card-foot' },
     pending || ripping
       ? h('label', { className: 'toggle' }, h('input', { type: 'checkbox', role: 'switch', id: `auto-${group.id}`, checked: group.auto, onchange: (e) => act(() => api('PATCH', `groups/${group.id}`, { auto: e.target.checked })) }), 'Upload when ripped')
-      : h('button', { className: 'link danger', onclick: () => act(() => api('DELETE', `groups/${group.id}`)) }, items.length === 1 ? 'Remove' : 'Remove all'),
+      : h('button', { className: 'link danger', onclick: () => {
+        const ripped = items.filter((i) => i.rip === 'done').length;
+        if (!ripped || confirm(`Delete ${titles(ripped)} already ripped? You will need the disc to rip again.`)) act(() => api('DELETE', `groups/${group.id}`));
+      } }, items.length === 1 ? 'Remove' : 'Remove all'),
     pending ? h('button', { className: 'primary', disabled: state.drive.status !== 'ready' || !items.some((i) => i.selected), onclick: () => act(() => api('POST', `groups/${group.id}/rip`, { auto: group.auto })) }, group.auto ? 'Rip and upload' : 'Rip')
-      : ripping ? h('button', { className: 'danger', onclick: () => act(() => api('DELETE', `groups/${group.id}`)) }, 'Stop ripping')
+      : ripping ? h('button', { className: 'danger', onclick: () => stopRipping(group.id) }, 'Stop ripping')
         : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, 'Upload'));
 }
 function renderCard(group, force) {

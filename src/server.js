@@ -135,6 +135,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
       case 'PATCH groups/:id': return queue.editGroup(id, await json(req));
       case 'POST groups/:id/rip': return drive.start(id, await json(req));
+      case 'POST groups/:id/stop': return queue.stopRip(id);
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');
       case 'POST restart': return updater.request('restart');
