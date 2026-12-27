@@ -132,6 +132,10 @@ test('disc menus: where every button leads', async () => {
     ['title 2 at 29221', 'title 3 at 72949', 'menu 0'],
   ]);
   assert.ok(menus.every((m) => m.video.length && !m.protected));
+  // With onMenu the menus are handed over one at a time, in the same order.
+  const given = [];
+  await readMenus(image, { onMenu: async (m, i) => { given[i] = m.video.length / 2048; } });
+  assert.deepEqual(given, menus.map((m) => m.video.length / 2048));
   const { x, y, width, height } = menus[1].buttons[0];
   assert.deepEqual([x, y, width, height].map((n) => n.toFixed(2)), ['0.13', '0.24', '0.57', '0.08']);
 });

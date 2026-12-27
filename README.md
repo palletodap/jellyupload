@@ -70,7 +70,7 @@ Connect a DVD drive to the JellyUpload machine. It is found by itself and shown 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
 - **Edit while it rips.** Title, season and episode can be changed at any time before the upload.
 - **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Look out for the warning when a length does not match TMDB.
-- **The disc's own menu:** press **Show disc menu** to see it, with every button marked with the title it plays. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. On some discs the picture is copy protected and only the buttons can be shown.
+- **The disc's own menu:** press **Show disc menu** to see it, with every button marked with the title it plays. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. A menu that moves is played as a video, which you can pause and drag back and forth when the text fades in late. **Show titles** hides the marks if they cover something. On some discs the picture is copy protected and only the buttons can be shown.
   <img src="docs/menu.png" alt="A disc menu where each button is marked with its title" width="510">
 - **Still not sure which episode it is?** Press the play button when it has been ripped. Jump around with the timeline and the images, read what TMDB says about each episode, and press **It is this one** at the right one.
 - **Discs that list an episode twice:** many discs also hold one long title with everything, or the same episodes again. Those are left unticked.

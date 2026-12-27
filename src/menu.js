@@ -1,11 +1,13 @@
 // Reads the menus of a DVD: what they look like, where the buttons are, and what each button plays.
 // A button holds a command for the small computer described in the DVD standard, and often goes through several
 // steps before it reaches a title. So the commands are carried out here, just as a player would do it.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { rm } from 'node:fs/promises';
 import { withDisc } from './ifo.js';
 
 const SECTOR = 2048;
 const MAX_MENUS = 40;
+const MAX_VIDEO = (40 << 20) / SECTOR; // about a minute
 const setName = (n) => (n ? `VTS_${String(n).padStart(2, '0')}_0` : 'VIDEO_TS');
 
 // --- Commands ---
@@ -113,7 +115,7 @@ function chain(data) {
     pre: groups[0], post: groups[1], commands: groups[2], seconds: bcd(data[4]) * 3600 + bcd(data[5]) * 60 + bcd(data[6]),
     next: data.readUInt16BE(0x9c), previous: data.readUInt16BE(0x9e), up: data.readUInt16BE(0xa0),
     programs: Array.from({ length: data[2] }, (_, i) => map[i]), // the first cell of each
-    cells: Array.from({ length: data[3] }, (_, i) => ({ command: cells[i * 24 + 3], first: cells.readUInt32BE(i * 24 + 8), last: cells.readUInt32BE(i * 24 + 20) })),
+    cells: Array.from({ length: data[3] }, (_, i) => ({ still: cells[i * 24 + 2], command: cells[i * 24 + 3], first: cells.readUInt32BE(i * 24 + 8), last: cells.readUInt32BE(i * 24 + 20) })),
     palette: Array.from({ length: 16 }, (_, i) => data.subarray(0xa4 + i * 4 + 1, 0xa4 + i * 4 + 4)),
   };
 }
@@ -163,8 +165,7 @@ function readButtons(pack) {
 }
 
 // --- The player ---
-const seconds = (s) => s * 1000;
-export async function readMenus(path, { languages = ['en'], signal, limit = seconds(60) } = {}) {
+export async function readMenus(path, { languages = ['en'], signal, limit = 60000, onMenu } = {}) {
   const until = Date.now() + limit;
   return withDisc(path, async (disc) => {
     const tables = await readTables(disc, languages);
@@ -254,8 +255,13 @@ export async function readMenus(path, { languages = ['en'], signal, limit = seco
             if (c.seconds >= 60) return { title: { set: place.set, inSet: place.title, chain: place.chain, sector: cell.first } };
           } else {
             const found = await buttonsIn(place.set, cell);
-            if (found) return { menu: { place: { ...place }, cell: how.n, last: cell.last, ...found, palette: c.palette } };
+            if (found) return { menu: { place: { ...place }, cell: how.n, ...found, palette: c.palette } };
           }
+          how = { from: 'after', n: how.n };
+          continue;
+        }
+        if (how.from === 'after') {
+          const cell = c.cells[how.n - 1];
           const jump = cell.command && c.commands[cell.command - 1] ? run([c.commands[cell.command - 1]]) : null;
           how = jump ? follow(jump, how.n) : { from: 'cell', n: how.n + 1 };
           continue;
@@ -264,6 +270,20 @@ export async function readMenus(path, { languages = ['en'], signal, limit = seco
         how = jump ? follow(jump, c.cells.length) : c.next ? go({ ...place, chain: c.next }) : null;
       }
       return null;
+    };
+
+    // What is shown while nobody presses anything: the rest of the cell and the next ones with the same buttons.
+    const extend = async (menu) => {
+      const { cells } = tables.sets.get(menu.place.set).menus[menu.place.chain - 1];
+      const same = (found) => !found || (found.buttons.length === menu.buttons.length && found.buttons.every((b, i) => b.command.equals(menu.buttons[i].command)));
+      menu.ranges = [[menu.at, cells[menu.cell - 1].last]];
+      let n = menu.cell;
+      for (; !cells[n - 1].still && !cells[n - 1].command && cells[n]; n++) {
+        if (!same(await buttonsIn(menu.place.set, cells[n]))) break;
+        menu.ranges.push([cells[n].first, cells[n].last]);
+      }
+      menu.end = n;
+      return cells[n - 1].still === 255 ? null : n; // the cell after which the disc goes on by itself
     };
 
     const code = (text) => (text.charCodeAt(0) << 8) | text.charCodeAt(1);
@@ -277,8 +297,8 @@ export async function readMenus(path, { languages = ['en'], signal, limit = seco
     const menus = [];
     const add = (found, memory) => {
       const { place, cell } = found;
-      const key = `${place.set}/${place.kind}/${place.chain}/${cell}`;
-      let index = menus.findIndex((m) => m.key === key);
+      const key = `${place.set}/${place.kind}/${place.chain}`;
+      let index = menus.findIndex((m) => m.key === key && m.cell <= cell && cell <= (m.end ?? m.cell));
       if (index < 0 && menus.length < MAX_MENUS) index = menus.push({ key, ...found, memory: copy(memory) }) - 1;
       return index;
     };
@@ -293,6 +313,12 @@ export async function readMenus(path, { languages = ['en'], signal, limit = seco
       if (found?.menu) add(found.menu, memory);
       for (; done < menus.length; done++) {
         const m = menus[done];
+        const end = await extend(m);
+        if (end) {
+          const own = copy(m.memory);
+          const later = await player({ ...m.place }, own, { from: 'after', n: end });
+          if (later?.menu) add(later.menu, own);
+        }
         for (const [i, b] of m.buttons.entries()) {
           const own = copy(m.memory);
           own.system[8] = (i + 1) << 10;
@@ -313,41 +339,62 @@ export async function readMenus(path, { languages = ['en'], signal, limit = seco
       })), palette: m.palette, video: null, protected: false };
       return [m, result];
     })).then(async (list) => {
-      for (const [m, result] of list) {
-        if (Date.now() > until) break;
+      const began = Date.now();
+      for (const [index, [m, result]] of list.entries()) {
+        const spent = Date.now() - began;
+        if (spent > limit * 2) break;
         signal?.throwIfAborted();
+        // The whole menu, since names and numbers can fade in late. Only the beginning when time is running out.
+        const most = spent < limit ? MAX_VIDEO : 2048;
+        const { sector } = file(m.place.set);
         try {
-          // From the first part with buttons and a little further, in case the picture fades in.
           const parts = [];
-          for (let at = m.at, size = 0; at <= m.last && parts.length < 4 && size < 2048;) {
-            const { next } = readButtons(await disc.read(file(m.place.set).sector + at, SECTOR)) ?? {};
-            if (!next || next > 4096) break;
-            parts.push(await disc.read(file(m.place.set).sector + at, Math.min(next, m.last - at + 1) * SECTOR));
-            at += next; size += next;
+          let size = 0;
+          for (const [first, last] of m.ranges) {
+            for (let at = first; at <= last && size < most;) {
+              const { next } = readButtons(await disc.read(sector + at, SECTOR)) ?? {};
+              if (!next || next > 4096) break;
+              signal?.throwIfAborted();
+              parts.push(await disc.read(sector + at, Math.min(next, last - at + 1) * SECTOR));
+              at += next; size += next;
+            }
           }
           result.video = Buffer.concat(parts);
           for (let at = 0; at < result.video.length; at += SECTOR) if (result.video[at + 0x11] === 0xe0 && result.video[at + 0x14] & 0x30) result.protected = true;
         } catch (e) { if (signal?.aborted) throw e; result.protected = true; }
         if (result.protected) result.video = null;
+        if (onMenu) { await onMenu(result, index); result.video = null; } // one at a time, to save memory
       }
       return list.map(([, result]) => result);
     });
   });
 }
 
-// Makes a picture of a menu. The text is sometimes drawn as subtitles, so those are included when they can be read.
+const lengthOf = (path) => new Promise((resolve) => {
+  execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path], (e, out) => resolve(Number(out) || 0));
+});
+// Makes `${to}.jpg` and, when the menu moves, `${to}.mp4`. Returns { picture, video }.
+// The text is sometimes drawn as subtitles, so those are included when they can be read.
 export async function drawMenu({ video, palette }, to, signal) {
   const color = ([y, cr, cb]) => {
     const l = 1.164 * (y - 16);
     return [l + 1.596 * (cr - 128), l - 0.813 * (cr - 128) - 0.391 * (cb - 128), l + 2.018 * (cb - 128)].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
   };
-  const size = 'scale=trunc(ih*dar/2)*2:ih,setsar=1';
-  const run = (filter) => new Promise((resolve) => {
-    const child = spawn('ffmpeg', ['-v', 'error', '-y', '-palette', palette.map(color).join(','), '-f', 'mpeg', '-i', 'pipe:0', ...filter, '-update', '1', '-q:v', '4', to], { stdio: ['pipe', 'ignore', 'ignore'], signal, killSignal: 'SIGKILL' });
+  const run = (args, input) => new Promise((resolve) => {
+    const child = spawn('ffmpeg', ['-v', 'error', '-y', ...args], { stdio: ['pipe', 'ignore', 'ignore'], signal, killSignal: 'SIGKILL' });
     child.on('error', () => resolve(false));
     child.on('close', (code) => resolve(code === 0));
     child.stdin.on('error', () => {});
-    child.stdin.end(video);
+    child.stdin.end(input);
   });
-  return await run(['-filter_complex', `[0:v:0][0:s:0]overlay,${size}`]) || run(['-map', '0:v:0', '-vf', size]);
+  const mp4 = `${to}.mp4`;
+  const look = 'yadif=deint=interlaced,scale=trunc(ih*dar/2)*2:ih,setsar=1,format=yuv420p';
+  const encode = (filter) => run(['-palette', palette.map(color).join(','), '-f', 'mpeg', '-i', 'pipe:0', ...filter, '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-g', '25', '-movflags', '+faststart', mp4], video);
+  if (!(await encode(['-filter_complex', `[0:v:0][0:s:0]overlay,${look}`]) || await encode(['-map', '0:v:0', '-vf', look]))) return { picture: false, video: false };
+  const length = await lengthOf(mp4);
+  const moves = length >= 1;
+  // Late enough for the text to be there, but before the menu fades out again.
+  const picture = await run([...(moves ? ['-ss', String(length * 0.7)] : []), '-i', mp4, ...(moves ? ['-frames:v', '1'] : []), '-update', '1', '-q:v', '4', `${to}.jpg`]);
+  if (!moves) await rm(mp4, { force: true });
+  return { picture, video: moves };
 }

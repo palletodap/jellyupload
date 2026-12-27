@@ -1,5 +1,7 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { pipeline } from 'node:stream';
 import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -91,6 +93,22 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     return res;
   }
 
+  // The browser asks for parts of a video to be able to jump in it.
+  async function sendVideo(path, req, res) {
+    const { size } = await stat(path).catch(() => { throw new HttpError(404, 'Not found'); });
+    const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '') ?? [];
+    const start = Number(from ?? 0);
+    const end = Math.min(to ? Number(to) : size - 1, size - 1);
+    if (start > end) throw new HttpError(416, 'Outside the file');
+    res.statusCode = from === undefined ? 200 : 206;
+    if (from !== undefined) res.setHeader('content-range', `bytes ${start}-${end}/${size}`);
+    res.setHeader('accept-ranges', 'bytes');
+    res.setHeader('content-type', 'video/mp4');
+    res.setHeader('content-length', end - start + 1);
+    pipeline(createReadStream(path, { start, end }), res, () => {});
+    return res;
+  }
+
   const login = (req, res) => {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     res.setHeader('set-cookie', `jellyupload=${settings.issueToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
@@ -138,6 +156,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'POST groups/:id/rip': return drive.start(id, await json(req));
       case 'GET groups/:id/menus': return JSON.parse(await readFile(join(queue.menus, queue.group(id).id, 'menus.json'), 'utf8').catch(() => '[]'));
       case 'GET groups/:id/menu': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.jpg`), res);
+      case 'GET groups/:id/menu-video': return sendVideo(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.mp4`), req, res);
       case 'POST groups/:id/stop': return queue.stopRip(id);
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');

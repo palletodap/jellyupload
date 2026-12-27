@@ -262,17 +262,18 @@ export class Drive {
     let count = 0;
     try {
       const { audioLangs } = this.settings.values;
-      const menus = await readMenus(this.device, { languages: [...languageList(audioLangs), 'en'], signal: abort.signal });
       await fs.mkdir(dir, { recursive: true });
+      const shown = [];
+      const onMenu = async (m, i) => { if (m.video) shown[i] = await drawMenu(m, join(dir, String(i)), abort.signal); };
+      const menus = await readMenus(this.device, { languages: [...languageList(audioLangs), 'en'], signal: abort.signal, onMenu });
       const list = [];
       for (const [i, m] of menus.entries()) {
-        const picture = Boolean(m.video) && await drawMenu(m, join(dir, `${i}.jpg`), abort.signal);
-        list.push({ picture, protected: m.protected, buttons: m.buttons.map((b) => ({ ...b, other: Boolean(b.title), ...(b.title && titleOf(b.title, titles)), ...(!b.title && { title: null }) })) });
+        list.push({ picture: false, video: false, ...shown[i], protected: m.protected, buttons: m.buttons.map((b) => ({ ...b, other: Boolean(b.title), ...(b.title && titleOf(b.title, titles)), ...(!b.title && { title: null }) })) });
       }
       for (const b of list.flatMap((m) => m.buttons)) if (typeof b.title === 'object') b.title = null; // plays something that is not in the list
       await fs.writeFile(join(dir, 'menus.json'), JSON.stringify(list));
       count = list.length;
-      console.log(`Disc menus: ${list.map((m, i) => `${i + 1}${m.protected ? ' (protected)' : ''}=${m.buttons.map((b) => (b.title !== null ? `t${b.title + 1}` : b.menu !== null ? `m${b.menu + 1}` : '?')).join(',')}`).join(' ')}`);
+      console.log(`Disc menus: ${list.map((m, i) => `${i + 1}${m.protected ? ' (protected)' : list[i].video ? ' (video)' : ''}=${m.buttons.map((b) => (b.title !== null ? `t${b.title + 1}` : b.menu !== null ? `m${b.menu + 1}` : '?')).join(',')}`).join(' ')}`);
     } catch (e) { if (!abort.signal.aborted) console.log(`The disc menus could not be read: ${e.message}`); }
     group.menus = count;
     if (!this.queue.groups.has(group.id)) await fs.rm(dir, { recursive: true, force: true });

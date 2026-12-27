@@ -16,7 +16,7 @@ const ICONS = {
   upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', close: 'M6 6l12 12M18 6 6 18',
   play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7', forward: 'M9 5l7 7-7 7',
   back10: 'M8.2 5A8.5 8.5 0 1 1 4 9.6M8.8 1.8 7.6 5.3l3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z', ahead10: 'M15.8 5A8.5 8.5 0 1 0 20 9.6M15.2 1.8l1.2 3.5-3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z',
-  start: 'M6 5v14M19 5 9 12l10 7z', end: 'M18 5v14M5 5l10 7-10 7z', ahead: 'M4 6l8 6-8 6zM12 6l8 6-8 6z',
+  pause: 'M8 5v14M16 5v14', start: 'M6 5v14M19 5 9 12l10 7z', end: 'M18 5v14M5 5l10 7-10 7z', ahead: 'M4 6l8 6-8 6zM12 6l8 6-8 6z',
   update: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
 };
 function icon(name) {
@@ -290,6 +290,18 @@ async function fillStrip(strip, url, files, length, play) {
   }
   strip.hidden = false;
 }
+// Play, pause and jump in the video of a menu, for text that is only shown for a while.
+function menuTimeline(video) {
+  const line = h('input', { type: 'range', min: 0, max: 1, step: 0.1, value: 0, 'aria-label': 'Position' });
+  const button = h('button', { type: 'button', className: 'icon', onclick: () => (video.paused ? video.play() : video.pause()) });
+  const show = () => { const text = video.paused ? 'Play' : 'Pause'; button.replaceChildren(icon(text.toLowerCase())); button.title = text; button.setAttribute('aria-label', text); };
+  for (const event of ['play', 'pause']) video.addEventListener(event, show);
+  video.addEventListener('loadedmetadata', () => { line.max = video.duration; });
+  video.addEventListener('timeupdate', () => { if (!video.seeking) line.value = video.currentTime; });
+  line.oninput = () => { video.pause(); video.currentTime = Number(line.value); };
+  show();
+  return h('div', { className: 'timeline' }, button, line);
+}
 // The menus of a disc. Every button is marked with the title it plays, to compare with what the menu says.
 async function openMenu(groupId) {
   let menus;
@@ -317,11 +329,15 @@ async function openMenu(groupId) {
     select.value = item.episode ?? '';
     return select;
   };
+  let marks = true;
   const draw = (n) => {
     const menu = menus[n];
-    const picture = h('div', { className: `menu${menu.picture ? '' : ' blank'}` }, menu.picture && h('img', { src: `/api/groups/${groupId}/menu?n=${n}`, alt: `Menu ${n + 1}` }),
+    const address = `/api/groups/${groupId}/menu`;
+    const video = menu.video && h('video', { src: `${address}-video?n=${n}`, poster: `${address}?n=${n}`, muted: true, loop: true, autoplay: true, playsInline: true });
+    const screen = video || (menu.picture && h('img', { src: `${address}?n=${n}`, alt: `Menu ${n + 1}` }));
+    const picture = h('div', { className: `menu${screen ? '' : ' blank'}${marks ? '' : ' plain'}` }, screen,
       menu.buttons.map((b) => {
-        const el = h('button', { type: 'button', className: b.x + b.width > 0.75 ? 'left' : '', title: label(b), 'aria-label': label(b), onclick: () => (b.menu !== null ? draw(b.menu) : $(`menu-title-${b.title}`)?.focus()) }, h('span', {}, label(b)));
+        const el = h('button', { type: 'button', className: b.height > 0.12 ? 'tall' : b.x + b.width > 0.75 ? 'left' : '', title: label(b), 'aria-label': label(b), onclick: () => (b.menu !== null ? draw(b.menu) : $(`menu-title-${b.title}`)?.focus()) }, h('span', {}, label(b)));
         Object.assign(el.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.width * 100}%`, height: `${b.height * 100}%` });
         return el;
       }));
@@ -330,7 +346,9 @@ async function openMenu(groupId) {
     box.replaceChildren(...[
       menus.length > 1 && h('div', { className: 'steps' }, step('back', 'Previous menu', n - 1), h('span', { className: 'soft' }, `Menu ${n + 1} of ${menus.length}`), step('forward', 'Next menu', n + 1)),
       picture,
-      !menu.picture && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`),
+      screen && h('div', { className: 'menu-tools' }, video && menuTimeline(video),
+        h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: marks, onchange: (e) => { marks = e.target.checked; picture.classList.toggle('plain', !marks); } }), 'Show titles')),
+      !screen && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`),
       here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => h('li', {}, h('span', {}, `Title ${t + 1}`), episodeField(t)))),
     ].filter(Boolean));
   };
