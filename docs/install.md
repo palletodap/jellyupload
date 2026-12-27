@@ -4,8 +4,6 @@ From an empty PC to your first ripped DVD, step by step. You do not need to know
 
 The ready-made USB stick installs both Debian and JellyUpload and asks only three questions. If you would rather install Debian yourself, see [the manual way](#the-manual-way).
 
-> **Test version:** the USB image can be downloaded, but has not been tested from start to finish yet. If it gives you trouble, use [the manual way](#the-manual-way).
-
 **Contents:** [What you need](#what-you-need) · [1. Make the USB stick](#1-make-the-usb-stick) · [2. Start the PC from the stick](#2-start-the-pc-from-the-stick) · [3. Answer three questions](#3-answer-three-questions) · [4. Set it up](#4-set-it-up) · [5. Rip your first DVD](#5-rip-your-first-dvd) · [Connect with SSH](#connect-with-ssh) · [Later](#later) · [The manual way](#the-manual-way) · [Problems](#problems)
 
 ## What you need
@@ -52,7 +50,7 @@ On your normal computer:
 
 The rest runs by itself. When it says the installation is complete, remove the USB stick and press **Continue**.
 
-The PC restarts and installs JellyUpload, which often takes 5 to 15 minutes. It is done when the screen says **JellyUpload is ready** and shows its address. You can now disconnect the screen and keyboard, and leave the machine turned on.
+The PC restarts and installs JellyUpload, which often takes 5 to 15 minutes. If it says **It did not work** once at the beginning, just wait; it tries again by itself. It is done when the screen says **JellyUpload is ready** and shows its address. You can now disconnect the screen and keyboard, and leave the machine turned on.
 
 ## 4. Set it up
 
@@ -73,6 +71,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
    - Press **Test drive**.
    - Put your audio and subtitle languages in the order you prefer.
 5. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the library when an upload is done.
+   - JellyUpload makes the preview images for Jellyfin's timeline. To use them, turn on trickplay and **Save trickplay images next to media** for the library in Jellyfin.
 
 ## 5. Rip your first DVD
 
@@ -82,6 +81,8 @@ Start with a movie; it is easier than a TV show.
 2. Check the title. If it is wrong, press **Change title** and search.
 3. Turn on **Upload when ripped** and press **Rip and upload**.
 4. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background.
+
+**TV shows:** check the season and the first episode, and press **Number all**. Leave **Upload when ripped** off the first time. When an episode has been ripped, press its play button to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
 
 ## Connect with SSH
 

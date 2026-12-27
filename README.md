@@ -28,13 +28,15 @@ Working through a pile of DVDs looks like this:
 2. Check the suggestion, turn on **Upload when ripped**, and press **Rip and upload**.
 3. The disc is ejected when it has been ripped. Insert the next one while the last is still uploading.
 
-One disc is ripped at a time. Files can go to as many movie and show libraries as you have. JellyUpload also makes the preview images for Jellyfin's timeline (trickplay), so your server does not have to; this needs trickplay and *Save trickplay images next to media* turned on for the library in Jellyfin. Your Jellyfin server can be another machine or a NAS you reach over SFTP, or the files can be saved in a folder on the same machine. There are no accounts and no cloud: everything runs on your own network and is set up in the browser.
+One disc is ripped at a time. Files can go to as many movie and show libraries as you have. Your Jellyfin server can be another machine or a NAS you reach over SFTP, or the files can be saved in a folder on the same machine. There are no accounts and no cloud: everything runs on your own network and is set up in the browser.
 
 ## How it works
 
 1. **Add** files or folders in the browser, or insert a DVD.
 2. **Check** the title, season and episode. They are read from the file name or disc and looked up on TMDB. If it is unsure, search by title, or paste an IMDb or TMDB link.
 3. **Upload.** The file is sent over SFTP, or to a local folder, and appears in the library only when it is complete. Jellyfin can be asked to scan afterwards.
+
+JellyUpload also makes the preview images for Jellyfin's timeline (trickplay), so your server does not have to. This needs trickplay and *Save trickplay images next to media* turned on for the library in Jellyfin. You can turn it off under **Settings, Jellyfin**.
 
 `Home.Alone.2.1992.1080p.mkv` and `the.bear.s02e03.mkv` become:
 
@@ -47,7 +49,7 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 ## Install
 
-**Easiest: the ready-made USB stick.** It installs Debian and JellyUpload on a spare PC and asks only for keyboard, password and disk. Follow the [step-by-step guide](docs/install.md); you do not need to know Linux. (The USB image is a test version.)
+**Easiest: the ready-made USB stick.** It installs Debian and JellyUpload on a spare PC and asks only for keyboard, password and disk. Follow the [step-by-step guide](docs/install.md); you do not need to know Linux.
 
 **Already have a machine with [Debian 13](https://www.debian.org/download)** (64-bit)? Run this:
 
@@ -67,10 +69,17 @@ Connect a DVD drive to the JellyUpload machine. It is found by itself and shown 
 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
 - **Edit while it rips.** Title, season and episode can be changed at any time before the upload.
-- **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Press the play button to compare it with the description from TMDB, and look out for the warning when a length does not match TMDB.
+- **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Look out for the warning when a length does not match TMDB.
+- **Not sure which episode it is?** Press the play button when it has been ripped. Jump around with the timeline and the images, read what TMDB says about each episode, and press **It is this one** at the right one.
+- **Discs that list an episode twice:** many discs also hold one long title with everything, or the same episodes again. Those are left unticked.
 - **Audio and subtitles:** choose your languages in order of preference. The first one on the disc becomes the default. Other languages can be kept or removed.
+- **Stop at any time.** You are asked whether to keep the titles that are already ripped.
 
-![Language priorities for DVDs](docs/dvd-settings.png)
+<img src="docs/player.jpg" alt="The player with timeline, images and buttons" width="510">
+
+<sub>Film in the picture: Big Buck Bunny, (c) Blender Foundation, [peach.blender.org](https://peach.blender.org), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).</sub>
+
+![Drives and language priorities for DVDs](docs/dvd-settings.png)
 
 Copying protected discs is restricted in many countries, even discs you own. Check the rules where you live.
 
