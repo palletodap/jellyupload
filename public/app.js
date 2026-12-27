@@ -15,6 +15,8 @@ function h(tag, props = {}, ...children) {
 const ICONS = {
   upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', close: 'M6 6l12 12M18 6 6 18',
   play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7',
+  back10: 'M8.2 5A8.5 8.5 0 1 1 4 9.6M8.8 1.8 7.6 5.3l3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z', ahead10: 'M15.8 5A8.5 8.5 0 1 0 20 9.6M15.2 1.8l1.2 3.5-3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z',
+  start: 'M6 5v14M19 5 9 12l10 7z', end: 'M18 5v14M5 5l10 7-10 7z', ahead: 'M4 6l8 6-8 6zM12 6l8 6-8 6z',
   update: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
 };
 function icon(name) {
@@ -237,7 +239,7 @@ async function openClip(group, item) {
   let from = 0;
   let length = item.seconds ?? 0;
   const video = h('video', { controls: true, autoplay: true });
-  const play = (to) => { from = Math.max(0, length ? Math.min(to, length - 10) : to); video.src = `${url}/clip?at=${Math.trunc(from)}`; };
+  const play = (to) => { from = Math.max(0, length ? Math.min(to, length - 10) : to); video.src = `${url}/clip?at=${Math.trunc(from)}`; line.value = from; show(from); };
   // Short jumps stay in what the browser already has, when they can; otherwise the video is converted from there.
   const jump = (by) => {
     const to = Math.max(-from, video.currentTime + by);
@@ -248,7 +250,8 @@ async function openClip(group, item) {
   const time = h('span', { className: 'soft' });
   const line = h('input', { type: 'range', min: 0, step: 1, value: 0, 'aria-label': 'Position' });
   const timeline = h('div', { className: 'timeline', hidden: true }, line, time);
-  const last = h('button', { hidden: true, onclick: () => play(length - 60) }, 'Last minute');
+  const skip = (name, label, onclick) => h('button', { type: 'button', className: 'icon', icon: name, title: label, 'aria-label': label, onclick });
+  const last = skip('end', 'Last minute', () => play(length - 60));
   const strip = h('div', { className: 'strip', hidden: true });
   let dragging = false;
   const show = (s) => { time.textContent = `${clock(s)} / ${clock(length)}`; };
@@ -258,8 +261,8 @@ async function openClip(group, item) {
   line.addEventListener('change', () => { dragging = false; play(Number(line.value)); });
   video.addEventListener('error', () => { if (video.isConnected) notice('The video could not be played. Is ffmpeg installed?'); });
   const about = h('div', { className: 'plots' });
-  openDialog(item.dest ? base(item.dest) : item.name, video, timeline, strip, h('div', { className: 'buttons' },
-    h('button', { onclick: () => play(0) }, 'Start'), h('button', { onclick: () => jump(-10), title: '10 seconds back', 'aria-label': '10 seconds back' }, '−10 s'), h('button', { onclick: () => jump(10), title: '10 seconds ahead', 'aria-label': '10 seconds ahead' }, '+10 s'), h('button', { onclick: () => jump(120), title: '2 minutes ahead', 'aria-label': '2 minutes ahead' }, '+2 min'), last), about);
+  openDialog(item.dest ? base(item.dest) : item.name, video, timeline, strip, h('div', { className: 'skips' },
+    skip('start', 'From start', () => play(0)), skip('back10', '10 seconds back', () => jump(-10)), skip('ahead10', '10 seconds ahead', () => jump(10)), skip('ahead', '2 minutes ahead', () => jump(120)), last), about);
   setLength();
   play(0);
   renderPlots(about, group.id, item.id);
