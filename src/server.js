@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { Updater } from './update.js';
 import { Settings } from './settings.js';
 import { HttpError, Queue, jellyfin } from './queue.js';
@@ -75,6 +75,21 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     return res;
   }
 
+  // The length of the video, and the number of files with timeline images made so far.
+  async function preview(id) {
+    const item = queue.item(id);
+    const seconds = item.seconds || await new Promise((resolve) => {
+      execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', queue.stagePath(item)], { timeout: 20000 }, (e, out) => resolve(Math.round(Number(out)) || null));
+    });
+    return { seconds, tiles: item.tiles || 0, making: queue.needsTiles(item) };
+  }
+  async function tiles(id, n, res) {
+    const body = await readFile(join(queue.tilesPath(queue.item(id)), `${Math.trunc(n) || 0}.jpg`)).catch(() => { throw new HttpError(404, 'Not found'); });
+    res.setHeader('content-type', 'image/jpeg');
+    res.end(body);
+    return res;
+  }
+
   const login = (req, res) => {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     res.setHeader('set-cookie', `jellyupload=${settings.issueToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
@@ -108,8 +123,10 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
       case 'PUT items/:id/data': return { received: (await queue.receive(id, Number(url.searchParams.get('offset')), req)).received };
+      case 'GET items/:id/preview': return preview(id);
+      case 'GET items/:id/tiles': return tiles(id, Number(url.searchParams.get('n')), res);
       case 'GET items/:id/clip': return clip(id, Number(url.searchParams.get('at')), res);
-      case 'GET groups/:id/season': { const { match } = queue.group(id); return match?.tmdb && match.type === 'tv' ? queue.tmdb.season(match.tmdb, url.searchParams.get('n')) : []; }
+      case 'GET groups/:id/season': { const { match } = queue.group(id); return match?.tmdb && match.type === 'tv' ? queue.tmdb.season(match.tmdb, url.searchParams.get('n'), match.originalLang) : []; }
       case 'PATCH items/:id': return queue.editItem(id, await json(req));
       case 'DELETE items/:id': return queue.remove(id);
       case 'POST items/:id/retry': return queue.retry(id, false);

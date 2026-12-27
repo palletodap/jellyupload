@@ -72,10 +72,17 @@ export class Tmdb {
     return { candidates, certain, match: best ? await this.details(type, best.tmdb) : null };
   }
 
-  async season(id, season) {
-    const key = `${id}/${season}`;
+  // Descriptions missing in the chosen language are taken from `fallback`, the language the show was made in.
+  async season(id, season, fallback) {
+    const own = await this.seasonIn(id, season, this.language);
+    if (!fallback || this.language.startsWith(fallback) || own.every((e) => e.overview)) return own;
+    const other = await this.seasonIn(id, season, fallback).catch(() => []);
+    return own.map((e) => ({ ...e, overview: e.overview || (other.find((o) => o.number === e.number)?.overview ?? '') }));
+  }
+  async seasonIn(id, season, language) {
+    const key = `${id}/${season}/${language}`;
     if (!this.seasons.has(key)) {
-      const p = this.get(`/tv/${Number(id)}/season/${Number(season)}`);
+      const p = this.get(`/tv/${Number(id)}/season/${Number(season)}`, { language });
       this.seasons.set(key, p);
       p.catch(() => this.seasons.delete(key));
     }

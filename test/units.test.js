@@ -1,3 +1,5 @@
+import { Tmdb } from '../src/tmdb.js';
+import { mockTmdb } from './mock-tmdb.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parse.js';
@@ -104,4 +106,14 @@ test('updating from the web UI', async (t) => {
   spawnSync('rm', ['-r', join(dir, 'active')]);
   const state = await u.state();
   assert.deepEqual([state.running, state.result, state.finished, state.restart, state.log.at(-1)], [false, 'failed', 1700000000000, true, 'E: no network']);
+});
+
+test('episode descriptions come from the original language when the chosen one has none', async (t) => {
+  const server = mockTmdb().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const tmdb = new Tmdb({ key: 'x', language: 'da-DK', base: `http://127.0.0.1:${server.address().port}` });
+  assert.equal((await tmdb.season(136315, 2))[1].overview, '');
+  assert.equal((await tmdb.season(136315, 2, 'en'))[1].overview, 'About Pasta');
+  assert.equal((await tmdb.season(136315, 2, 'da'))[1].overview, '');
 });

@@ -231,29 +231,82 @@ function episodesOf(group, season) {
   }
   return seasons.get(key);
 }
-function openClip(group, item) {
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+async function openClip(group, item) {
+  const url = `/api/items/${item.id}`;
   let from = 0;
+  let length = item.seconds ?? 0;
   const video = h('video', { controls: true, autoplay: true });
-  const play = (to) => { from = Math.max(0, item.seconds ? Math.min(to, item.seconds - 10) : to); video.src = `/api/items/${item.id}/clip?at=${Math.trunc(from)}`; };
+  const play = (to) => { from = Math.max(0, length ? Math.min(to, length - 10) : to); video.src = `${url}/clip?at=${Math.trunc(from)}`; };
   // The video is converted while it plays, so the player itself does not know the length. This is the timeline.
-  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const time = h('span', { className: 'soft' });
-  const line = item.seconds && h('input', { type: 'range', min: 0, max: item.seconds, step: 1, 'aria-label': 'Position' });
+  const line = h('input', { type: 'range', min: 0, step: 1, value: 0, 'aria-label': 'Position' });
+  const timeline = h('div', { className: 'timeline', hidden: true }, line, time);
+  const last = h('button', { hidden: true, onclick: () => play(length - 60) }, 'Last minute');
+  const strip = h('div', { className: 'strip', hidden: true });
   let dragging = false;
-  const show = (s) => { time.textContent = `${clock(s)} / ${clock(item.seconds)}`; };
-  if (line) {
-    video.addEventListener('timeupdate', () => { if (!dragging) { line.value = from + video.currentTime; show(from + video.currentTime); } });
-    line.addEventListener('input', () => { dragging = true; show(line.value); });
-    line.addEventListener('change', () => { dragging = false; play(Number(line.value)); });
-  }
+  const show = (s) => { time.textContent = `${clock(s)} / ${clock(length)}`; };
+  const setLength = () => { line.max = length; timeline.hidden = last.hidden = !length; show(from + video.currentTime); };
+  video.addEventListener('timeupdate', () => { if (!dragging) { line.value = from + video.currentTime; show(from + video.currentTime); } });
+  line.addEventListener('input', () => { dragging = true; show(line.value); });
+  line.addEventListener('change', () => { dragging = false; play(Number(line.value)); });
   video.addEventListener('error', () => { if (video.isConnected) notice('The video could not be played. Is ffmpeg installed?'); });
-  const about = episodesOf(group, item.season).filter((e) => e.number >= item.episode && e.number <= item.episodeEnd);
-  openDialog(item.dest ? base(item.dest) : item.name, video, line && h('div', { className: 'timeline' }, line, time), h('div', { className: 'buttons' },
-    h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(from + video.currentTime + 120) }, '2 minutes ahead'),
-    item.seconds && h('button', { onclick: () => play(item.seconds - 60) }, 'Last minute')),
-  ...about.map((e) => h('div', { className: 'about' }, e.still && h('img', { src: `https://image.tmdb.org/t/p/w300${e.still}`, alt: '' }),
-    h('div', {}, h('p', { className: 'name' }, `TMDB: ${e.number}. ${e.name}`), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.'), h('div', { className: 'links' }, tmdbEpisode(group, item.season, e.number, 'TMDB'))))));
+  const about = h('div', { className: 'plots' });
+  openDialog(item.dest ? base(item.dest) : item.name, video, timeline, strip, h('div', { className: 'buttons' },
+    h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(from + video.currentTime + 120) }, '2 minutes ahead'), last), about);
+  setLength();
   play(0);
+  renderPlots(about, group.id, item.id);
+
+  // The images are made in the background after the rip, so they can turn up while the video is open.
+  while (video.isConnected) {
+    const info = await api('GET', `items/${item.id}/preview`).catch(() => null);
+    if (!info || !video.isConnected) return;
+    if (!length && info.seconds) { length = info.seconds; setLength(); }
+    if (info.tiles && length) return fillStrip(strip, url, info.tiles, length, play);
+    if (!info.making) return;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+// One image for every half minute. Each file holds 10 x 10 images, 10 seconds apart.
+async function fillStrip(strip, url, files, length, play) {
+  const sheet = new Image();
+  sheet.src = `${url}/tiles?n=0`;
+  try { await sheet.decode(); } catch { return; }
+  for (let s = 0; s < length && s < files * 1000; s += 30) {
+    const n = s / 10 % 100;
+    const button = h('button', { type: 'button', title: clock(s), 'aria-label': `Play from ${clock(s)}`, onclick: () => play(s) }, h('span', {}, clock(s)));
+    Object.assign(button.style, { aspectRatio: `${sheet.naturalWidth} / ${sheet.naturalHeight}`, backgroundImage: `url("${url}/tiles?n=${Math.floor(s / 1000)}")`, backgroundPosition: `${n % 10 / 9 * 100}% ${Math.floor(n / 10) / 9 * 100}%` });
+    strip.append(button);
+  }
+  strip.hidden = false;
+}
+// What TMDB writes about the episodes this file could be, to compare with the video.
+function renderPlots(box, groupId, itemId) {
+  const group = state.groups.find((g) => g.id === groupId);
+  const items = state.items.filter((i) => i.group === groupId && i.kind === 'video');
+  const item = items.find((i) => i.id === itemId);
+  if (!group || !item) return;
+  $('dialog-title').textContent = item.dest ? base(item.dest) : item.name;
+  const all = episodesOf(group, item.season);
+  const mine = (e) => e.number >= item.episode && e.number <= item.episodeEnd;
+  const plot = (e, extra) => h('div', { className: 'about' }, e.still && h('img', { src: `https://image.tmdb.org/t/p/w300${e.still}`, alt: '' }),
+    h('div', {}, h('p', { className: 'name' }, `${e.number}. ${e.name}`, tmdbEpisode(group, item.season, e.number)), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.'), extra));
+  const used = items.filter((i) => i.season === item.season && i.episode !== null && (i.rip !== 'pending' || i.selected)).map((i) => i.episode);
+  const near = all.filter((e) => !mine(e) && used.length && e.number >= Math.min(...used) - 2 && e.number <= Math.max(...used) + 2);
+  const locked = item.status !== 'review' || item.episodeEnd > item.episode;
+  const open = box.querySelector('details')?.open;
+  const choose = async (e) => {
+    // A file that already has this number takes over the number of this one.
+    const other = items.find((i) => i !== item && i.status === 'review' && i.season === item.season && i.episode === e.number && i.episodeEnd === e.number);
+    await act(async () => {
+      await api('PATCH', `items/${item.id}`, { episode: e.number, episodeEnd: e.number });
+      if (other) await api('PATCH', `items/${other.id}`, { episode: item.episode, episodeEnd: item.episode });
+    });
+    renderPlots(box, groupId, itemId);
+  };
+  box.replaceChildren(...all.filter(mine).map((e) => plot(e)), ...(near.length ? [h('details', { open: open ?? true }, h('summary', {}, 'Compare with other episodes'),
+    near.map((e) => plot(e, !locked && h('button', { type: 'button', onclick: () => choose(e) }, 'It is this one'))))] : []));
 }
 
 const names = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'code' });
