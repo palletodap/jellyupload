@@ -273,6 +273,7 @@ function fileRow(group, item, alone) {
     h('div', { className: 'grow' },
       h('p', { className: 'name', title: item.dest }, !on ? source : item.dest ? base(item.dest) : group.match ? 'Choose season and episode' : source),
       on && (item.dest || group.match) && h('p', { className: 'soft' }, [status, source].filter(Boolean).join(' · ')),
+      pending && Number.isInteger(item.copyOf) && h('p', { className: 'soft' }, `Same as title ${item.copyOf + 1}`),
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
       item.rip === 'failed' && h('p', { className: 'bad' }, `Rip failed: ${item.error}`),
       item.trackNote && h('p', { className: 'warn' }, item.trackNote),

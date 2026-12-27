@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createApp } from '../src/server.js';
-import { findDrives, parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
+import { findCopies, findDrives, parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
 import { mockTmdb } from './mock-tmdb.js';
 
 test('disc labels', () => {
@@ -18,9 +18,15 @@ test('disc labels', () => {
   assert.equal(parseLabel('8_MILE_16X9').title, '8 Mile');
 });
 test('choosing titles', () => {
-  const t = [130, 22, 23, 21, 22, 44].map((m, index) => ({ index, seconds: m * 60 }));
+  const t = [130, 22, 23, 21, 22, 44].map((m, index) => ({ index, seconds: m * 60, bytes: m * 4e7 + index * 1e7 }));
   assert.deepEqual(pickTitles(t, 'tv'), [1, 2, 3, 4]);
   assert.deepEqual(pickTitles(t, 'movie'), [0]);
+});
+test('a disc with every episode twice', () => {
+  const episodes = [[1440, 1.0e9], [1441, 0.9965e9], [1260, 0.8908e9], [1140, 0.8042e9], [1380, 0.9585e9]];
+  const t = [...episodes, ...episodes].map(([seconds, bytes], index) => ({ index, seconds, bytes }));
+  assert.deepEqual(pickTitles(t, 'tv'), [0, 1, 2, 3, 4]);
+  assert.deepEqual([...findCopies(t)], [[5, 0], [6, 1], [7, 2], [8, 3], [9, 4]]);
 });
 test('MakeMKV lines with commas and quotes', () => {
   assert.deepEqual(parseLine('MSG:5,0,1,"a, \\"b\\"","%1"'), { kind: 'MSG', fields: ['5', '0', '1', 'a, "b"', '%1'] });

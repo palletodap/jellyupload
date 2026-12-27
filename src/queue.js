@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { kindOf, normalize, parse } from './parse.js';
 import { clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
-import { pickTitles } from './dvd.js';
+import { findCopies, pickTitles } from './dvd.js';
 import { createTarget, sendFile } from './target.js';
 import { Tmdb } from './tmdb.js';
 import { readJson, writeJson } from './settings.js';
@@ -126,10 +126,11 @@ export class Queue {
   addDisc({ title, season, disc, label, type, titles }) {
     const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc } };
     this.groups.set(group.id, group);
+    const copies = findCopies(titles);
     for (const t of titles) {
       const id = randomUUID().replaceAll('-', '').slice(0, 24);
       this.items.set(id, {
-        id, group: group.id, rel: `${label}, title ${t.index + 1}`, name: 'title.mkv', kind: 'video', title: t.index, seconds: t.seconds,
+        id, group: group.id, rel: `${label}, title ${t.index + 1}`, name: 'title.mkv', kind: 'video', title: t.index, copyOf: copies.get(t.index) ?? null, seconds: t.seconds,
         size: t.bytes, received: 0, sent: 0, status: 'review', rip: 'pending', ripped: 0, selected: false, resolution: null,
         discTracks: t.tracks, season: null, episode: null, episodeEnd: null, added: Date.now(), attempts: 0, nextTry: 0,
       });
@@ -139,7 +140,7 @@ export class Queue {
   }
   chooseTitles(group) {
     const items = this.itemsOf(group).filter((i) => i.rip === 'pending');
-    const picked = pickTitles(items.map((i) => ({ index: i.title, seconds: i.seconds })), group.type);
+    const picked = pickTitles(items.map((i) => ({ index: i.title, seconds: i.seconds, bytes: i.size })), group.type);
     for (const i of items) i.selected = picked.includes(i.title);
     this.numberEpisodes(group, group.disc.season ?? 1, group.disc.number > 1 ? null : 1);
   }

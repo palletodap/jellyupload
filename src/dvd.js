@@ -65,8 +65,21 @@ export function parseLabel(label) {
   return { title: text, season, disc };
 }
 
+// Some discs hold every episode twice: the same video under two title numbers, with the same length and size.
+// Returns a map from the copy to the title it repeats.
+export function findCopies(titles) {
+  const copies = new Map();
+  titles.forEach((t, n) => {
+    const first = titles.slice(0, n).find((o) => !copies.has(o.index) && Math.abs(o.seconds - t.seconds) <= 1 && Math.abs(o.bytes - t.bytes) <= t.bytes * 0.002);
+    if (first) copies.set(t.index, first.index);
+  });
+  return copies;
+}
+
 // Episodes: the largest group of titles of similar length. Movie: the longest one.
-export function pickTitles(titles, type) {
+export function pickTitles(all, type) {
+  const copies = findCopies(all);
+  const titles = all.filter((t) => !copies.has(t.index));
   if (!titles.length) return [];
   if (type === 'movie') return [titles.reduce((a, b) => (b.seconds > a.seconds ? b : a)).index];
   const groups = titles.map((t) => titles.filter((o) => Math.abs(o.seconds - t.seconds) <= t.seconds * 0.2));
