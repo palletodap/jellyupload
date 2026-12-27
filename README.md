@@ -36,7 +36,7 @@ One disc is ripped at a time. Files can go to as many movie and show libraries a
 2. **Check** the title, season and episode. They are read from the file name or disc and looked up on TMDB. If it is unsure, search by title, or paste an IMDb or TMDB link.
 3. **Upload.** The file is sent over SFTP, or to a local folder, and appears in the library only when it is complete. Jellyfin can be asked to scan afterwards.
 
-JellyUpload also makes the preview images for Jellyfin's timeline (trickplay), so your server does not have to. This needs trickplay and *Save trickplay images next to media* turned on for the library in Jellyfin. The list shows when they are ready. On the server they are in a folder ending in `.trickplay` next to the video. You can turn it off under **Settings, Jellyfin**.
+JellyUpload also makes the preview images for Jellyfin's timeline (trickplay), so your server does not have to. This needs trickplay and *Save trickplay images next to media* turned on for the library in Jellyfin. Press **Show timeline images** in the list to see them, before the upload or for as long as the local copy is kept. On the server they are in a folder ending in `.trickplay` next to the video. You can turn it off under **Settings, Jellyfin**.
 
 `Home.Alone.2.1992.1080p.mkv` and `the.bear.s02e03.mkv` become:
 

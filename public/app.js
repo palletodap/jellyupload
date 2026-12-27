@@ -234,7 +234,7 @@ function episodesOf(group, season) {
   return seasons.get(key);
 }
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-async function openClip(group, item) {
+async function openClip(group, item, start = 0) {
   const url = `/api/items/${item.id}`;
   let from = 0;
   let length = item.seconds ?? 0;
@@ -264,7 +264,7 @@ async function openClip(group, item) {
   openDialog(item.dest ? base(item.dest) : item.name, video, timeline, strip, h('div', { className: 'skips' },
     skip('start', 'From start', () => play(0)), skip('back10', '10 seconds back', () => jump(-10)), skip('ahead10', '10 seconds ahead', () => jump(10)), skip('ahead', '2 minutes ahead', () => jump(120)), last), about);
   setLength();
-  play(0);
+  play(start);
   renderPlots(about, group.id, item.id);
 
   // The images are made in the background after the rip, so they can turn up while the video is open.
@@ -277,12 +277,22 @@ async function openClip(group, item) {
     await new Promise((r) => setTimeout(r, 3000));
   }
 }
-// One image for every half minute. Each file holds 10 x 10 images, 10 seconds apart.
-async function fillStrip(strip, url, files, length, play) {
+// All the timeline images of a video, as they are sent to Jellyfin.
+async function openTiles(group, item) {
+  const grid = h('div', { className: 'strip all', hidden: true });
+  const text = h('p', { className: 'soft', role: 'status' }, 'Loading ...');
+  openDialog(item.dest ? base(item.dest) : item.name, text, grid);
+  const info = await api('GET', `items/${item.id}/preview`).catch(() => null);
+  if (!grid.isConnected) return;
+  if (info?.tiles && info.seconds) await fillStrip(grid, `/api/items/${item.id}`, info.tiles, info.seconds, (s) => openClip(group, item, s), 10);
+  text.textContent = grid.hidden ? 'The images could not be shown' : `${grid.children.length} images, 10 seconds apart. Press one to play from there.`;
+}
+// One image for every half minute, or as often as asked. Each file holds 10 x 10 images, 10 seconds apart.
+async function fillStrip(strip, url, files, length, play, every = 30) {
   const sheet = new Image();
   sheet.src = `${url}/tiles?n=0`;
   try { await sheet.decode(); } catch { return; }
-  for (let s = 0; s < length && s < files * 1000; s += 30) {
+  for (let s = 0; s < length && s < files * 1000; s += every) {
     const n = s / 10 % 100;
     const button = h('button', { type: 'button', title: clock(s), 'aria-label': `Play from ${clock(s)}`, onclick: () => play(s) }, h('span', {}, clock(s)));
     Object.assign(button.style, { aspectRatio: `${sheet.naturalWidth} / ${sheet.naturalHeight}`, backgroundImage: `url("${url}/tiles?n=${Math.floor(s / 1000)}")`, backgroundPosition: `${n % 10 / 9 * 100}% ${Math.floor(n / 10) / 9 * 100}%` });
@@ -430,7 +440,7 @@ function fileRow(group, item, alone) {
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
       item.rip === 'failed' && h('p', { className: 'bad' }, `Rip failed: ${item.error}`),
       item.trackNote && h('p', { className: 'warn' }, item.trackNote),
-      state.drawing === item.id ? h('p', { className: 'soft' }, 'Making timeline images ...') : item.tiles > 0 ? h('p', { className: 'soft' }, 'Timeline images are ready') : item.tiles === 0 && h('p', { className: 'warn' }, 'Timeline images could not be made. Jellyfin can make them instead'),
+      state.drawing === item.id ? h('p', { className: 'soft' }, 'Making timeline images ...') : item.tiles > 0 ? h('p', {}, h('button', { type: 'button', className: 'link', onclick: () => openTiles(group, item) }, 'Show timeline images')) : item.tiles === 0 && h('p', { className: 'warn' }, 'Timeline images could not be made. Jellyfin can make them instead'),
       mismatch && h('p', { className: 'warn' }, `The episode is ${expected} min on TMDB, but ${minutes(item.seconds)} on the disc. `,
         !isDouble && !doubles.has(item.id) && h('button', { className: 'link', onclick: () => { doubles.add(item.id); renderCard(group, true); $(`episodeEnd-${item.id}`)?.focus(); } }, 'Is it a double episode?')),
       item.rip === 'ripping' && h('progress', { id: `rip-${item.id}`, max: 1, value: item.ripped, 'aria-label': 'Rip progress' })),
@@ -547,13 +557,16 @@ function transferRow(item) {
       h('p', { className: tone }, status),
       (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Progress' })),
     h('div', { className: 'buttons' },
+      item.tiles > 0 && (item.status !== 'done' || item.local) && button('tiles', 'Show timeline images', 'link'),
       item.status === 'done' ? item.local && [button('remove', 'Delete copy', 'link danger'), button('resend', 'Send again')]
         : [button('remove', 'Cancel', 'link danger'), item.status === 'conflict' && button('overwrite', 'Overwrite'), item.error && button('retry', 'Try now')]));
 }
 // The listener sits on the list, so no click is lost when the rows are redrawn.
 $('transfers').addEventListener('click', (e) => {
   const { act: action, id } = e.target.dataset;
-  if (action === 'remove') act(() => api('DELETE', `items/${id}`));
+  const item = state.items.find((i) => i.id === id);
+  if (action === 'tiles') { if (item) openTiles(state.groups.find((g) => g.id === item.group), item); }
+  else if (action === 'remove') act(() => api('DELETE', `items/${id}`));
   else if (action) act(() => api('POST', `items/${id}/${action}`));
 });
 function renderDrive({ status, label, error, ok }) {
