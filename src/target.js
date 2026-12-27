@@ -1,0 +1,146 @@
+// Modtageren af filerne: en lokal mappe eller en SFTP-server, bag samme grænseflade.
+import * as fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
+import ssh2 from 'ssh2';
+
+const BLOCK = 32000;
+const WINDOW = 64; // samtidige blokke; holder farten oppe på forbindelser med høj svartid
+
+class LocalTarget {
+  rewind = 0;
+  async list(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    return entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).map((e) => e.name);
+  }
+  async size(path) {
+    try { return (await fs.stat(path)).size; } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  }
+  async mkdirp(dir) { await fs.mkdir(dir, { recursive: true }); }
+  async open(path, exists) {
+    const file = await fs.open(path, exists ? 'r+' : 'w');
+    return { write: (buf, pos) => file.write(buf, 0, buf.length, pos), close: () => file.close() };
+  }
+  async rename(from, to) { await fs.rename(from, to); }
+  async remove(path) { await fs.rm(path, { force: true }); }
+  async home() { return '/'; }
+  close() {}
+}
+
+class SftpTarget {
+  rewind = BLOCK * WINDOW; // ved afbrydelse kan kun de sidste WINDOW blokke have huller
+  constructor(settings, onHostKey) { this.settings = settings; this.onHostKey = onHostKey; }
+
+  connect() {
+    this.connection ??= new Promise((resolve, reject) => {
+      const s = this.settings;
+      const client = new ssh2.Client();
+      let changed = false;
+      const drop = (error) => {
+        if (this.client === client) { this.client = null; this.connection = null; }
+        for (const fail of this.waiting) fail(error);
+        this.waiting.clear();
+        reject(error);
+      };
+      this.client = client;
+      this.waiting = new Set();
+      client.on('ready', () => client.sftp((e, sftp) => {
+        if (e) { client.end(); return drop(e); }
+        sftp.on('error', drop);
+        resolve(sftp);
+      }));
+      client.on('error', (e) => drop(changed ? new Error('Serverens SSH-nøgle er ændret. Tjek serveren, og vælg "Glem servernøgle" under Indstillinger, hvis det er forventet.')
+        : e.level === 'client-authentication' ? new Error('SFTP-login blev afvist: forkert brugernavn, adgangskode eller nøgle') : e));
+      client.on('close', () => drop(new Error('SFTP-forbindelsen blev lukket')));
+      client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => s.password)));
+      try {
+        client.connect({
+          host: s.host, port: s.port, username: s.username, tryKeyboard: Boolean(s.password),
+          ...(s.password && { password: s.password }),
+          ...(s.privateKey && { privateKey: s.privateKey + '\n', passphrase: s.passphrase || undefined }),
+          readyTimeout: 20000, keepaliveInterval: 15000, keepaliveCountMax: 3,
+          hostVerifier: (key) => {
+            const print = `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
+            if (s.hostKey && s.hostKey !== print) { changed = true; return false; }
+            this.fingerprint = print;
+            return true;
+          },
+        });
+      } catch (e) { drop(e); }
+    }).then((sftp) => {
+      // Først efter login er godkendt, stoler vi på nøglen fremover.
+      if (!this.settings.hostKey) { this.settings.hostKey = this.fingerprint; this.onHostKey?.(this.fingerprint); }
+      return sftp;
+    });
+    return this.connection;
+  }
+
+  async call(method, ...args) {
+    const sftp = await this.connect();
+    const { waiting } = this;
+    return new Promise((resolve, reject) => {
+      waiting.add(reject);
+      const done = (fn, v) => { waiting.delete(reject); fn(v); };
+      try { sftp[method](...args, (e, value) => (e ? done(reject, e) : done(resolve, value))); } catch (e) { done(reject, e); }
+    });
+  }
+  async list(dir) {
+    const entries = await this.call('readdir', dir);
+    return entries.filter((e) => e.attrs.isDirectory() || e.attrs.isSymbolicLink()).map((e) => e.filename).filter((n) => n !== '.' && n !== '..');
+  }
+  async size(path) {
+    try { return (await this.call('stat', path)).size; } catch (e) { if (e.code === 2) return null; throw e; }
+  }
+  async mkdirp(dir) {
+    if (dir === '/' || dir === '.' || (await this.size(dir)) !== null) return;
+    await this.mkdirp(posix.dirname(dir));
+    try { await this.call('mkdir', dir); } catch (e) { if ((await this.size(dir)) === null) throw e; }
+  }
+  async open(path, exists) {
+    const handle = await this.call('open', path, exists ? 'r+' : 'w');
+    return { write: (buf, pos) => this.call('write', handle, buf, 0, buf.length, pos), close: () => this.call('close', handle) };
+  }
+  async rename(from, to, overwrite) {
+    if (!overwrite) return this.call('rename', from, to);
+    try { await this.call('ext_openssh_rename', from, to); } catch {
+      if ((await this.size(from)) === null) throw new Error('Den midlertidige fil mangler på serveren');
+      if ((await this.size(to)) !== null) await this.call('unlink', to);
+      await this.call('rename', from, to);
+    }
+  }
+  async remove(path) { try { await this.call('unlink', path); } catch (e) { if (e.code !== 2) throw e; } }
+  async home() { return this.call('realpath', '.'); }
+  close() { this.client?.end(); }
+}
+
+export const createTarget = (settings, onHostKey) => (settings.storage === 'local' ? new LocalTarget() : new SftpTarget(settings, onHostKey));
+
+// Sender en lokal fil fra `offset`. Venter altid på den ældste blok, så huller højst ligger i det sidste vindue.
+export async function sendFile(target, source, path, { offset, exists, signal, onProgress }) {
+  const input = await fs.open(source, 'r');
+  let output;
+  const pending = [];
+  try {
+    output = await target.open(path, exists);
+    const { size } = await input.stat();
+    for (let pos = offset; pos < size;) {
+      signal?.throwIfAborted();
+      const buf = Buffer.allocUnsafe(Math.min(BLOCK, size - pos));
+      const { bytesRead } = await input.read(buf, 0, buf.length, pos);
+      if (!bytesRead) throw new Error('Filen i mellemlageret er for kort');
+      const at = pos;
+      const write = output.write(buf.subarray(0, bytesRead), at).then(() => at + bytesRead);
+      write.catch(() => {});
+      pending.push(write);
+      pos += bytesRead;
+      if (pending.length >= WINDOW) onProgress?.(await pending.shift());
+    }
+    while (pending.length) onProgress?.(await pending.shift());
+    await output.close();
+    output = null;
+  } finally {
+    await Promise.allSettled(pending);
+    await output?.close().catch(() => {});
+    await input.close();
+  }
+}

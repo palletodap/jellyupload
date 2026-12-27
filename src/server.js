@@ -1,0 +1,159 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join, posix } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Settings } from './settings.js';
+import { HttpError, Queue, jellyfin } from './queue.js';
+import { createTarget } from './target.js';
+import { Tmdb } from './tmdb.js';
+
+const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
+const HEADERS = {
+  'content-security-policy': "default-src 'self'; img-src 'self' https://image.tmdb.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-cache',
+};
+
+async function json(req) {
+  let text = '';
+  for await (const chunk of req.setEncoding('utf8')) {
+    text += chunk;
+    if (text.length > 100000) throw new HttpError(413, 'For stor forespørgsel');
+  }
+  try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Ugyldig JSON'); }
+}
+
+export function createApp({ dataDir, tmdbBase, retryMs }) {
+  const settings = new Settings(join(dataDir, 'settings.json'));
+  const queue = new Queue({ dataDir, settings, tmdbBase, retryMs });
+
+  async function withTarget(draft, work) {
+    const target = createTarget(draft);
+    try { return await work(target); } finally { target.close(); }
+  }
+  const tests = {
+    async storage(draft) {
+      return withTarget(draft, async (target) => {
+        await target.home();
+        const dirs = [draft.moviesDir, draft.showsDir].filter(Boolean);
+        for (const dir of dirs) {
+          try { await target.list(dir); } catch (e) { throw new Error(`Kan ikke læse ${dir}: ${e.message}`); }
+          try { await target.mkdirp(posix.join(dir, '.jellyupload')); } catch (e) { throw new Error(`Kan ikke skrive i ${dir}: ${e.message}`); }
+        }
+        return dirs.length ? 'Forbindelsen virker, og mapperne kan skrives i' : 'Forbindelsen virker. Vælg nu mapperne';
+      });
+    },
+    async tmdb(draft) {
+      await new Tmdb({ key: draft.tmdbKey, language: draft.language, ...(tmdbBase && { base: tmdbBase }) }).get('/configuration');
+      return 'TMDB-nøglen virker';
+    },
+    async jellyfin(draft) {
+      const info = await (await jellyfin(draft, '/System/Info')).json();
+      return `Forbundet til ${info.ServerName ?? 'Jellyfin'} ${info.Version ?? ''}`.trim();
+    },
+  };
+
+  const login = (req, res) => {
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    res.setHeader('set-cookie', `jellyupload=${settings.issueToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
+  };
+  const authed = (req) => settings.validToken(/(?:^|;\s*)jellyupload=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]);
+
+  async function api(req, res, url) {
+    const [, , area, id, action] = url.pathname.split('/');
+    const route = `${req.method} ${area}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
+    // En fremmed side kan ikke sætte denne header uden CORS-tilladelse, som vi aldrig giver.
+    if (req.method !== 'GET' && req.headers['x-jellyupload'] !== '1') throw new HttpError(403, 'Afvist');
+
+    if (route === 'GET session') return { setup: !settings.auth, loggedIn: authed(req) };
+    if (route === 'POST setup') {
+      const { password } = await json(req);
+      if (settings.auth) throw new HttpError(409, 'Adgangskoden er allerede valgt');
+      settings.setPassword(password);
+      return login(req, res);
+    }
+    if (route === 'POST login') {
+      const { password } = await json(req);
+      if (!settings.checkPassword(password)) { await sleep(1000); throw new HttpError(401, 'Forkert adgangskode'); }
+      return login(req, res);
+    }
+    if (!authed(req)) throw new HttpError(401, 'Log ind først');
+
+    switch (route) {
+      case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
+      case 'GET state': return queue.state();
+      case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
+      case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
+      case 'GET items/:id': return { received: queue.item(id).received };
+      case 'PUT items/:id/data': return { received: (await queue.receive(id, Number(url.searchParams.get('offset')), req)).received };
+      case 'PATCH items/:id': return queue.editItem(id, await json(req));
+      case 'DELETE items/:id': return queue.remove(id);
+      case 'POST items/:id/retry': return queue.retry(id, false);
+      case 'POST items/:id/overwrite': return queue.retry(id, true);
+      case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
+      case 'POST groups/:id/approve': return queue.approve(id);
+      case 'DELETE groups/:id': return queue.removeGroup(id);
+      case 'DELETE done': return queue.clearDone();
+      case 'GET settings': return settings.visible();
+      case 'PUT settings': settings.update(settings.merge(await json(req))); queue.applySettings(); return settings.visible();
+      case 'POST password': {
+        const { current, password } = await json(req);
+        if (!settings.checkPassword(current)) throw new HttpError(403, 'Den nuværende adgangskode er forkert');
+        settings.setPassword(password);
+        return login(req, res);
+      }
+      case 'POST test/:id': {
+        if (!Object.hasOwn(tests, id)) break;
+        return { message: await tests[id](settings.merge(await json(req))) };
+      }
+      case 'POST browse': {
+        const { path, settings: draft } = await json(req);
+        return withTarget(settings.merge(draft), async (target) => {
+          const at = path || (await target.home());
+          return { path: at, dirs: (await target.list(at)).filter((n) => !n.startsWith('.')).sort((a, b) => a.localeCompare(b, 'da')) };
+        });
+      }
+    }
+    throw new HttpError(404, 'Ukendt adresse');
+  }
+
+  const server = http.createServer(async (req, res) => {
+    for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      if (url.pathname.startsWith('/api/')) {
+        const body = JSON.stringify((await api(req, res, url)) ?? { ok: true });
+        res.setHeader('content-type', 'application/json');
+        return res.end(body);
+      }
+      const file = FILES[url.pathname];
+      if (!file || req.method !== 'GET') throw new HttpError(404, 'Findes ikke');
+      const body = await readFile(join(PUBLIC, file[0]));
+      res.setHeader('content-type', `${file[1]}; charset=utf-8`);
+      res.end(body);
+    } catch (e) {
+      if (res.destroyed || res.headersSent) return;
+      res.statusCode = e.status ?? 502;
+      res.setHeader('content-type', 'application/json');
+      if (!req.complete) res.setHeader('connection', 'close');
+      res.end(JSON.stringify({ error: e.message }));
+    }
+  });
+  server.requestTimeout = 0; // store bidder over langsomt wifi
+  return { server, queue, settings };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const port = Number(process.env.PORT) || 8080;
+  const app = createApp({ dataDir: process.env.DATA_DIR || 'data' });
+  app.server.listen(port, () => console.log(`JellyUpload kører på http://localhost:${port}`));
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, async () => {
+      app.server.close();
+      app.server.closeAllConnections();
+      await app.queue.close();
+      process.exit(0);
+    });
+  }
+}

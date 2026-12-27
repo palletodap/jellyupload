@@ -1,0 +1,11 @@
+services:
+  jellyupload:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports: ["80:8080"]
+    volumes:
+      # Indstillinger, kø og mellemlager. Skal have plads til de filer, der venter.
+      - ./data:/data
+      # Kun hvis Jellyfin-mapperne ligger på denne maskine:
+      # - /sti/til/medier:/media
