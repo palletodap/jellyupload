@@ -104,7 +104,7 @@ test('from upload to finished file', async (t) => {
 
     app.queue.items.get(id).finished -= 3 * 864e5;
     await until(async () => !(await find(id)).item.local);
-    await assert.rejects(fs.stat(stage), { code: 'ENOENT' });
+    await until(() => fs.stat(stage).then(() => false, (e) => e.code === 'ENOENT')); // it is marked just before the file is gone
     assert.equal(await fs.readFile(item.dest, 'utf8'), 'kept');
     assert.equal((await call('POST', `items/${id}/resend`)).status, 409);
   });
