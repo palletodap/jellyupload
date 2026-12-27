@@ -67,11 +67,12 @@ export function parseLabel(label) {
 }
 
 // Finds titles that mostly repeat video from other titles of similar length (`cells` comes from readLayout).
+// Some discs have each episode both whole and without the intro; the whole one is kept.
 // Returns Map(index → { title, part }): the title it has most in common with, and how much of it is repeated.
 export function findCopies(titles) {
   const kept = [];
   const copies = new Map();
-  for (const t of titles.filter((x) => x.cells?.length).sort((a, b) => jumps(a.cells) - jumps(b.cells) || a.index - b.index)) {
+  for (const t of titles.filter((x) => x.cells?.length).sort((a, b) => jumps(a.cells) - jumps(b.cells) || b.seconds - a.seconds || a.index - b.index)) {
     const alike = kept.filter((k) => Math.abs(k.seconds - t.seconds) <= t.seconds * 0.5);
     const part = shared(t.cells, alike.flatMap((k) => k.cells));
     if (part < 0.5) { kept.push(t); continue; }

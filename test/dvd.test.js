@@ -33,6 +33,10 @@ test('titles that repeat other titles are left out', () => {
   assert.deepEqual([...findCopies(t)], [[4, { title: 3, part: 1 }], [0, { title: 1, part: 1 }]]);
   assert.deepEqual(pickTitles(t, 'tv'), [1, 2, 3]);
   assert.deepEqual(pickTitles(t, 'movie'), [5]);
+
+  // Each episode whole and without its first part, in either order.
+  const pairs = [[cell(0, 99), 1440], [cell(8, 99), 1320], [cell(108, 199), 1320], [cell(100, 199), 1440], [cell(200, 299), 1440], [cell(208, 299), 1320]];
+  assert.deepEqual(pickTitles(pairs.map(([c, seconds], index) => ({ index, seconds, cells: [c] })), 'tv'), [0, 3, 4]);
 });
 test('MakeMKV lines with commas and quotes', () => {
   assert.deepEqual(parseLine('MSG:5,0,1,"a, \\"b\\"","%1"'), { kind: 'MSG', fields: ['5', '0', '1', 'a, "b"', '%1'] });
