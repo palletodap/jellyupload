@@ -1,0 +1,30 @@
+# Builds the USB image and publishes it under Releases whenever something in image/ changes.
+name: USB image
+on:
+  push:
+    branches: ['claude/relaxed-newton-0mqylv', main]
+    paths: ['image/**', '.github/workflows/usb-image.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: usb-image
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xorriso cpio
+      - run: image/build.sh jellyupload-usb.iso
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          **Test version.** Installs Debian 13 and JellyUpload on a spare 64-bit PC. **The disk you choose is erased.** The whole installation has not been tested from start to finish yet.
+
+          Download \`jellyupload-usb.iso\` below and follow the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/HEAD/docs/install.md#1-make-the-usb-stick).
+
+          SHA-256: \`$(sha256sum jellyupload-usb.iso | cut -d' ' -f1)\`
+          NOTES
+          gh release create "usb-$GITHUB_RUN_NUMBER" jellyupload-usb.iso --target "$GITHUB_SHA" --prerelease --title "USB image $GITHUB_RUN_NUMBER" --notes-file notes.md
