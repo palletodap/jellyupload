@@ -47,9 +47,9 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 ## Install
 
-**New to Linux? Follow the [step-by-step guide](docs/install.md).** It covers everything from the USB stick and Debian to SSH and your first DVD.
+**Easiest: the ready-made USB stick.** It installs Debian and JellyUpload on a spare PC and asks only for keyboard, password and disk. Follow the [step-by-step guide](docs/install.md); you do not need to know Linux. (The image is still being tested and cannot be downloaded yet; the guide also covers installing by hand.)
 
-If you already have a machine with [Debian 13](https://www.debian.org/download) (64-bit), run this:
+**Already have a machine with [Debian 13](https://www.debian.org/download)** (64-bit)? Run this:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
@@ -94,6 +94,8 @@ npm ci
 npm start
 npm test
 ```
+
+`image/build.sh` builds the USB image: the official Debian installer with the answers in `image/preseed.cfg` added.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 

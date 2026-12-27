@@ -1,8 +1,12 @@
 # Installation guide
 
-From an empty PC to your first ripped DVD, step by step. You do not need to know Linux. You copy two commands in total; the rest is done in a browser.
+From an empty PC to your first ripped DVD, step by step. You do not need to know Linux.
 
-**Contents:** [What you need](#what-you-need) · [1. Make the USB stick](#1-make-the-usb-stick) · [2. Start the PC from the stick](#2-start-the-pc-from-the-stick) · [3. Install Debian](#3-install-debian) · [4. Find the address](#4-find-the-address) · [5. Connect with SSH](#5-connect-with-ssh) · [6. Install JellyUpload](#6-install-jellyupload) · [7. Set it up](#7-set-it-up) · [8. Rip your first DVD](#8-rip-your-first-dvd) · [Later](#later) · [Problems](#problems)
+The ready-made USB stick installs both Debian and JellyUpload and asks only three questions. If you would rather install Debian yourself, see [the manual way](#the-manual-way).
+
+> **Not ready yet:** the USB image is still being tested and cannot be downloaded. Until then, use [the manual way](#the-manual-way).
+
+**Contents:** [What you need](#what-you-need) · [1. Make the USB stick](#1-make-the-usb-stick) · [2. Start the PC from the stick](#2-start-the-pc-from-the-stick) · [3. Answer three questions](#3-answer-three-questions) · [4. Set it up](#4-set-it-up) · [5. Rip your first DVD](#5-rip-your-first-dvd) · [Connect with SSH](#connect-with-ssh) · [Later](#later) · [The manual way](#the-manual-way) · [Problems](#problems)
 
 ## What you need
 
@@ -17,11 +21,13 @@ From an empty PC to your first ripped DVD, step by step. You do not need to know
 
 On your normal computer:
 
-1. Open [debian.org/download](https://www.debian.org/download). The download starts by itself. The file has a name like `debian-13.8.0-amd64-netinst.iso`.
+1. Download `jellyupload-usb.iso` from the [latest release](https://github.com/palletodap/jellyupload/releases/latest). It is about 760 MB.
 2. Download and open [balenaEtcher](https://etcher.balena.io).
-3. Choose **Flash from file** and pick the Debian file.
+3. Choose **Flash from file** and pick the file.
 4. Choose **Select target** and pick your USB stick. Check that it really is the stick.
 5. Press **Flash!** and wait until it is done. If Windows offers to format the stick afterwards, say no.
+
+**Label the stick.** It is an installer: it can erase a PC, though never before you have chosen a disk and answered Yes.
 
 ## 2. Start the PC from the stick
 
@@ -36,9 +42,95 @@ On your normal computer:
    | Others | Often F8, F10, F11 or F12 |
 
 3. Pick the USB stick from the list. If it is shown twice, choose the one with **UEFI** in its name.
-4. Choose **Graphical install**.
+4. Choose **Install JellyUpload** and press Enter.
 
-## 3. Install Debian
+## 3. Answer three questions
+
+1. **Keyboard:** choose your own, so the password is typed correctly.
+2. **Password:** choose one for the upload machine itself, and type it twice. **Write it down.** You need it if you ever connect with SSH. The username is `jelly`.
+3. **Disk:** choose the disk inside the PC, not the USB stick; check the size. Then answer **Yes** to write the changes. **This erases the disk.**
+
+The rest runs by itself. When it says the installation is complete, remove the USB stick and press **Continue**.
+
+The PC restarts and installs JellyUpload, which often takes 5 to 15 minutes. It is done when the screen says **JellyUpload is ready** and shows its address. You can now disconnect the screen and keyboard, and leave the machine turned on.
+
+## 4. Set it up
+
+Open the address in a browser on your normal computer or phone, for example `http://192.168.1.50`. `http://jellyupload.local` works on most devices too. Write `http`, not `https`.
+
+**Choose a password right away.** The first person to open the page sets it. Then go through **Settings** and press **Save changes** when you are done:
+
+1. **Connection:** where your Jellyfin movies and shows are.
+   - *On another machine or a NAS:* choose **Server over SFTP** and enter the same address, username and password as in FileZilla or another SFTP program. The port is usually 22.
+   - Press **Browse** to pick the movie folder and the show folder.
+   - Press **Test connection**.
+2. **Titles:** the key that lets JellyUpload look up titles and posters. It is free:
+   - [Create a user at TMDB](https://www.themoviedb.org/signup) and log in.
+   - Open [Settings, API](https://www.themoviedb.org/settings/api) and ask for a key for personal use.
+   - Copy the **API key** into JellyUpload and press **Test TMDB**.
+3. **DVD:** connect the drive to the upload machine. It appears in the list after a few seconds.
+   - Follow the link next to **MakeMKV key**, and copy the key into the field.
+   - Press **Test drive**.
+   - Put your audio and subtitle languages in the order you prefer.
+4. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the library when an upload is done.
+
+## 5. Rip your first DVD
+
+Start with a movie; it is easier than a TV show.
+
+1. Go to **Upload** and insert the disc. After a little while it appears under **Ready for review**.
+2. Check the title. If it is wrong, press **Change title** and search.
+3. Turn on **Upload when ripped** and press **Rip and upload**.
+4. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background.
+
+## Connect with SSH
+
+You only need this for updates and troubleshooting. SSH lets you type commands on the upload machine from your normal computer, so you can copy and paste.
+
+1. Open a terminal on your normal computer:
+   - **Windows:** press Start, type `terminal` and open **Terminal**. On older versions, open **PowerShell**.
+   - **Mac:** press Cmd + Space, type `terminal` and open **Terminal**.
+   - **Linux:** open your terminal program.
+2. Type this with the address of **your** machine, and press Enter. The username is `jelly`, or the one you chose if you installed Debian yourself:
+
+   ```bash
+   ssh jelly@192.168.1.50
+   ```
+
+3. The first time, it asks whether you want to continue connecting. Type `yes` and press Enter.
+4. Type your password for the upload machine and press Enter. Again, nothing is shown while you type.
+
+When the line starts with something like `jelly@jellyupload:~$`, you are connected. Everything you type now happens on the upload machine.
+
+## Later
+
+JellyUpload starts by itself whenever the machine is turned on.
+
+**Update JellyUpload:** [connect with SSH](#connect-with-ssh) and run this. Your settings are kept.
+
+```bash
+wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
+```
+
+**Update Debian**, for example once a month:
+
+```bash
+sudo apt update && sudo apt full-upgrade
+```
+
+**Turn the machine off** properly:
+
+```bash
+sudo poweroff
+```
+
+**Keep the same address:** your router can give the machine a new address some day. Look for *DHCP reservation* or *static lease* in the router's settings to give it a fixed one.
+
+## The manual way
+
+Use the ordinary Debian installer if you want to choose everything yourself. Download it from [debian.org/download](https://www.debian.org/download), put it on the stick as in step 1, start the PC from it as in step 2, and choose **Graphical install**.
+
+### Install Debian
 
 Answer the questions like this. If a question is not listed here, keep the suggested answer.
 
@@ -64,7 +156,7 @@ Answer the questions like this. If a question is not listed here, keep the sugge
 
 When it says the installation is complete, remove the USB stick and press **Continue**. The PC restarts and ends at a black screen with the text `jellyupload login:`. That is how it should look.
 
-## 4. Find the address
+### Find the address
 
 1. On the upload machine, type your username and press Enter, then your password and Enter. **Nothing is shown while you type the password.** That is normal.
 2. Type this and press Enter:
@@ -77,86 +169,21 @@ When it says the installation is complete, remove the USB stick and press **Cont
 
 You no longer need its screen and keyboard. Leave the machine turned on.
 
-## 5. Connect with SSH
+### Install JellyUpload
 
-SSH lets you type commands on the upload machine from your normal computer, so you can copy and paste.
-
-1. Open a terminal on your normal computer:
-   - **Windows:** press Start, type `terminal` and open **Terminal**. On older versions, open **PowerShell**.
-   - **Mac:** press Cmd + Space, type `terminal` and open **Terminal**.
-   - **Linux:** open your terminal program.
-2. Type this with **your own username and address**, and press Enter:
-
-   ```bash
-   ssh anna@192.168.1.50
-   ```
-
-3. The first time, it asks whether you want to continue connecting. Type `yes` and press Enter.
-4. Type your password for the upload machine and press Enter. Again, nothing is shown while you type.
-
-When the line starts with something like `anna@jellyupload:~$`, you are connected. Everything you type now happens on the upload machine.
-
-## 6. Install JellyUpload
-
-1. Copy this line, paste it into the terminal and press Enter. In Windows you paste with a right-click or Ctrl + Shift + V, on a Mac with Cmd + V.
+1. [Connect with SSH](#connect-with-ssh).
+2. Copy this line, paste it into the terminal and press Enter. In Windows you paste with a right-click or Ctrl + Shift + V, on a Mac with Cmd + V.
 
    ```bash
    wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
    ```
 
-2. Type your password if it asks for it.
-3. Wait. It installs everything, including [MakeMKV](https://www.makemkv.com) for DVDs, and accepts the MakeMKV license for you. It often takes 5 to 15 minutes, depending on the PC and your connection.
+3. Type your password if it asks for it.
+4. Wait. It installs everything, including [MakeMKV](https://www.makemkv.com) for DVDs, and accepts the MakeMKV license for you. It often takes 5 to 15 minutes, depending on the PC and your connection.
 
 It ends with **JellyUpload is running** and an address. You can then type `exit` and close the terminal.
 
-## 7. Set it up
-
-Open the address in a browser on your normal computer or phone, for example `http://192.168.1.50`. `http://jellyupload.local` works on most devices too. Write `http`, not `https`.
-
-**Choose a password right away.** The first person to open the page sets it. Then go through **Settings** and press **Save changes** when you are done:
-
-1. **Connection:** where your Jellyfin movies and shows are.
-   - *On another machine or a NAS:* choose **Server over SFTP** and enter the same address, username and password as in FileZilla or another SFTP program. The port is usually 22.
-   - Press **Browse** to pick the movie folder and the show folder.
-   - Press **Test connection**.
-2. **Titles:** the key that lets JellyUpload look up titles and posters. It is free:
-   - [Create a user at TMDB](https://www.themoviedb.org/signup) and log in.
-   - Open [Settings, API](https://www.themoviedb.org/settings/api) and ask for a key for personal use.
-   - Copy the **API key** into JellyUpload and press **Test TMDB**.
-3. **DVD:** connect the drive to the upload machine. It appears in the list after a few seconds.
-   - Follow the link next to **MakeMKV key**, and copy the key into the field.
-   - Press **Test drive**.
-   - Put your audio and subtitle languages in the order you prefer.
-4. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the library when an upload is done.
-
-## 8. Rip your first DVD
-
-Start with a movie; it is easier than a TV show.
-
-1. Go to **Upload** and insert the disc. After a little while it appears under **Ready for review**.
-2. Check the title. If it is wrong, press **Change title** and search.
-3. Turn on **Upload when ripped** and press **Rip and upload**.
-4. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background.
-
-## Later
-
-JellyUpload starts by itself whenever the machine is turned on.
-
-**Update JellyUpload:** connect with SSH as in step 5, and run the line from step 6 again. Your settings are kept.
-
-**Update Debian**, for example once a month:
-
-```bash
-sudo apt update && sudo apt full-upgrade
-```
-
-**Turn the machine off** properly:
-
-```bash
-sudo poweroff
-```
-
-**Keep the same address:** your router can give the machine a new address some day. Look for *DHCP reservation* or *static lease* in the router's settings to give it a fixed one.
+Continue with [Set it up](#4-set-it-up).
 
 ## Problems
 
@@ -164,12 +191,13 @@ sudo poweroff
 | --- | --- |
 | The PC does not start from the USB stick | Try another USB port, and press the boot menu key sooner. If needed, turn on USB boot in the BIOS, which often opens with F1, F2 or Del |
 | The installer finds no network | Check the cable, and use a cable instead of Wi-Fi |
+| The screen keeps saying **It did not work** | The machine has no internet. Check the network cable and the router; it tries again by itself |
 | `hostname -I` shows nothing | The network cable is not connected, or the router does not answer. Check it, and restart the machine |
 | `Connection timed out` with SSH | Check the address, that the machine is on, and that both are on the same network, not a guest network |
 | `Connection refused` with SSH | **SSH server** was not ticked. Log in on the machine itself and run `sudo apt install openssh-server` |
 | `Permission denied` with SSH | Check the username and password for the upload machine. Capital letters matter |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Normal if you have just reinstalled Debian. Run `ssh-keygen -R 192.168.1.50` on your normal computer with your own address, and try again |
-| `is not in the sudoers file` or `sudo: command not found` | A root password was set in step 3. The easiest fix is to install Debian again and leave it empty |
+| `is not in the sudoers file` or `sudo: command not found` | A root password was set while installing Debian yourself. The easiest fix is to install again and leave it empty |
 | The page does not open | Use `http://` and the number address. Then run `sudo systemctl restart jellyupload` on the machine |
 | The DVD drive is not found | Try another USB port directly on the machine, not through a hub |
 | Something else | Run `sudo journalctl -u jellyupload -n 50`, and [open an issue](https://github.com/palletodap/jellyupload/issues) with what it says. Remove private details first |
