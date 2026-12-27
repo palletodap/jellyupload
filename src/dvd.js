@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { jumps, readLayout, shared } from './ifo.js';
+import { drawMenu, readMenus } from './menu.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
 const MIN_SECONDS = 600; // shorter titles are menus and trailers
@@ -80,6 +81,18 @@ export function findCopies(titles) {
     copies.set(t.index, { title: most, part });
   }
   return copies;
+}
+
+// Which title in the list a menu button plays: { title: index, inside: true when it starts in the middle }.
+export function titleOf({ number, set, sector }, titles) {
+  const copies = findCopies(titles);
+  const starts = (t) => t.cells?.[0]?.set === set && t.cells[0].first === sector;
+  const named = titles.find((t) => t.number === number);
+  const kept = titles.filter((t) => !copies.has(t.index)).sort((a, b) => a.seconds - b.seconds);
+  if (named && copies.has(named.index) && starts(named)) return { title: copies.get(named.index).title, inside: false };
+  const hit = named && starts(named) ? named : kept.find(starts) ?? kept.find((t) => t.cells?.some((c) => c.set === set && c.first <= sector && sector <= c.last));
+  if (hit) return { title: hit.index, inside: !starts(hit) };
+  return named ? { title: copies.get(named.index)?.title ?? named.index, inside: false } : null;
 }
 
 // Episodes: the largest group of titles of similar length. Movie: the longest one.
@@ -189,7 +202,7 @@ export class Drive {
   }
   get source() { return `${this.device.startsWith('/dev/') ? 'dev' : 'iso'}:${this.device}`; }
   get options() { return { key: this.settings.values.makemkvKey, signal: this.abort.signal }; }
-  set(status, extra = {}) { this.state = { status, label: this.label, ...extra }; }
+  set(status, extra = {}) { this.state = { status, label: this.label, group: this.group, ...extra }; }
 
   poll() {
     if (this.busy || this.closed) return this.busy;
@@ -224,6 +237,8 @@ export class Drive {
   }
 
   async scan() {
+    this.menuAbort?.abort();
+    await this.reading;
     this.set('scanning');
     this.abort = new AbortController();
     const { name, titles } = await this.makemkv.titles(this.source, this.options);
@@ -234,12 +249,39 @@ export class Drive {
     } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
     const parsed = parseLabel(this.label || name);
     this.label ||= '';
+    const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles });
+    this.group = group.id;
+    this.reading = this.readMenu(group, titles);
     this.set('ready');
-    this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles });
+  }
+  // Reads the menus while the user looks at the list. A rip waits for it, so that they do not compete for the drive.
+  async readMenu(group, titles) {
+    const abort = this.menuAbort = new AbortController();
+    const dir = join(this.queue.menus, group.id);
+    group.menus = 'reading';
+    let count = 0;
+    try {
+      const { audioLangs } = this.settings.values;
+      const menus = await readMenus(this.device, { languages: [...languageList(audioLangs), 'en'], signal: abort.signal });
+      await fs.mkdir(dir, { recursive: true });
+      const list = [];
+      for (const [i, m] of menus.entries()) {
+        const picture = Boolean(m.video) && await drawMenu(m, join(dir, `${i}.jpg`), abort.signal);
+        list.push({ picture, protected: m.protected, buttons: m.buttons.map((b) => ({ ...b, other: Boolean(b.title), ...(b.title && titleOf(b.title, titles)), ...(!b.title && { title: null }) })) });
+      }
+      for (const b of list.flatMap((m) => m.buttons)) if (typeof b.title === 'object') b.title = null; // plays something that is not in the list
+      await fs.writeFile(join(dir, 'menus.json'), JSON.stringify(list));
+      count = list.length;
+      console.log(`Disc menus: ${list.map((m, i) => `${i + 1}${m.protected ? ' (protected)' : ''}=${m.buttons.map((b) => (b.title !== null ? `t${b.title + 1}` : b.menu !== null ? `m${b.menu + 1}` : '?')).join(',')}`).join(' ')}`);
+    } catch (e) { if (!abort.signal.aborted) console.log(`The disc menus could not be read: ${e.message}`); }
+    group.menus = count;
+    if (!this.queue.groups.has(group.id)) await fs.rm(dir, { recursive: true, force: true });
+    this.queue.save();
   }
   async rescan() {
     await (['scanning', 'ripping'].includes(this.state.status) ? null : this.busy); // a routine check is over quickly
     if (this.busy) return;
+    this.menuAbort?.abort();
     this.queue.dropDisc();
     this.label = null;
     this.poll();
@@ -257,6 +299,7 @@ export class Drive {
   }
   async rip(items) {
     this.set('ripping');
+    await this.reading;
     let saved = 0;
     for (const item of items) {
       if (item.rip !== 'waiting') continue; // removed meanwhile
@@ -310,6 +353,8 @@ export class Drive {
     this.closed = true;
     clearInterval(this.timer);
     this.abort?.abort();
+    this.menuAbort?.abort();
     await this.busy;
+    await this.reading;
   }
 }

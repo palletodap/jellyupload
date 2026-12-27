@@ -83,8 +83,9 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     });
     return { seconds, tiles: item.tiles || 0, making: queue.needsTiles(item) };
   }
-  async function tiles(id, n, res) {
-    const body = await readFile(join(queue.tilesPath(queue.item(id)), `${Math.trunc(n) || 0}.jpg`)).catch(() => { throw new HttpError(404, 'Not found'); });
+  const tiles = (id, n, res) => sendJpeg(join(queue.tilesPath(queue.item(id)), `${Math.trunc(n) || 0}.jpg`), res);
+  async function sendJpeg(path, res) {
+    const body = await readFile(path).catch(() => { throw new HttpError(404, 'Not found'); });
     res.setHeader('content-type', 'image/jpeg');
     res.end(body);
     return res;
@@ -135,6 +136,8 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
       case 'PATCH groups/:id': return queue.editGroup(id, await json(req));
       case 'POST groups/:id/rip': return drive.start(id, await json(req));
+      case 'GET groups/:id/menus': return JSON.parse(await readFile(join(queue.menus, queue.group(id).id, 'menus.json'), 'utf8').catch(() => '[]'));
+      case 'GET groups/:id/menu': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.jpg`), res);
       case 'POST groups/:id/stop': return queue.stopRip(id);
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');

@@ -36,7 +36,7 @@ One disc is ripped at a time. Files can go to as many movie and show libraries a
 2. **Check** the title, season and episode. They are read from the file name or disc and looked up on TMDB. If it is unsure, search by title, or paste an IMDb or TMDB link.
 3. **Upload.** The file is sent over SFTP, or to a local folder, and appears in the library only when it is complete. Jellyfin can be asked to scan afterwards.
 
-JellyUpload also makes the preview images for Jellyfin's timeline (trickplay), so your server does not have to. This needs trickplay and *Save trickplay images next to media* turned on for the library in Jellyfin. You can turn it off under **Settings, Jellyfin**.
+JellyUpload also makes the preview images for Jellyfin's timeline (trickplay), so your server does not have to. This needs trickplay and *Save trickplay images next to media* turned on for the library in Jellyfin. The list shows when they are ready. On the server they are in a folder ending in `.trickplay` next to the video. You can turn it off under **Settings, Jellyfin**.
 
 `Home.Alone.2.1992.1080p.mkv` and `the.bear.s02e03.mkv` become:
 
@@ -70,7 +70,9 @@ Connect a DVD drive to the JellyUpload machine. It is found by itself and shown 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
 - **Edit while it rips.** Title, season and episode can be changed at any time before the upload.
 - **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Look out for the warning when a length does not match TMDB.
-- **Not sure which episode it is?** Press the play button when it has been ripped. Jump around with the timeline and the images, read what TMDB says about each episode, and press **It is this one** at the right one.
+- **The disc's own menu:** press **Show disc menu** to see it, with every button marked with the title it plays. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. On some discs the picture is copy protected and only the buttons can be shown.
+  <img src="docs/menu.png" alt="A disc menu where each button is marked with its title" width="510">
+- **Still not sure which episode it is?** Press the play button when it has been ripped. Jump around with the timeline and the images, read what TMDB says about each episode, and press **It is this one** at the right one.
 - **Discs that list an episode twice:** many discs also hold one long title with everything, or the same episodes again. Those are left unticked.
 - **Audio and subtitles:** choose your languages in order of preference. The first one on the disc becomes the default. Other languages can be kept or removed.
 - **Stop at any time.** You are asked whether to keep the titles that are already ripped.

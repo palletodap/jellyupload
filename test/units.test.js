@@ -3,9 +3,12 @@ import { mockTmdb } from './mock-tmdb.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parse.js';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import http from 'node:http';
+import { gunzipSync } from 'node:zlib';
+import { execute, readMenus } from '../src/menu.js';
+import { titleOf } from '../src/dvd.js';
 import { Updater } from '../src/update.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -116,4 +119,43 @@ test('episode descriptions come from the original language when the chosen one h
   assert.equal((await tmdb.season(136315, 2))[1].overview, '');
   assert.equal((await tmdb.season(136315, 2, 'en'))[1].overview, 'About Pasta');
   assert.equal((await tmdb.season(136315, 2, 'da'))[1].overview, '');
+});
+
+test('disc menus: where every button leads', async () => {
+  // Made with dvdauthor. The buttons go straight to a title, through a hidden menu that reads a register, and to other menus.
+  const image = join(mkdtempSync(join(tmpdir(), 'jellyupload-menu-')), 'menu.iso');
+  writeFileSync(image, gunzipSync(readFileSync(new URL('menu.iso.gz', import.meta.url))));
+  const menus = await readMenus(image);
+  assert.deepEqual(menus.map((m) => m.buttons.map((b) => (b.title ? `title ${b.title.number} at ${b.title.sector}` : `menu ${b.menu}`))), [
+    ['title 4 at 0', 'menu 1', 'menu 1'],
+    ['title 3 at 59133', 'title 1 at 0', 'menu 2'],
+    ['title 2 at 29221', 'title 3 at 72949', 'menu 0'],
+  ]);
+  assert.ok(menus.every((m) => m.video.length && !m.protected));
+  const { x, y, width, height } = menus[1].buttons[0];
+  assert.deepEqual([x, y, width, height].map((n) => n.toFixed(2)), ['0.13', '0.24', '0.57', '0.08']);
+});
+
+test('menu commands', () => {
+  const memory = { general: new Array(16).fill(0), system: new Array(24).fill(0) };
+  const run = (hex) => execute(Buffer.from(hex, 'hex'), memory);
+  assert.deepEqual(run('3002000000030000'), { jump: ['title', 3] });
+  assert.deepEqual(run('3005000200010000'), { jump: ['set title', 1, 2] });
+  assert.equal(run('7100000100050000'), null); // g1 = 5
+  assert.equal(memory.general[1], 5);
+  assert.deepEqual(run('20a4000100050007'), { jump: ['chain', 7] }); // if g1 == 5
+  assert.equal(run('20a4000100060007'), null);
+});
+
+test('a menu button is matched with a title in the list', () => {
+  const cells = (...list) => list.map(([first, last]) => ({ set: 1, first, last }));
+  const titles = [
+    { index: 0, number: 1, seconds: 1500, cells: cells([0, 99]) }, { index: 1, number: 2, seconds: 1450, cells: cells([5, 99]) }, // the same episode without the intro
+    { index: 2, number: 3, seconds: 1500, cells: cells([100, 199]) }, { index: 3, number: 9, seconds: 3000, cells: cells([0, 99], [100, 199]) },
+  ];
+  assert.deepEqual(titleOf({ set: 1, number: 1, sector: 0 }, titles), { title: 0, inside: false });
+  assert.deepEqual(titleOf({ set: 1, number: 2, sector: 5 }, titles), { title: 0, inside: false });
+  assert.deepEqual(titleOf({ set: 1, number: 1, sector: 40 }, titles), { title: 0, inside: true });
+  assert.deepEqual(titleOf({ set: 1, number: 9, sector: 100 }, titles), { title: 2, inside: false }); // second half of "play all"
+  assert.equal(titleOf({ set: 4, number: 7, sector: 0 }, titles), null);
 });

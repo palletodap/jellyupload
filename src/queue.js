@@ -21,13 +21,14 @@ export class Queue {
   constructor({ dataDir, settings, tmdbBase, retryMs = 5000 }) {
     Object.assign(this, { dataDir, settings, tmdbBase, retryMs });
     this.stage = join(dataDir, 'stage');
+    this.menus = join(dataDir, 'menus');
     this.stateFile = join(dataDir, 'queue.json');
     mkdirSync(this.stage, { recursive: true });
     const saved = readJson(this.stateFile, { items: [], groups: [] });
     this.items = new Map(saved.items.map((i) => [i.id, { ...i, status: i.status === 'sending' ? 'queued' : i.status, nextTry: 0 }]));
     // A rip cannot be resumed; the disc is read again after a restart.
     for (const i of this.items.values()) if (i.rip && i.rip !== 'done') this.items.delete(i.id);
-    this.groups = new Map(saved.groups.map((g) => [g.id, { ...g, searching: false }]));
+    this.groups = new Map(saved.groups.map((g) => [g.id, { ...g, searching: false, ...(g.menus === 'reading' && { menus: 0 }) }]));
     this.needScan = saved.needScan ?? false;
     this.receiving = new Set();
     this.applySettings();
@@ -139,12 +140,13 @@ export class Queue {
       const id = randomUUID().replaceAll('-', '').slice(0, 24);
       this.items.set(id, {
         id, group: group.id, rel: `${label}, title ${t.index + 1}`, name: 'title.mkv', kind: 'video', title: t.index, cells: t.cells, copyOf: copies.get(t.index) ?? null, seconds: t.seconds,
-        size: t.bytes, received: 0, sent: 0, status: 'review', rip: 'pending', ripped: 0, selected: false, resolution: null,
+        size: t.bytes, received: 0, sent: 0, status: 'review', rip: 'pending', ripped: 0, number: t.number, selected: false, resolution: null,
         discTracks: t.tracks, season: null, episode: null, episodeEnd: null, added: Date.now(), attempts: 0, nextTry: 0,
       });
     }
     this.chooseTitles(group);
     this.identify(group, true);
+    return group;
   }
   chooseTitles(group) {
     const items = this.itemsOf(group).filter((i) => i.rip === 'pending');
@@ -384,7 +386,11 @@ export class Queue {
     this.prune();
   }
   prune() {
-    for (const g of this.groups.values()) if (!this.itemsOf(g).length) this.groups.delete(g.id);
+    for (const g of this.groups.values()) {
+      if (this.itemsOf(g).length) continue;
+      this.groups.delete(g.id);
+      if (g.disc) fs.rm(join(this.menus, g.id), { recursive: true, force: true }).catch(() => {});
+    }
     this.save();
   }
 
@@ -454,7 +460,7 @@ export class Queue {
         await target.mkdirp(posix.dirname(item.dest));
         if (!item.overwrite && (await target.size(item.dest)) !== null) { item.status = 'conflict'; return; }
         if (item.tiles) {
-          try { await this.sendTiles(item, signal); } catch (e) {
+          try { await this.sendTiles(item, signal); item.tilesSent = true; } catch (e) {
             signal.throwIfAborted();
             console.error(`The timeline images for ${item.dest} were not uploaded: ${e.message}`);
           }

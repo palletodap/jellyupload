@@ -82,7 +82,7 @@ Start with a movie; it is easier than a TV show.
 3. Turn on **Upload when ripped** and press **Rip and upload**.
 4. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background.
 
-**TV shows:** check the season and the first episode, and press **Number all**. Leave **Upload when ripped** off the first time. When an episode has been ripped, press its play button to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
+**TV shows:** check the season and the first episode, and press **Number all**. **Show disc menu** shows the menu of the disc and which title each button plays, which often tells which episode is which. Leave **Upload when ripped** off the first time. When an episode has been ripped, press its play button to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
 
 ## Connect with SSH
 

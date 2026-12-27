@@ -4,8 +4,8 @@ import { promises as fs } from 'node:fs';
 
 const SECTOR = 2048;
 
-// Returns Map(title number → [{ set, first, last }]), in playing order. Sectors count from the start of the title set.
-export async function readLayout(path) {
+// Calls work({ read, open, files }) with the files in VIDEO_TS. Sectors are 2048 bytes.
+export async function withDisc(path, work) {
   const file = await fs.open(path, 'r');
   try {
     const read = async (sector, size) => {
@@ -34,7 +34,13 @@ export async function readLayout(path) {
       if (!f) throw new Error(`${name} is missing`);
       return read(f.sector, Math.min(f.size, 8 << 20));
     };
+    return await work({ read, open, files });
+  } finally { await file.close(); }
+}
 
+// Returns Map(title number → [{ set, first, last }]), in playing order. Sectors count from the start of the title set.
+export async function readLayout(path) {
+  return withDisc(path, async ({ open }) => {
     const main = await open('VIDEO_TS.IFO');
     const titles = main.subarray(main.readUInt32BE(0xc4) * SECTOR);
     const sets = new Map();
@@ -52,7 +58,7 @@ export async function readLayout(path) {
       layout.set(n + 1, Array.from({ length: chain[3] }, (_, c) => ({ set, first: cells.readUInt32BE(c * 24 + 8), last: cells.readUInt32BE(c * 24 + 20) })));
     }
     return layout;
-  } finally { await file.close(); }
+  });
 }
 
 const sectors = (cells) => cells.reduce((sum, c) => sum + c.last - c.first + 1, 0);

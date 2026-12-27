@@ -14,7 +14,7 @@ function h(tag, props = {}, ...children) {
 // Built-in icons; the paths never come from outside.
 const ICONS = {
   upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', close: 'M6 6l12 12M18 6 6 18',
-  play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7',
+  play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7', forward: 'M9 5l7 7-7 7',
   back10: 'M8.2 5A8.5 8.5 0 1 1 4 9.6M8.8 1.8 7.6 5.3l3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z', ahead10: 'M15.8 5A8.5 8.5 0 1 0 20 9.6M15.2 1.8l1.2 3.5-3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z',
   start: 'M6 5v14M19 5 9 12l10 7z', end: 'M18 5v14M5 5l10 7-10 7z', ahead: 'M4 6l8 6-8 6zM12 6l8 6-8 6z',
   update: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
@@ -290,6 +290,54 @@ async function fillStrip(strip, url, files, length, play) {
   }
   strip.hidden = false;
 }
+// The menus of a disc. Every button is marked with the title it plays, to compare with what the menu says.
+async function openMenu(groupId) {
+  let menus;
+  try { menus = await api('GET', `groups/${groupId}/menus`); } catch (e) { notice(e.message); return; }
+  if (!menus.length) { notice('No menu was found on this disc'); return; }
+  const box = h('div', { className: 'menus' });
+  openDialog('Disc menu', box);
+  const itemOf = (title) => state.items.find((i) => i.group === groupId && i.title === title);
+  const label = (b) => {
+    if (b.title !== null) return b.inside ? `Scene in title ${b.title + 1}` : `Title ${b.title + 1}`;
+    if (b.menu !== null) return `Menu ${b.menu + 1}`;
+    return b.other ? 'Not in the list' : 'Unknown';
+  };
+  const episodeField = (title) => {
+    const group = state.groups.find((g) => g.id === groupId);
+    const item = itemOf(title);
+    if (!item || group?.type !== 'tv') return h('span', { className: 'soft' }, item ? '' : 'Not in the list');
+    if (item.status !== 'review') return h('span', { className: 'soft' }, item.dest ? base(item.dest) : '');
+    if (item.rip === 'pending' && !item.selected) return h('span', { className: 'soft' }, 'Not chosen for ripping');
+    const episodes = episodesOf(group, item.season);
+    const change = (e) => act(() => api('PATCH', `items/${item.id}`, { episode: e.target.value, episodeEnd: e.target.value }));
+    const id = `menu-title-${title}`;
+    if (!episodes.length) return h('input', { id, inputMode: 'numeric', 'aria-label': `Episode for title ${title + 1}`, placeholder: 'Episode', value: item.episode ?? '', onchange: change });
+    const select = h('select', { id, 'aria-label': `Episode for title ${title + 1}`, onchange: change }, h('option', { value: '' }, 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}`)));
+    select.value = item.episode ?? '';
+    return select;
+  };
+  const draw = (n) => {
+    const menu = menus[n];
+    const picture = h('div', { className: `menu${menu.picture ? '' : ' blank'}` }, menu.picture && h('img', { src: `/api/groups/${groupId}/menu?n=${n}`, alt: `Menu ${n + 1}` }),
+      menu.buttons.map((b) => {
+        const el = h('button', { type: 'button', className: b.x + b.width > 0.75 ? 'left' : '', title: label(b), 'aria-label': label(b), onclick: () => (b.menu !== null ? draw(b.menu) : $(`menu-title-${b.title}`)?.focus()) }, h('span', {}, label(b)));
+        Object.assign(el.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.width * 100}%`, height: `${b.height * 100}%` });
+        return el;
+      }));
+    const step = (name, text, to) => h('button', { type: 'button', className: 'icon', icon: name, title: text, 'aria-label': text, disabled: !menus[to], onclick: () => draw(to) });
+    const here = [...new Set(menu.buttons.map((b) => b.title).filter((t) => t !== null))].sort((a, b) => a - b);
+    box.replaceChildren(...[
+      menus.length > 1 && h('div', { className: 'steps' }, step('back', 'Previous menu', n - 1), h('span', { className: 'soft' }, `Menu ${n + 1} of ${menus.length}`), step('forward', 'Next menu', n + 1)),
+      picture,
+      !menu.picture && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`),
+      here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => h('li', {}, h('span', {}, `Title ${t + 1}`), episodeField(t)))),
+    ].filter(Boolean));
+  };
+  // Start with the menu that says most about the titles.
+  const count = menus.map((m) => new Set(m.buttons.map((b) => b.title).filter((t) => t !== null)).size);
+  draw(count.indexOf(Math.max(...count)));
+}
 // What TMDB writes about the episodes this file could be, to compare with the video.
 function renderPlots(box, groupId, itemId) {
   const group = state.groups.find((g) => g.id === groupId);
@@ -364,6 +412,7 @@ function fileRow(group, item, alone) {
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
       item.rip === 'failed' && h('p', { className: 'bad' }, `Rip failed: ${item.error}`),
       item.trackNote && h('p', { className: 'warn' }, item.trackNote),
+      state.drawing === item.id ? h('p', { className: 'soft' }, 'Making timeline images ...') : item.tiles > 0 ? h('p', { className: 'soft' }, 'Timeline images are ready') : item.tiles === 0 && h('p', { className: 'warn' }, 'Timeline images could not be made. Jellyfin can make them instead'),
       mismatch && h('p', { className: 'warn' }, `The episode is ${expected} min on TMDB, but ${minutes(item.seconds)} on the disc. `,
         !isDouble && !doubles.has(item.id) && h('button', { className: 'link', onclick: () => { doubles.add(item.id); renderCard(group, true); $(`episodeEnd-${item.id}`)?.focus(); } }, 'Is it a double episode?')),
       item.rip === 'ripping' && h('progress', { id: `rip-${item.id}`, max: 1, value: item.ripped, 'aria-label': 'Rip progress' })),
@@ -421,7 +470,7 @@ function footer(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (old && !force) {
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) $(`rip-${i.id}`).value = i.ripped;
@@ -438,9 +487,10 @@ function renderCard(group, force) {
       h('div', { className: 'grow' },
         h('h3', {}, m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title'),
         h('p', { className: 'soft' }, group.searching ? 'Looking up the title ...' : [group.type === 'tv' ? 'Show' : 'Movie', group.disc && `DVD: ${group.disc.label}`].filter(Boolean).join(' · ')),
-        (m?.tmdb || m?.imdb) && h('div', { className: 'links' },
-          m.tmdb && external(`TMDB ${m.tmdb}`, `https://www.themoviedb.org/${group.type}/${m.tmdb}`, `Open ${m.title} on TMDB`),
-          m.imdb && external(`IMDb ${m.imdb}`, `https://www.imdb.com/title/${m.imdb}/`, `Open ${m.title} on IMDb`)),
+        (m?.tmdb || m?.imdb || group.menus > 0) && h('div', { className: 'links' },
+          m?.tmdb && external(`TMDB ${m.tmdb}`, `https://www.themoviedb.org/${group.type}/${m.tmdb}`, `Open ${m.title} on TMDB`),
+          m?.imdb && external(`IMDb ${m.imdb}`, `https://www.imdb.com/title/${m.imdb}/`, `Open ${m.title} on IMDb`),
+          group.menus > 0 && h('button', { type: 'button', className: 'external', onclick: () => openMenu(group.id) }, 'Show disc menu')),
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
         group.existing && group.type === 'movie' && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
@@ -468,7 +518,7 @@ function transferRow(item) {
     queued: receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : 'Waiting',
     sending: `Uploading, ${percent}% of ${bytes(item.size)}`,
     conflict: 'The file already exists on the server',
-    done: !item.local ? 'Done' : until ? `Done. Local copy is deleted on ${until}` : 'Done. Local copy is kept',
+    done: `Done${item.tilesSent ? ', with timeline images' : ''}${!item.local ? '' : until ? `. Local copy is deleted on ${until}` : '. Local copy is kept'}`,
   }[item.status];
   const tone = item.status === 'done' ? 'good' : item.status === 'conflict' || item.error ? 'warn' : 'soft';
   const button = (action, text, className) => h('button', { className, 'data-act': action, 'data-id': item.id }, text);
@@ -496,8 +546,13 @@ function renderDrive({ status, label, error, ok }) {
   }[status] ?? '';
   if ($('drive-text').textContent !== text) $('drive-text').textContent = text;
   $('drive-text').className = status === 'error' ? 'bad' : 'soft';
+  const menus = state.groups.find((g) => g.id === state.drive.group)?.menus;
+  $('show-menu').hidden = !menus || !['ready', 'ripping', 'finished'].includes(status);
+  $('show-menu').disabled = menus === 'reading';
+  $('show-menu').textContent = menus === 'reading' ? 'Reading menu ...' : 'Show disc menu';
   $('rescan').hidden = !['ready', 'finished', 'error'].includes(status);
 }
+$('show-menu').onclick = () => openMenu(state.drive.group);
 $('rescan').onclick = () => act(() => api('POST', 'rescan'));
 let lastTransfers = '';
 function render() {
