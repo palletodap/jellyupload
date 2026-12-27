@@ -252,7 +252,7 @@ function openClip(group, item) {
     h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(from + video.currentTime + 120) }, '2 minutes ahead'),
     item.seconds && h('button', { onclick: () => play(item.seconds - 60) }, 'Last minute')),
   ...about.map((e) => h('div', { className: 'about' }, e.still && h('img', { src: `https://image.tmdb.org/t/p/w300${e.still}`, alt: '' }),
-    h('div', {}, h('p', { className: 'name' }, `TMDB: ${e.number}. ${e.name}`), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.'), h('div', { className: 'links' }, tmdbEpisode(group, item.season, e.number))))));
+    h('div', {}, h('p', { className: 'name' }, `TMDB: ${e.number}. ${e.name}`), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.'), h('div', { className: 'links' }, tmdbEpisode(group, item.season, e.number, 'TMDB'))))));
   play(0);
 }
 
@@ -264,7 +264,11 @@ function trackText({ audio, subs }) {
   return `Audio: ${line(audio)}. Subtitles: ${line(subs)}.`;
 }
 const external = (text, href, label) => h('a', { className: 'button external', href, target: '_blank', rel: 'noreferrer', title: label, 'aria-label': label }, text, icon('link'));
-const tmdbEpisode = (group, season, number) => external('TMDB', `https://www.themoviedb.org/tv/${group.match.tmdb}/season/${season}/episode/${number}`, `Open season ${season}, episode ${number} on TMDB`);
+function tmdbEpisode(group, season, number, text) {
+  const link = external(text ?? '', `https://www.themoviedb.org/tv/${group.match.tmdb}/season/${season}/episode/${number}`, `Open season ${season}, episode ${number} on TMDB`);
+  if (!text) link.className = 'external small';
+  return link;
+}
 function fileRow(group, item, alone) {
   const patch = (body) => act(() => api('PATCH', `items/${item.id}`, body));
   const number = (text, key, value = item[key]) => h('label', {}, text, h('input', { id: `${key}-${item.id}`, inputMode: 'numeric', defaultValue: value ?? '', onchange: (e) => patch({ [key]: e.target.value }) }));
@@ -275,13 +279,15 @@ function fileRow(group, item, alone) {
   const known = episodes.filter((e) => e.number >= item.episode && e.number <= item.episodeEnd);
   const expected = known.length && known.every((e) => e.minutes) ? known.reduce((sum, e) => sum + e.minutes, 0) : null;
   const mismatch = tv && on && item.seconds && expected && Math.abs(item.seconds / 60 - expected) > expected * 0.25;
-  let episode = number('Episode', 'episode');
+  const link = tv && group.match?.tmdb && item.season !== null && item.episode !== null && tmdbEpisode(group, item.season, item.episode);
+  const headed = (field, className) => h('div', { className }, h('div', { className: 'over' }, h('label', { htmlFor: field.id }, 'Episode'), link), field);
+  let episode = headed(h('input', { id: `episode-${item.id}`, inputMode: 'numeric', defaultValue: item.episode ?? '', onchange: (e) => patch({ episode: e.target.value }) }), '');
   if (episodes.length) {
     const select = h('select', { id: `episode-${item.id}`, onchange: (e) => patch({ episode: e.target.value, episodeEnd: e.target.value }) },
       h('option', { value: '' }, 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}${e.minutes ? ` (${e.minutes} min)` : ''}`)),
       item.episode !== null && !episodes.some((e) => e.number === item.episode) && h('option', { value: item.episode }, `${item.episode}. Unknown episode`));
     select.value = item.episode ?? '';
-    episode = h('label', { className: 'wide' }, 'Episode', select);
+    episode = headed(select, 'wide');
   }
   const isDouble = item.episodeEnd > item.episode;
   const source = item.seconds ? `Title ${item.title + 1}, ${minutes(item.seconds)}, ${bytes(item.size)}` : `${base(item.rel)}, ${bytes(item.size)}`;
@@ -302,7 +308,6 @@ function fileRow(group, item, alone) {
     on && (tv || item.kind === 'subtitle') && h('div', { className: 'fields' },
       tv && [number('Season', 'season'), episode],
       tv && (isDouble || doubles.has(item.id)) && number('To', 'episodeEnd', isDouble ? item.episodeEnd : null),
-      tv && group.match?.tmdb && item.season !== null && item.episode !== null && tmdbEpisode(group, item.season, item.episode),
       item.kind === 'subtitle' && h('label', {}, 'Language', h('input', { id: `lang-${item.id}`, defaultValue: item.lang ?? '', maxLength: 3, placeholder: 'en', onchange: (e) => patch({ lang: e.target.value.toLowerCase() }) }))),
     !pending && h('div', { className: 'tools' },
       item.kind === 'video' && item.received === item.size && h('button', { className: 'icon', icon: 'play', title: 'Watch', 'aria-label': 'Watch', onclick: () => openClip(group, item) }),
