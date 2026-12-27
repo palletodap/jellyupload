@@ -1,76 +1,84 @@
 # JellyUpload
 
-Webside til at lægge film og serier i Jellyfin-mapper uden FileZilla. Den kører på en maskine, der altid er tændt, fx en ThinkCentre.
+**Get movies and TV shows into your [Jellyfin](https://jellyfin.org) library from a web page, with the right names and in the right folders.**
 
-1. Træk filer eller mapper ind i browseren. De gemmes først på JellyUpload-maskinen.
-2. Titel, sæson og afsnit læses af filnavnet og slås op på TMDB. Er den i tvivl, søger du selv på titel, IMDb-link eller TMDB-link, eller skriver titlen.
-3. Tjek den endelige sti, og godkend.
-4. Filen sendes over SFTP (eller til en lokal mappe) i baggrunden. Browseren kan lukkes, når filen er modtaget.
-5. Når alt er sendt, bedes Jellyfin scanne biblioteket.
+![JellyUpload showing a DVD being ripped, with episode names filled in](docs/ripping.png)
+
+## Why?
+
+Jellyfin finds posters, descriptions and episodes only when files and folders are named the way it expects. Doing that by hand usually means an SFTP program such as FileZilla, looking up titles and years, creating folders and renaming every episode. JellyUpload does it for you:
+
+| By hand | With JellyUpload |
+| --- | --- |
+| Look up the title, year and id | Found automatically on TMDB, or with a quick search |
+| Create folders and rename files | Done for you, and existing folders are reused |
+| Keep the computer on while files are sent | Close the browser once the file is received; the rest runs in the background |
+| Start over when the connection drops | Continues where it left off |
+| Rip a DVD, then work out which episode is which | Insert the disc, check the suggestion, press **Rip** |
+
+It suits you if Jellyfin runs on a server or NAS you reach over SFTP, and you have a small, always-on computer to spare. No accounts and no cloud: it runs on your own network, and everything is set up in the browser.
+
+## How it works
+
+1. **Add** files or folders in the browser, or insert a DVD.
+2. **Check** the title, season and episode. They are read from the file name or disc and looked up on TMDB. If it is unsure, search by title, or paste an IMDb or TMDB link.
+3. **Upload.** The file is sent over SFTP, or to a local folder, and appears in the library only when it is complete. Jellyfin can be asked to scan afterwards.
+
+`Home.Alone.2.1992.1080p.mkv` and `the.bear.s02e03.mkv` become:
 
 ```
-film/Alene hjemme 2 - Glemt i New York (1992)/Alene hjemme 2 - Glemt i New York (1992).mkv
-serier/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.mkv
+movies/Home Alone 2 - Lost in New York (1992)/Home Alone 2 - Lost in New York (1992).mkv
+shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.mkv
 ```
 
-Titlerne er danske som standard. Under Indstillinger kan du vælge engelsk eller vælge, om TMDB- eller IMDb-nummeret skal med i mappenavnet (standard: kun for serier). Findes mappen allerede på serveren, bruges den.
+![Upload page with files ready for review](docs/upload.png)
 
-## Installation på Debian eller Ubuntu
+## Install
 
-Installér Docker og hent dette repo. Kør så i mappen:
+You need a 64-bit PC with [Debian 13](https://www.debian.org/distrib/) and a free [TMDB API key](https://www.themoviedb.org/settings/api). In the Debian installer, choose **SSH server** and **standard system utilities**, no desktop, and leave the root password empty so your own user gets `sudo`. Then run:
 
 ```bash
-docker compose up -d --build
+wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
 ```
 
-Åbn `http://<maskinens-ip>`, og vælg adgangskoden med det samme: den første, der åbner siden, bestemmer den. Resten sættes op under **Indstillinger**.
+Open the address shown at the end and **choose a password right away**: the first person to open the page sets it. Then fill in **Settings**.
 
-Uden Docker (Node.js 22 eller nyere), på port 8080:
+JellyUpload starts by itself after a reboot. Run the same line again to update; settings and queue are kept.
 
-```bash
-npm ci --omit=dev && npm start
-```
+The line also installs [MakeMKV](https://www.makemkv.com) for DVDs and accepts its license. To leave it out, use `sudo MAKEMKV=no bash`.
 
-## Rip af dvd
+## DVDs
 
-Sæt drevet til, og find dets sg-enhed (fx `sg1`):
+Connect a DVD drive, enter your MakeMKV key under **Settings, DVD**, and press **Test drive**.
 
-```bash
-ls /sys/block/sr0/device/scsi_generic
-```
+- **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
+- **Edit while it rips.** Title, season and episode can be changed at any time before the upload.
+- **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Use **Watch clip** to check, and look out for the warning when a length does not match TMDB.
+- **Audio and subtitles:** choose your languages in order of preference. The first one on the disc becomes the default. Other languages can be kept or removed.
 
-Skriv den i en fil ved navn `.env` i mappen (`DVD_SG=/dev/sg1`), og start med dvd-delen slået til:
+![Language priorities for DVDs](docs/dvd-settings.png)
 
-```bash
-docker compose -f compose.yml -f compose.dvd.yml up -d --build
-```
+Copying protected discs is restricted in many countries, even discs you own. Check the rules where you live.
 
-Første gang bygges MakeMKV med, og du accepterer dermed [MakeMKV's licens](https://www.makemkv.com). Læg nøglen ind under **Indstillinger**, og tryk **Test drev**. Tages usb-drevet ud og sættes i igen, skal kommandoen køres igen; tjek også, om `sg`-nummeret er ændret.
+## Good to know
 
-1. Sæt en disc i. Den læses, titlen slås op, og de sandsynlige titler på discen vælges.
-2. Tryk **Rip og upload**, eller rip først og tjek bagefter. Titel, ID, sæson og afsnit kan ændres, mens der rippes.
-3. Discen skubbes ud, når den er færdig.
+- The page uses plain HTTP. Use it on your home network or through a VPN, never open to the internet.
+- The SFTP password and API keys are stored unencrypted in `/var/lib/jellyupload/settings.json`, readable only by the service and root.
+- Finished files are deleted from the JellyUpload machine right away. Under **Settings, Local copies** you can keep them longer. A DVD often takes 4-8 GB.
+- Existing files are never overwritten without asking.
+- If you closed the browser during an upload, add the same file again to continue.
+- Unfinished files are kept in a `.jellyupload` folder inside the movie and show folders.
+- Log: `journalctl -u jellyupload`
+- Forgotten password: stop the service with `sudo systemctl stop jellyupload`, change `"auth"` to `null` in `settings.json`, start it again and choose a new one.
 
-**Serier:** Discen fortæller ikke, hvilke afsnit den indeholder. Skriv det første afsnit, og nummerér i rækkefølge. Brug **Se klip** på en færdig rip til at tjekke. Passer længden ikke med TMDB, får du en advarsel.
+## Development
 
-**Lyd og undertekster:** Under Indstillinger vælger du en prioriteret liste for hver, fx dansk og så engelsk. Det første sprog, der findes på discen, bliver standard. Andre sprog kan beholdes eller fjernes; originalsproget og spor uden sprogangivelse beholdes altid.
-
-Uden Docker skal `makemkvcon`, `mkvtoolnix`, `ffmpeg` og `eject` være installeret, og brugeren skal være med i gruppen `cdrom`.
-
-Kopibeskyttede discs må som udgangspunkt ikke omgås i Danmark, heller ikke dem, du selv ejer.
-
-## Godt at vide
-
-- `data/settings.json` indeholder SFTP-adgangskode og API-nøgler i klartekst, kun læsbar for ejeren. Del den ikke.
-- Siden bruger almindelig HTTP. Brug den på hjemmenetværket eller gennem VPN/Tailscale, ikke åbent på internettet.
-- Afbrudte uploads genoptages. Lukkede du browseren undervejs, så træk den samme fil eller mappe ind igen.
-- Ufærdige filer ligger i `.jellyupload` i film- og seriemappen og flyttes først på plads, når de er komplette.
-- Under Indstillinger vælger du, hvor længe filen bliver på JellyUpload-maskinen efter en vellykket upload. Standard er, at den slettes straks. En dvd fylder typisk 4-8 GB, så hold øje med pladsen.
-- Findes en fil i forvejen, bliver du spurgt, før den overskrives.
-- Glemt adgangskode: stop programmet, slet `auth` i `data/settings.json`, og start igen.
-
-## Udvikling
+Requires Node.js 20 or newer. The page opens on port 8080 and data is kept in `data/`.
 
 ```bash
+npm ci
+npm start
 npm test
 ```
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.

@@ -21,9 +21,9 @@ async function json(req) {
   let text = '';
   for await (const chunk of req.setEncoding('utf8')) {
     text += chunk;
-    if (text.length > 100000) throw new HttpError(413, 'For stor forespørgsel');
+    if (text.length > 100000) throw new HttpError(413, 'Request too large');
   }
-  try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Ugyldig JSON'); }
+  try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
 export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
@@ -41,27 +41,27 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
         await target.home();
         const dirs = [draft.moviesDir, draft.showsDir].filter(Boolean);
         for (const dir of dirs) {
-          try { await target.list(dir); } catch (e) { throw new Error(`Kan ikke læse ${dir}: ${e.message}`); }
-          try { await target.mkdirp(posix.join(dir, '.jellyupload')); } catch (e) { throw new Error(`Kan ikke skrive i ${dir}: ${e.message}`); }
+          try { await target.list(dir); } catch (e) { throw new Error(`Cannot read ${dir}: ${e.message}`); }
+          try { await target.mkdirp(posix.join(dir, '.jellyupload')); } catch (e) { throw new Error(`Cannot write to ${dir}: ${e.message}`); }
         }
-        return dirs.length ? 'Forbindelsen virker, og mapperne kan skrives i' : 'Forbindelsen virker. Vælg nu mapperne';
+        return dirs.length ? 'The connection works and the folders are writable' : 'The connection works. Now choose the folders';
       });
     },
     async tmdb(draft) {
       await new Tmdb({ key: draft.tmdbKey, language: draft.language, ...(tmdbBase && { base: tmdbBase }) }).get('/configuration');
-      return 'TMDB-nøglen virker';
+      return 'The TMDB key works';
     },
     async dvd(draft) { return drive.test(draft); },
     async jellyfin(draft) {
       const info = await (await jellyfin(draft, '/System/Info')).json();
-      return `Forbundet til ${info.ServerName ?? 'Jellyfin'} ${info.Version ?? ''}`.trim();
+      return `Connected to ${info.ServerName ?? 'Jellyfin'} ${info.Version ?? ''}`.trim();
     },
   };
 
-  // Kort klip i et format, browseren kan afspille, så man kan se, hvilket afsnit det er.
+  // A short clip in a format the browser can play, to see which episode it is.
   function clip(id, at, res) {
     const item = queue.item(id);
-    if (item.received !== item.size || (item.status === 'done' && !item.local)) throw new HttpError(409, 'Filen er ikke klar til afspilning');
+    if (item.received !== item.size || (item.status === 'done' && !item.local)) throw new HttpError(409, 'The file is not ready to play');
     const args = ['-v', 'error', '-ss', String(Math.max(0, Math.trunc(at) || 0)), '-i', queue.stagePath(item), '-t', '60', '-map', '0:v:0', '-map', '0:a:0?', '-sn',
       '-vf', 'yadif=deint=interlaced,scale=640:-2,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-ac', '2',
       '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1'];
@@ -81,22 +81,22 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
   async function api(req, res, url) {
     const [, , area, id, action] = url.pathname.split('/');
     const route = `${req.method} ${area}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
-    // En fremmed side kan ikke sætte denne header uden CORS-tilladelse, som vi aldrig giver.
-    if (req.method !== 'GET' && req.headers['x-jellyupload'] !== '1') throw new HttpError(403, 'Afvist');
+    // Another site cannot set this header without CORS permission, which is never granted.
+    if (req.method !== 'GET' && req.headers['x-jellyupload'] !== '1') throw new HttpError(403, 'Rejected');
 
     if (route === 'GET session') return { setup: !settings.auth, loggedIn: authed(req) };
     if (route === 'POST setup') {
       const { password } = await json(req);
-      if (settings.auth) throw new HttpError(409, 'Adgangskoden er allerede valgt');
+      if (settings.auth) throw new HttpError(409, 'The password has already been set');
       settings.setPassword(password);
       return login(req, res);
     }
     if (route === 'POST login') {
       const { password } = await json(req);
-      if (!settings.checkPassword(password)) { await sleep(1000); throw new HttpError(401, 'Forkert adgangskode'); }
+      if (!settings.checkPassword(password)) { await sleep(1000); throw new HttpError(401, 'Wrong password'); }
       return login(req, res);
     }
-    if (!authed(req)) throw new HttpError(401, 'Log ind først');
+    if (!authed(req)) throw new HttpError(401, 'Log in first');
 
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
@@ -123,7 +123,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
       case 'PUT settings': settings.update(settings.merge(await json(req))); queue.applySettings(); return settings.visible();
       case 'POST password': {
         const { current, password } = await json(req);
-        if (!settings.checkPassword(current)) throw new HttpError(403, 'Den nuværende adgangskode er forkert');
+        if (!settings.checkPassword(current)) throw new HttpError(403, 'The current password is wrong');
         settings.setPassword(password);
         return login(req, res);
       }
@@ -135,11 +135,11 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
         const { path, settings: draft } = await json(req);
         return withTarget(settings.merge(draft), async (target) => {
           const at = path || (await target.home());
-          return { path: at, dirs: (await target.list(at)).filter((n) => !n.startsWith('.')).sort((a, b) => a.localeCompare(b, 'da')) };
+          return { path: at, dirs: (await target.list(at)).filter((n) => !n.startsWith('.')).sort((a, b) => a.localeCompare(b)) };
         });
       }
     }
-    throw new HttpError(404, 'Ukendt adresse');
+    throw new HttpError(404, 'Unknown address');
   }
 
   const server = http.createServer(async (req, res) => {
@@ -154,7 +154,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
         return res.end(body);
       }
       const file = FILES[url.pathname];
-      if (!file || req.method !== 'GET') throw new HttpError(404, 'Findes ikke');
+      if (!file || req.method !== 'GET') throw new HttpError(404, 'Not found');
       const body = await readFile(join(PUBLIC, file[0]));
       res.setHeader('content-type', `${file[1]}; charset=utf-8`);
       res.end(body);
@@ -166,14 +166,14 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
       res.end(JSON.stringify({ error: e.message }));
     }
   });
-  server.requestTimeout = 0; // store bidder over langsomt wifi
+  server.requestTimeout = 0; // large chunks over slow wifi
   return { server, queue, settings, drive };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT) || 8080;
   const app = createApp({ dataDir: process.env.DATA_DIR || 'data' });
-  app.server.listen(port, () => console.log(`JellyUpload kører på http://localhost:${port}`));
+  app.server.listen(port, () => console.log(`JellyUpload is running at http://localhost:${port}`));
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, async () => {
       app.server.close();

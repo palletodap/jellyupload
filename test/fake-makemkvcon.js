@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Efterligner makemkvcon: tre afsnit, en samlet "afspil alle" og langsom rip.
+// Imitates makemkvcon: three episodes, a combined "play all" title and a slow rip.
 import fs from 'node:fs';
 const [, , ...args] = process.argv;
 const at = args.findIndex((a) => a === 'info' || a === 'mkv');

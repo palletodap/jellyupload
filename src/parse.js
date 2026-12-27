@@ -1,4 +1,4 @@
-// Tolker filnavne fra release-navne til titel, år, sæson, afsnit og undertekstsprog.
+// Reads title, year, season, episode and subtitle language from file names.
 const VIDEO = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'ts', 'm2ts', 'wmv', 'webm', 'mpg', 'mpeg']);
 const SUBTITLE = new Set(['srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'sup']);
 export const LANGS = {
@@ -30,7 +30,7 @@ const tidy = (s) => spaced(s).replace(/^\[[^\]]*\]\s*/, '').replace(/[\s([{-]+$/
 
 function titleAndYear(raw) {
   const text = spaced(raw);
-  // Sidste årstal, der ikke er selve titlens start ("2012 2009 1080p" -> 2012, 2009).
+  // The last year that is not the start of the title itself ("2012 2009 1080p" -> 2012, 2009).
   const years = [...text.matchAll(/(?<![0-9])(19\d{2}|20\d{2})(?![0-9p])/g)].filter((m) => m.index > 0);
   const year = years.at(-1);
   if (year) return { title: tidy(text.slice(0, year.index)), year: Number(year[1]) };

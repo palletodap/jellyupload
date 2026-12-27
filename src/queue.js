@@ -1,4 +1,4 @@
-// Køen: modtag filer til mellemlageret -> find titel -> godkend -> send -> omdøb på plads -> scan Jellyfin.
+// The queue: receive files to staging -> find title -> approve -> send -> rename into place -> scan Jellyfin.
 import * as fs from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -13,7 +13,7 @@ import { readJson, writeJson } from './settings.js';
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
-const RESERVE = 1024 ** 3; // lad altid 1 GB være fri
+const RESERVE = 1024 ** 3; // always leave 1 GB free
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
 
 export class Queue {
@@ -24,7 +24,7 @@ export class Queue {
     mkdirSync(this.stage, { recursive: true });
     const saved = readJson(this.stateFile, { items: [], groups: [] });
     this.items = new Map(saved.items.map((i) => [i.id, { ...i, status: i.status === 'sending' ? 'queued' : i.status, nextTry: 0 }]));
-    // En rip kan ikke genoptages; discen læses igen efter genstart.
+    // A rip cannot be resumed; the disc is read again after a restart.
     for (const i of this.items.values()) if (i.rip && i.rip !== 'done') this.items.delete(i.id);
     this.groups = new Map(saved.groups.map((g) => [g.id, { ...g, searching: false }]));
     this.needScan = saved.needScan ?? false;
@@ -41,7 +41,7 @@ export class Queue {
     writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], needScan: this.needScan });
   }
   applySettings() {
-    this.abort?.abort(new Error('Indstillingerne blev ændret'));
+    this.abort?.abort(new Error('The settings were changed'));
     this.target?.close();
     const v = this.settings.values;
     this.target = createTarget({ ...v }, (hostKey) => { this.settings.values.hostKey = hostKey; this.settings.save(); });
@@ -53,7 +53,7 @@ export class Queue {
   async close() {
     clearInterval(this.saver); clearInterval(this.timer);
     this.closed = true;
-    this.abort?.abort(new Error('Lukker'));
+    this.abort?.abort(new Error('Shutting down'));
     this.target.close();
     await this.working;
     this.save();
@@ -61,22 +61,22 @@ export class Queue {
 
   item(id) { return this.items.get(id) ?? this.missing(); }
   group(id) { return this.groups.get(id) ?? this.missing(); }
-  missing() { throw new HttpError(404, 'Findes ikke længere i køen'); }
+  missing() { throw new HttpError(404, 'No longer in the queue'); }
   itemsOf(group, status) { return [...this.items.values()].filter((i) => i.group === group.id && (!status || i.status === status)); }
   stagePath(item) { return join(this.stage, item.id); }
 
-  // --- Modtagelse fra browseren ---
+  // --- Receiving from the browser ---
   async add({ path, size, modified }) {
     const rel = String(path ?? '').replaceAll('\\', '/').split('/').filter((p) => p && p !== '.' && p !== '..').join('/');
-    if (!kindOf(rel)) throw new HttpError(415, 'Kun video- og undertekstfiler kan tilføjes');
-    if (!Number.isSafeInteger(size) || size <= 0) throw new HttpError(400, 'Filen er tom');
+    if (!kindOf(rel)) throw new HttpError(415, 'Only video and subtitle files can be added');
+    if (!Number.isSafeInteger(size) || size <= 0) throw new HttpError(400, 'The file is empty');
     const id = createHash('sha256').update(JSON.stringify([rel, size, modified])).digest('hex').slice(0, 24);
     const known = this.items.get(id);
     if (known && known.status !== 'done') return known;
 
     const disk = await fs.statfs(this.stage);
     const promised = [...this.items.values()].reduce((sum, i) => sum + (i.status === 'done' || i.rip === 'pending' || i.rip === 'failed' ? 0 : i.size - i.received), 0);
-    if (disk.bavail * disk.bsize - promised - RESERVE < size) throw new HttpError(507, 'Ikke plads nok på JellyUpload-maskinen. Slet eventuelt lokale kopier');
+    if (disk.bavail * disk.bsize - promised - RESERVE < size) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
     await fs.writeFile(join(this.stage, id), '');
     if (this.items.has(id) && this.items.get(id).status !== 'done') return this.items.get(id);
 
@@ -101,14 +101,14 @@ export class Queue {
 
   async receive(id, offset, stream) {
     const item = this.item(id);
-    if (item.rip) throw new HttpError(409, 'Filen kommer fra dvd-drevet');
-    if (this.receiving.has(id)) throw new HttpError(423, 'Filen modtages allerede');
-    if (offset !== item.received) throw new HttpError(409, 'Forkert position');
+    if (item.rip) throw new HttpError(409, 'The file comes from the DVD drive');
+    if (this.receiving.has(id)) throw new HttpError(423, 'The file is already being received');
+    if (offset !== item.received) throw new HttpError(409, 'Wrong offset');
     this.receiving.add(id);
     const file = await fs.open(this.stagePath(item), 'r+').catch((e) => { this.receiving.delete(id); throw e; });
     try {
       for await (const chunk of stream) {
-        if (item.received + chunk.length > item.size) throw new HttpError(413, 'Filen er større end oplyst');
+        if (item.received + chunk.length > item.size) throw new HttpError(413, 'The file is larger than announced');
         let done = 0;
         while (done < chunk.length) done += (await file.write(chunk, done, chunk.length - done, item.received + done)).bytesWritten;
         item.received += chunk.length;
@@ -122,14 +122,14 @@ export class Queue {
     return item;
   }
 
-  // --- Dvd ---
+  // --- DVD ---
   addDisc({ title, season, disc, label, type, titles }) {
     const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc } };
     this.groups.set(group.id, group);
     for (const t of titles) {
       const id = randomUUID().replaceAll('-', '').slice(0, 24);
       this.items.set(id, {
-        id, group: group.id, rel: `${label}, titel ${t.index + 1}`, name: 'titel.mkv', kind: 'video', title: t.index, seconds: t.seconds,
+        id, group: group.id, rel: `${label}, title ${t.index + 1}`, name: 'title.mkv', kind: 'video', title: t.index, seconds: t.seconds,
         size: t.bytes, received: 0, sent: 0, status: 'review', rip: 'pending', ripped: 0, selected: false, resolution: null,
         discTracks: t.tracks, season: null, episode: null, episodeEnd: null, added: Date.now(), attempts: 0, nextTry: 0,
       });
@@ -143,7 +143,7 @@ export class Queue {
     for (const i of items) i.selected = picked.includes(i.title);
     this.numberEpisodes(group, group.disc.season ?? 1, group.disc.number > 1 ? null : 1);
   }
-  // Fortløbende afsnit. Er starten ukendt (disc 2 og frem), skal den udfyldes, så intet får forkert nummer.
+  // Consecutive episodes. If the first is unknown (disc 2 onwards) it must be filled in, so nothing gets a wrong number.
   numberEpisodes(group, season, first) {
     let next = first;
     for (const i of this.itemsOf(group, 'review')) {
@@ -160,10 +160,10 @@ export class Queue {
     const group = this.group(groupId);
     const pending = this.itemsOf(group).filter((i) => i.rip === 'pending');
     const items = pending.filter((i) => i.selected);
-    if (!items.length) throw new HttpError(400, 'Vælg mindst én titel på discen');
+    if (!items.length) throw new HttpError(400, 'Choose at least one title on the disc');
     const disk = await fs.statfs(this.stage);
     const promised = [...this.items.values()].reduce((sum, i) => sum + (i.rip || i.status === 'done' ? 0 : i.size - i.received), 0);
-    if (disk.bavail * disk.bsize - promised - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Ikke plads nok til at rippe discen. Slet eventuelt lokale kopier');
+    if (disk.bavail * disk.bsize - promised - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
     for (const i of pending) if (i.selected) i.rip = 'waiting'; else this.items.delete(i.id);
     group.auto = Boolean(auto);
     this.save();
@@ -186,8 +186,8 @@ export class Queue {
         if (!items.length || items.some((i) => i.rip !== 'done')) continue;
         try { await this.approve(group.id); group.error = null; } catch (e) {
           group.error = e.message;
-          if (e.status === 502) group.nextAuto = Date.now() + 30000; // serveren svarer ikke lige nu
-          else group.auto = false; // brugeren skal rette noget
+          if (e.status === 502) group.nextAuto = Date.now() + 30000; // the server is not responding right now
+          else group.auto = false; // the user must fix something
         }
       }
     } finally { this.approving = false; }
@@ -200,7 +200,7 @@ export class Queue {
     this.save();
   }
 
-  // --- Titel og sti ---
+  // --- Title and path ---
   async identify(group, search) {
     if (search) {
       group.searching = true;
@@ -208,7 +208,7 @@ export class Queue {
       const type = group.type;
       try {
         const found = await this.tmdb.guess(group);
-        // Brugeren kan have valgt noget selv, mens søgningen kørte.
+        // The user may have chosen a title while the search was running.
         if (!group.match && group.type === type) Object.assign(group, found);
       } catch (e) { group.error = e.message; }
       group.searching = false;
@@ -234,7 +234,7 @@ export class Queue {
     let failed = false;
     try { names = await this.target.list(dir); } catch (e) {
       if (e.code !== 2 && e.code !== 'ENOENT') {
-        if (strict) throw new HttpError(502, `Kan ikke læse ${dir}: ${e.message}`);
+        if (strict) throw new HttpError(502, `Cannot read ${dir}: ${e.message}`);
         failed = true;
       }
     }
@@ -267,10 +267,10 @@ export class Queue {
 
   async setMatch(id, { type, tmdb, title, year }) {
     const group = this.group(id);
-    if (type !== 'tv' && type !== 'movie') throw new HttpError(400, 'Ugyldig type');
+    if (type !== 'tv' && type !== 'movie') throw new HttpError(400, 'Invalid type');
     const match = tmdb ? await this.tmdb.details(type, tmdb)
       : { type, title: clean(String(title ?? '').trim()), year: integer(year) || null, tmdb: null, imdb: null };
-    if (!tmdb && !String(title ?? '').trim()) throw new HttpError(400, 'Skriv en titel');
+    if (!tmdb && !String(title ?? '').trim()) throw new HttpError(400, 'Enter a title');
     const changed = group.type !== type;
     Object.assign(group, { type, match, certain: true, error: null });
     if (group.disc && changed) this.chooseTitles(group);
@@ -279,7 +279,7 @@ export class Queue {
   }
   async editItem(id, input) {
     const item = this.item(id);
-    if (item.status !== 'review') throw new HttpError(409, 'Filen er allerede godkendt');
+    if (item.status !== 'review') throw new HttpError(409, 'The file has already been approved');
     for (const key of ['season', 'episode', 'episodeEnd']) if (key in input) item[key] = integer(input[key]);
     if (!(item.episodeEnd > item.episode)) item.episodeEnd = item.episode;
     if ('selected' in input && item.rip === 'pending') item.selected = Boolean(input.selected);
@@ -290,18 +290,18 @@ export class Queue {
 
   async approve(id) {
     const group = this.group(id);
-    if (!this.settings.ready) throw new HttpError(400, 'Udfyld forbindelse og mapper under Indstillinger først');
-    if (!group.match) throw new HttpError(400, 'Vælg en titel først');
+    if (!this.settings.ready) throw new HttpError(400, 'Set up the connection and folders under Settings first');
+    if (!group.match) throw new HttpError(400, 'Choose a title first');
     const items = this.itemsOf(group, 'review');
-    if (items.some((i) => i.rip && i.rip !== 'done')) throw new HttpError(409, 'Vent, til discen er rippet, eller fjern de titler, der fejlede');
+    if (items.some((i) => i.rip && i.rip !== 'done')) throw new HttpError(409, 'Wait until the disc is ripped, or remove the titles that failed');
     const turn = group.turn;
     const paths = await this.plan(group, items, true);
-    // Blev titlen eller et afsnit rettet imens, må den gamle sti ikke bruges.
+    // If the title or an episode was changed meanwhile, the old path must not be used.
     if (turn !== group.turn) return this.approve(id);
-    if (paths.includes(null)) throw new HttpError(400, 'Udfyld sæson og afsnit for alle filer');
+    if (paths.includes(null)) throw new HttpError(400, 'Fill in season and episode for all files');
     const taken = new Set([...this.items.values()].filter((i) => !['review', 'done'].includes(i.status)).map((i) => i.dest));
     for (const p of paths) {
-      if (taken.has(p)) throw new HttpError(409, `To filer får samme navn: ${p.split('/').at(-1)}`);
+      if (taken.has(p)) throw new HttpError(409, `Two files get the same name: ${p.split('/').at(-1)}`);
       taken.add(p);
     }
     items.forEach((i, n) => Object.assign(i, {
@@ -323,13 +323,13 @@ export class Queue {
     const item = this.item(id);
     this.items.delete(id);
     this.onRemove?.(item);
-    if (this.active === item) { this.abort.abort(new Error('Annulleret')); await this.working; }
+    if (this.active === item) { this.abort.abort(new Error('Cancelled')); await this.working; }
     await fs.rm(this.stagePath(item), { force: true });
     if (item.part && item.status !== 'done') this.target.remove(item.part).catch(() => {});
     this.prune();
   }
   async removeGroup(id) { for (const i of this.itemsOf(this.group(id), 'review')) await this.remove(i.id); }
-  // Lokale kopier slettes, når de har ligget så længe som valgt efter en vellykket upload.
+  // Local copies are deleted once they have been kept for the chosen time after a successful upload.
   deleteAt(item) {
     const { keepDays } = this.settings.values;
     return keepDays === 'forever' ? Infinity : item.finished + Number(keepDays) * 864e5;
@@ -344,7 +344,7 @@ export class Queue {
   }
   resend(id) {
     const item = this.item(id);
-    if (item.status !== 'done' || !item.local) throw new HttpError(409, 'Den lokale kopi er slettet');
+    if (item.status !== 'done' || !item.local) throw new HttpError(409, 'The local copy has been deleted');
     Object.assign(item, { status: 'queued', sent: 0, nextTry: 0, error: null, finished: null, finishing: false, overwrite: false, local: false });
     this.save();
     this.kick();
@@ -358,7 +358,7 @@ export class Queue {
     this.save();
   }
 
-  // --- Afsendelse ---
+  // --- Sending ---
   kick() {
     if (this.closed) return;
     this.autoApprove();
@@ -389,7 +389,7 @@ export class Queue {
         await sendFile(target, this.stagePath(item), item.part, {
           offset, exists: partSize !== null, signal, onProgress: (n) => { item.sent = n; },
         });
-        if ((await target.size(item.part)) !== item.size) throw new Error('Filen på serveren har forkert størrelse');
+        if ((await target.size(item.part)) !== item.size) throw new Error('The file on the server has the wrong size');
         signal.throwIfAborted();
         await target.mkdirp(posix.dirname(item.dest));
         if (!item.overwrite && (await target.size(item.dest)) !== null) { item.status = 'conflict'; return; }
@@ -402,7 +402,7 @@ export class Queue {
       this.listings.clear();
       await this.expire();
     } catch (e) {
-      // Prøv igen med stigende pause, højst fem minutter.
+      // Retry with a growing delay, at most five minutes.
       item.status = 'queued';
       item.error = e.message;
       item.nextTry = Date.now() + Math.min(300000, this.retryMs * 2 ** Math.min(item.attempts++, 10));
@@ -436,6 +436,6 @@ export async function jellyfin({ jellyfinUrl, jellyfinKey }, path, method = 'GET
   const res = await fetch(jellyfinUrl.replace(/\/+$/, '') + path, {
     method, headers: { authorization: `MediaBrowser Token="${jellyfinKey}"` }, signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) throw new Error(res.status === 401 ? 'Jellyfin afviste API-nøglen' : `Jellyfin svarede ${res.status}`);
+  if (!res.ok) throw new Error(res.status === 401 ? 'Jellyfin rejected the API key' : `Jellyfin responded with ${res.status}`);
   return res;
 }

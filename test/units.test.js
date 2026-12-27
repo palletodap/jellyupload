@@ -25,19 +25,19 @@ for (const [path, want] of Object.entries(cases)) {
     assert.deepEqual([p.type, p.title, p.year, p.season, p.episode, p.episodeEnd], want);
   });
 }
-test('undertekster får sprog og flag', () => {
+test('subtitles get language and flags', () => {
   const p = parse('Dune.2021.da.forced.srt');
   assert.deepEqual([p.kind, p.lang, p.forced], ['subtitle', 'da', true]);
   assert.equal(movieFile('Dune (2021)', { ...p, name: 'x.srt' }), 'Dune (2021).da.forced.srt');
 });
-test('mappenavne følger biblioteket og fjerner ulovlige tegn', () => {
+test('folder names follow the library and drop illegal characters', () => {
   const m = { title: 'Alene hjemme 2: Glemt i New York', year: 1992, imdb: 'tt0104431', names: ['Alene hjemme 2: Glemt i New York', 'Home Alone 2: Lost in New York'] };
   assert.equal(folderName(m), 'Alene hjemme 2 - Glemt i New York (1992)');
   assert.equal(folderName(m, 'imdb'), 'Alene hjemme 2 - Glemt i New York (1992) [imdbid-tt0104431]');
   assert.equal(findExisting(['Home Alone 2 - Lost in New York (1992)'], m), 'Home Alone 2 - Lost in New York (1992)');
   assert.ok(!folderName({ title: '../../etc: <x>?', year: 1996 }).includes('/'));
 });
-test('eksisterende mapper genbruges, men ikke med et andet id', () => {
+test('existing folders are reused, but not with another id', () => {
   const m = { title: 'The Office', year: 2005, imdb: 'tt0386676', tmdb: 2316 };
   assert.equal(findExisting(['The Office (2001)', 'the office (2005)'], m), 'the office (2005)');
   assert.equal(findExisting(['Kontoret [imdbid-tt0386676]', 'The Office (2005)'], m), 'Kontoret [imdbid-tt0386676]');
@@ -46,6 +46,6 @@ test('eksisterende mapper genbruges, men ikke med et andet id', () => {
   assert.equal(findExisting(['Langt fra Las Vegas'], { title: 'Langt fra Las Vegas', year: 2001, tmdb: 1 }), 'Langt fra Las Vegas');
   assert.equal(findSeason(['Season 1', 'Season 2'], 2), 'Season 2');
 });
-test('afsnitsnavn', () => {
+test('episode name', () => {
   assert.equal(episodeFile({ title: 'The Bear', year: 2022 }, { name: 'a.mkv', kind: 'video', season: 2, episode: 3, episodeEnd: 3 }, 'Sundae'), 'The Bear (2022) S02E03 - Sundae.mkv');
 });

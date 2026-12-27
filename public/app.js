@@ -3,66 +3,94 @@ function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (v === null || v === undefined || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    if (k === 'icon') el.append(icon(v));
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k in el && k !== 'list') el[k] = v;
     else el.setAttribute(k, v);
   }
   el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return el;
 }
+// Built-in icons; the paths never come from outside.
+const ICONS = {
+  upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', close: 'M6 6l12 12M18 6 6 18',
+  play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7',
+  up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
+};
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+for (const el of document.querySelectorAll('[data-icon]')) el.append(icon(el.dataset.icon));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`).replace('.', ',');
-
-// Vis stien fra film- eller seriemappen; hele stien ligger i title.
-const shortPath = (path, type) => path.split('/').slice(type === 'tv' ? -4 : -3).join('/');
+const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`);
 
 async function api(method, path, body, raw) {
   const res = await fetch(`/api/${path}`, {
     method, headers: { 'x-jellyupload': '1', ...(body && !raw && { 'content-type': 'application/json' }) },
     body: raw ? body : body && JSON.stringify(body),
   });
-  const data = await res.json().catch(() => ({ error: `Serveren svarede ${res.status}` }));
+  const data = await res.json().catch(() => ({ error: `The server responded with ${res.status}` }));
   if (res.ok) return data;
   if (res.status === 401 && path !== 'login') showAuth(false);
   throw Object.assign(new Error(data.error), { status: res.status });
 }
 let noticeTimer;
-function notice(text, { sticky, good } = {}) {
+function notice(text, { sticky } = {}) {
   clearTimeout(noticeTimer);
   $('notice').textContent = text ?? '';
   $('notice').hidden = !text;
-  $('notice').classList.toggle('ok', Boolean(good));
   if (text && !sticky) noticeTimer = setTimeout(() => notice(), 7000);
 }
 async function act(work) {
   try { await work(); await poll(); } catch (e) { notice(e.message); }
 }
 
-// --- Visninger ---
+// --- Views ---
 let view = null;
 function show(name) {
   view = name;
   for (const id of ['auth', 'queue', 'settings']) $(id).hidden = id !== name;
-  $('nav').hidden = name === 'auth';
+  $('top').hidden = name === 'auth';
   for (const id of ['queue', 'settings']) $(`nav-${id}`).toggleAttribute('aria-current', id === name);
 }
 function showAuth(setup) {
   if (view === 'auth') return;
+  if ($('dialog').open) $('dialog').close();
   show('auth');
-  const input = h('input', { type: 'password', id: 'password', required: true, minLength: setup ? 8 : 1, autocomplete: setup ? 'new-password' : 'current-password' });
-  $('auth').replaceChildren(h('div', { className: 'narrow' },
-    h('h2', {}, setup ? 'Velkommen. Vælg en adgangskode' : 'Log ind'),
+  const input = h('input', { type: 'password', id: 'password', required: true, 'aria-label': 'Password', placeholder: setup ? 'At least 8 characters' : 'Password', minLength: setup ? 8 : 1, autocomplete: setup ? 'new-password' : 'current-password' });
+  $('auth').replaceChildren(h('div', { className: 'panel login' },
+    h('img', { src: '/icon.svg', alt: '', width: 56, height: 56 }),
+    h('h2', {}, setup ? 'Welcome to JellyUpload' : 'JellyUpload'),
+    setup && h('p', { className: 'soft' }, 'Choose a password for this site.'),
     h('form', { onsubmit: async (e) => {
       e.preventDefault();
       try {
         await api('POST', setup ? 'setup' : 'login', { password: input.value });
+        if (setup) await api('PUT', 'settings', browserLanguage());
         await start();
       } catch (err) { notice(err.message); }
-    } }, h('label', { className: 'field' }, setup ? 'Adgangskode, mindst 8 tegn' : 'Adgangskode', input), h('button', {}, setup ? 'Fortsæt' : 'Log ind'))));
+    } }, input, h('button', { className: 'primary' }, setup ? 'Continue' : 'Log in'))));
   input.focus();
 }
+function openDialog(title, ...content) {
+  $('dialog-title').textContent = title;
+  $('dialog-body').replaceChildren(...content);
+  if (!$('dialog').open) $('dialog').showModal();
+}
+const closeDialog = () => $('dialog').close();
+$('dialog-close').onclick = closeDialog;
+$('dialog').addEventListener('close', () => $('dialog-body').replaceChildren());
+$('dialog').addEventListener('click', (e) => { if (e.target === $('dialog')) closeDialog(); });
 
-// --- Upload fra browseren ---
+// --- Upload from the browser ---
+const IDLE = 'Drag files or folders here';
+$('local').textContent = IDLE;
 const CHUNK = 8 * 1024 * 1024;
 const WANTED = /\.(mkv|mp4|m4v|avi|mov|ts|m2ts|wmv|webm|mpe?g|srt|ass|ssa|sub|idx|vtt|sup)$/i;
 const local = [];
@@ -83,8 +111,8 @@ async function fromEntry(entry, out) {
 }
 async function addFiles(list) {
   const wanted = list.filter(({ file }) => WANTED.test(file.name) && !/(^|[^a-z])sample([^a-z]|$)/i.test(file.name));
-  if (!wanted.length) return notice('Der var ingen video- eller undertekstfiler');
-  wanted.sort((a, b) => a.path.localeCompare(b.path, 'da', { numeric: true }));
+  if (!wanted.length) return notice('No video or subtitle files found');
+  wanted.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
   for (const { file, path } of wanted) {
     try {
       const item = await api('POST', 'items', { path, size: file.size, modified: file.lastModified });
@@ -108,20 +136,20 @@ async function pump() {
         job.offset = received;
         fails = 0;
         const left = local.reduce((sum, l) => sum + l.file.size - l.offset, 0);
-        $('local').textContent = `Modtager ${job.file.name}: ${Math.floor(received / job.file.size * 100)} % (${bytes(speed)}/s, ${bytes(left)} tilbage). Hold siden åben imens.`;
+        $('local').textContent = `Receiving ${job.file.name}, ${Math.floor(received / job.file.size * 100)}%. ${bytes(left)} left at ${bytes(speed)}/s. Keep this page open.`;
       } catch (e) {
-        if ([404, 413].includes(e.status)) break; // fjernet fra køen
+        if ([404, 413].includes(e.status)) break; // removed from the queue
         if (e.name === 'NotFoundError' || e.name === 'NotReadableError' || ++fails > 8 && !e.status) {
-          try { await job.file.slice(0, 1).arrayBuffer(); } catch { notice(`${job.file.name} kan ikke læses længere. Tilføj den igen.`); break; }
+          try { await job.file.slice(0, 1).arrayBuffer(); } catch { notice(`${job.file.name} can no longer be read. Add it again.`); break; }
         }
-        $('local').textContent = 'Forbindelsen til JellyUpload er afbrudt. Prøver igen ...';
+        $('local').textContent = 'Lost connection to JellyUpload. Retrying ...';
         await sleep(Math.min(15000, 500 * 2 ** Math.min(fails, 5)));
         try { job.offset = (await api('GET', `items/${job.id}`)).received; } catch (err) { if (err.status === 404) break; }
       }
     }
     local.shift();
   }
-  $('local').textContent = '';
+  $('local').textContent = IDLE;
   running = false;
   poll();
 }
@@ -131,10 +159,10 @@ window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').cl
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
   $('drop').classList.remove('over');
-  if (view !== 'queue') return;
+  if (view !== 'queue' || $('dialog').open) return;
   const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
   const out = [];
-  try { for (const entry of entries) await fromEntry(entry, out); } catch (err) { notice(`Kunne ikke læse mappen: ${err.message}`); }
+  try { for (const entry of entries) await fromEntry(entry, out); } catch (err) { notice(`Could not read the folder: ${err.message}`); }
   addFiles(out);
 });
 for (const id of ['pick-files', 'pick-folder']) {
@@ -144,50 +172,49 @@ for (const id of ['pick-files', 'pick-folder']) {
   });
 }
 
-// --- Godkendelse ---
+// --- Review ---
 let state = { groups: [], items: [], drive: { status: 'none' } };
-const finders = new Map();
 const cards = new Map();
+const doubles = new Set(); // rows where the "To" episode field is shown
+const base = (path) => path.split('/').at(-1);
+const parent = (path) => path.split('/').slice(0, -1);
+const tail = (parts, n) => parts.slice(-n).join(' / ');
 const poster = (path, title) => (path
-  ? h('img', { className: 'poster', src: `https://image.tmdb.org/t/p/w342${path}`, alt: `Plakat: ${title}`, loading: 'lazy' })
-  : h('div', { className: 'poster' }, 'Ingen plakat'));
+  ? h('img', { className: 'poster', src: `https://image.tmdb.org/t/p/w342${path}`, alt: `Poster: ${title}`, loading: 'lazy' })
+  : h('div', { className: 'poster', icon: 'film' }));
 
-function finderFor(group) {
-  if (!finders.has(group.id)) finders.set(group.id, { open: null, query: group.title ?? '', type: group.type, year: group.year ?? '', hits: null });
-  return finders.get(group.id);
-}
-function finderView(group, f) {
-  const choose = (choice) => act(async () => {
-    await api('PUT', `groups/${group.id}/match`, choice);
-    f.open = false;
-  });
-  const type = h('select', { id: `type-${group.id}`, 'aria-label': 'Type', onchange: (e) => { f.type = e.target.value; } },
-    h('option', { value: 'movie' }, 'Film'), h('option', { value: 'tv' }, 'Serie'));
-  type.value = f.type;
-  const hits = f.hits ?? group.candidates;
-  return h('div', { className: 'finder' },
-    h('form', { onsubmit: async (e) => {
+function openFinder(group) {
+  let type = group.type;
+  let query = group.title ?? '';
+  const results = h('div', {});
+  const choose = async (choice) => {
+    try { await api('PUT', `groups/${group.id}/match`, choice); closeDialog(); await poll(); } catch (e) { notice(e.message); }
+  };
+  const list = (hits, searched) => results.replaceChildren(hits.length
+    ? h('div', { className: 'hits' }, hits.map((m) => h('button', { type: 'button', className: 'hit', title: m.overview, onclick: () => choose({ type: m.type, tmdb: m.tmdb }) },
+      poster(m.poster, m.title), h('div', {}, m.title), h('div', { className: 'soft' }, [m.year, m.type === 'tv' ? 'Show' : 'Movie'].filter(Boolean).join(', ')))))
+    : h('p', { className: 'soft' }, searched ? 'No results. Try a shorter title, the original title or an IMDb link.' : 'Search by title, or paste a link from IMDb or TMDB.'));
+  const kind = h('select', { id: 'find-type', 'aria-label': 'Type', onchange: () => { type = kind.value; } }, h('option', { value: 'movie' }, 'Movie'), h('option', { value: 'tv' }, 'Show'));
+  kind.value = type;
+  const input = h('input', { id: 'find-query', 'aria-label': 'Title, IMDb link or TMDB link', placeholder: 'Title, IMDb link or TMDB link', required: true, value: query, oninput: () => { query = input.value; } });
+  list(group.candidates, false);
+  openDialog('Find title',
+    h('form', { className: 'search', onsubmit: async (e) => {
       e.preventDefault();
-      try {
-        f.hits = await api('GET', `search?type=${f.type}&q=${encodeURIComponent(f.query)}`);
-        renderCard(group, true);
-      } catch (err) { notice(err.message); }
-    } },
-    h('input', { id: `query-${group.id}`, 'aria-label': 'Titel, IMDb-link eller TMDB-link', placeholder: 'Titel, tt-nummer, IMDb- eller TMDB-link', required: true, value: f.query, oninput: (e) => { f.query = e.target.value; } }),
-    type, h('button', {}, 'Søg')),
-    hits.length
-      ? h('div', { className: 'hits' }, hits.map((m) => h('button', { type: 'button', className: 'hit', title: m.overview, onclick: () => choose({ type: m.type, tmdb: m.tmdb }) },
-        poster(m.poster, m.title), m.title, h('br'), h('span', { className: 'soft' }, `${m.type === 'tv' ? 'Serie' : 'Film'}${m.year ? `, ${m.year}` : ''}`))))
-      : f.hits && h('p', { className: 'soft' }, 'Ingen resultater. Prøv en kortere titel, den originale titel eller et IMDb-link.'),
-    h('details', {}, h('summary', {}, 'Findes titlen ikke? Skriv den selv'),
-      h('form', { onsubmit: (e) => { e.preventDefault(); const d = new FormData(e.target); choose({ type: f.type, title: d.get('title'), year: d.get('year') }); } },
-        h('input', { name: 'title', id: `manual-${group.id}`, 'aria-label': 'Titel', placeholder: 'Titel', required: true, defaultValue: group.title ?? '' }),
-        h('input', { name: 'year', id: `year-${group.id}`, 'aria-label': 'År', placeholder: 'År', inputMode: 'numeric', pattern: '\\d{4}', defaultValue: group.year ?? '' }),
-        h('button', { className: 'plain' }, 'Brug'))));
+      try { list(await api('GET', `search?type=${type}&q=${encodeURIComponent(query)}`), true); } catch (err) { notice(err.message); }
+    } }, input, kind, h('button', { className: 'primary' }, 'Search')),
+    results,
+    h('details', {}, h('summary', {}, 'Enter the title yourself'),
+      h('form', { className: 'search', onsubmit: (e) => { e.preventDefault(); const d = new FormData(e.target); choose({ type, title: d.get('title'), year: d.get('year') }); } },
+        h('input', { name: 'title', id: 'manual-title', 'aria-label': 'Title', placeholder: 'Title', required: true, value: query }),
+        h('input', { name: 'year', id: 'manual-year', 'aria-label': 'Year', placeholder: 'Year', inputMode: 'numeric', pattern: '\\d{4}', value: group.year ?? '' }),
+        h('button', {}, 'Use'))));
+  input.select();
 }
+
 const minutes = (seconds) => `${Math.round(seconds / 60)} min`;
 const seasons = new Map();
-// Afsnit fra TMDB, hentet én gang pr. serie og sæson.
+// Episodes from TMDB, fetched once per show and season.
 function episodesOf(group, season) {
   if (group.type !== 'tv' || !group.match?.tmdb || season === null) return [];
   const key = `${group.match.tmdb}/${season}`;
@@ -202,160 +229,164 @@ function episodesOf(group, season) {
   return seasons.get(key);
 }
 function openClip(item) {
-  const video = $('clip-video');
-  const play = (at) => { video.src = `/api/items/${item.id}/clip?at=${at}`; };
   let at = 0;
-  $('clip-start').onclick = () => play(at = 0);
-  $('clip-later').onclick = () => play(at += 120);
-  $('clip-end').hidden = !item.seconds;
-  $('clip-end').onclick = () => play(at = Math.max(0, item.seconds - 60));
+  const video = h('video', { controls: true, autoplay: true });
+  const play = (to) => { at = Math.max(0, to); video.src = `/api/items/${item.id}/clip?at=${at}`; };
+  video.addEventListener('error', () => { if (video.isConnected) notice('The clip could not be played. Is ffmpeg installed?'); });
+  openDialog(item.dest ? base(item.dest) : item.name, video, h('div', { className: 'buttons' },
+    h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(at + 120) }, '2 minutes ahead'),
+    item.seconds && h('button', { onclick: () => play(item.seconds - 60) }, 'End credits')));
   play(0);
-  $('clip').showModal();
 }
-$('clip-close').onclick = () => $('clip').close();
-$('clip').addEventListener('close', () => { $('clip-video').removeAttribute('src'); $('clip-video').load(); });
-$('clip-video').addEventListener('error', () => { if ($('clip').open) notice('Klippet kunne ikke afspilles. Er ffmpeg installeret?'); });
 
-const names = new Intl.DisplayNames(['da'], { type: 'language', fallback: 'code' });
-const langName = (code) => { try { return code ? names.of(code) : 'ukendt sprog'; } catch { return code; } };
+const names = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'code' });
+const langName = (code) => { try { return code ? names.of(code) : 'unknown language'; } catch { return code; } };
 const channels = (n) => ({ 1: ' mono', 2: ' stereo', 6: ' 5.1', 8: ' 7.1' }[n] ?? '');
 function trackText({ audio, subs }) {
-  const line = (list) => list.map((t) => `${langName(t.lang)}${channels(t.channels)}${t.on ? ' (standard)' : ''}`).join(', ') || 'ingen';
-  return `Lyd: ${line(audio)}. Undertekster: ${line(subs)}.`;
+  const line = (list) => list.map((t) => `${langName(t.lang)}${channels(t.channels)}${t.on ? ' (default)' : ''}`).join(', ') || 'none';
+  return `Audio: ${line(audio)}. Subtitles: ${line(subs)}.`;
 }
 function fileRow(group, item, alone) {
   const patch = (body) => act(() => api('PATCH', `items/${item.id}`, body));
-  const field = (text, key) => h('label', {}, text, h('input', { id: `${key}-${item.id}`, inputMode: 'numeric', defaultValue: (key === 'episodeEnd' && item.episodeEnd === item.episode ? null : item[key]) ?? '',
-    onchange: (e) => patch({ [key]: e.target.value }) }));
+  const number = (text, key, value = item[key]) => h('label', {}, text, h('input', { id: `${key}-${item.id}`, inputMode: 'numeric', defaultValue: value ?? '', onchange: (e) => patch({ [key]: e.target.value }) }));
+  const tv = group.type === 'tv';
   const pending = item.rip === 'pending';
-  const active = !pending || item.selected;
-  const episodes = episodesOf(group, item.season);
+  const on = !pending || item.selected;
+  const episodes = tv ? episodesOf(group, item.season) : [];
   const known = episodes.filter((e) => e.number >= item.episode && e.number <= item.episodeEnd);
   const expected = known.length && known.every((e) => e.minutes) ? known.reduce((sum, e) => sum + e.minutes, 0) : null;
-  const mismatch = active && item.seconds && expected && Math.abs(item.seconds / 60 - expected) > expected * 0.25;
-  let episode = field('Afsnit', 'episode');
+  const mismatch = tv && on && item.seconds && expected && Math.abs(item.seconds / 60 - expected) > expected * 0.25;
+  let episode = number('Episode', 'episode');
   if (episodes.length) {
     const select = h('select', { id: `episode-${item.id}`, onchange: (e) => patch({ episode: e.target.value, episodeEnd: e.target.value }) },
-      h('option', { value: '' }, 'Vælg afsnit'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}${e.minutes ? ` (${e.minutes} min)` : ''}`)),
-      item.episode !== null && !episodes.some((e) => e.number === item.episode) && h('option', { value: item.episode }, `${item.episode}. Ukendt afsnit`));
+      h('option', { value: '' }, 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}${e.minutes ? ` (${e.minutes} min)` : ''}`)),
+      item.episode !== null && !episodes.some((e) => e.number === item.episode) && h('option', { value: item.episode }, `${item.episode}. Unknown episode`));
     select.value = item.episode ?? '';
-    episode = h('label', { className: 'wide' }, 'Afsnit', select);
+    episode = h('label', { className: 'wide' }, 'Episode', select);
   }
+  const isDouble = item.episodeEnd > item.episode;
+  const source = item.seconds ? `Title ${item.title + 1}, ${minutes(item.seconds)}, ${bytes(item.size)}` : `${base(item.rel)}, ${bytes(item.size)}`;
+  const status = item.phase === 'tracks' ? 'Sorting audio and subtitles' : { waiting: 'Waiting for the drive', ripping: 'Ripping', done: 'Ripped' }[item.rip];
   const tracks = item.tracks ?? item.discTracks;
-  const ripStatus = item.phase === 'tracks' ? 'Sorterer lyd og undertekster' : { waiting: 'Venter på at blive rippet', ripping: 'Ripper', failed: `Rip fejlede: ${item.error}`, done: 'Rippet og klar' }[item.rip];
-  return h('li', { className: active ? '' : 'unpicked' },
-    pending && h('label', { className: 'check' }, h('input', { type: 'checkbox', id: `pick-${item.id}`, checked: item.selected, onchange: (e) => patch({ selected: e.target.checked }) }), `Titel ${item.title + 1}, ${minutes(item.seconds)}`),
-    active && h('p', { className: 'path', title: item.dest }, item.dest ? shortPath(item.dest, group.type) : group.match ? 'Udfyld sæson og afsnit' : 'Navnet dannes, når titlen er valgt'),
-    !pending && h('p', { className: 'soft' }, `${item.rel} (${item.seconds ? `${minutes(item.seconds)}, ` : ''}${bytes(item.size)})`),
-    ripStatus && h('p', { className: item.rip === 'failed' ? 'bad' : item.rip === 'done' ? 'good' : 'soft' }, ripStatus),
-    active && tracks && h('p', { className: 'soft' }, trackText(tracks)),
-    item.trackNote && h('p', { className: 'bad' }, item.trackNote),
-    item.rip === 'ripping' && h('progress', { id: `rip-${item.id}`, max: 1, value: item.ripped, 'aria-label': 'Rip' }),
-    mismatch && h('p', { className: 'bad' }, `Længden passer ikke: ${minutes(item.seconds)} på discen, ${expected} min på TMDB. Er det et andet afsnit eller et dobbeltafsnit?`),
-    active && h('div', { className: 'small' },
-      group.type === 'tv' && [field('Sæson', 'season'), episode, field('Til afsnit', 'episodeEnd')],
-      item.kind === 'subtitle' && h('label', {}, 'Sprog (da, en)', h('input', { id: `lang-${item.id}`, defaultValue: item.lang ?? '', maxLength: 3, onchange: (e) => patch({ lang: e.target.value.toLowerCase() }) })),
-      item.kind === 'video' && item.received === item.size && h('button', { className: 'plain', onclick: () => openClip(item) }, 'Se klip'),
-      !alone && !pending && h('button', { className: 'plain', onclick: () => act(() => api('DELETE', `items/${item.id}`)) }, item.rip === 'ripping' ? 'Afbryd' : 'Fjern')));
+  return h('li', { className: `file${on ? '' : ' off'}` },
+    pending && h('input', { type: 'checkbox', id: `pick-${item.id}`, 'aria-label': `Rip title ${item.title + 1}`, checked: item.selected, onchange: (e) => patch({ selected: e.target.checked }) }),
+    h('div', { className: 'grow' },
+      h('p', { className: 'name', title: item.dest }, !on ? source : item.dest ? base(item.dest) : group.match ? 'Choose season and episode' : source),
+      on && (item.dest || group.match) && h('p', { className: 'soft' }, [status, source].filter(Boolean).join(' · ')),
+      on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
+      item.rip === 'failed' && h('p', { className: 'bad' }, `Rip failed: ${item.error}`),
+      item.trackNote && h('p', { className: 'warn' }, item.trackNote),
+      mismatch && h('p', { className: 'warn' }, `The episode is ${expected} min on TMDB, but ${minutes(item.seconds)} on the disc. `,
+        !isDouble && !doubles.has(item.id) && h('button', { className: 'link', onclick: () => { doubles.add(item.id); renderCard(group, true); $(`episodeEnd-${item.id}`)?.focus(); } }, 'Is it a double episode?')),
+      item.rip === 'ripping' && h('progress', { id: `rip-${item.id}`, max: 1, value: item.ripped, 'aria-label': 'Rip progress' })),
+    on && (tv || item.kind === 'subtitle') && h('div', { className: 'fields' },
+      tv && [number('Season', 'season'), episode],
+      tv && (isDouble || doubles.has(item.id)) && number('To', 'episodeEnd', isDouble ? item.episodeEnd : null),
+      item.kind === 'subtitle' && h('label', {}, 'Language', h('input', { id: `lang-${item.id}`, defaultValue: item.lang ?? '', maxLength: 3, placeholder: 'en', onchange: (e) => patch({ lang: e.target.value.toLowerCase() }) }))),
+    !pending && h('div', { className: 'tools' },
+      item.kind === 'video' && item.received === item.size && h('button', { className: 'icon', icon: 'play', title: 'Watch clip', 'aria-label': 'Watch clip', onclick: () => openClip(item) }),
+      !alone && h('button', { className: 'icon', icon: item.rip === 'ripping' ? 'close' : 'trash', title: item.rip === 'ripping' ? 'Cancel' : 'Remove', 'aria-label': `${item.rip === 'ripping' ? 'Cancel' : 'Remove'} ${source}`, onclick: () => act(() => api('DELETE', `items/${item.id}`)) })));
 }
 function numbering(group, items) {
   if (group.type !== 'tv' || !group.disc || items.length < 2) return null;
   const first = items.find((i) => i.rip !== 'pending' || i.selected);
-  return h('form', { className: 'small', onsubmit: (e) => { e.preventDefault(); act(() => api('PATCH', `groups/${group.id}`, Object.fromEntries(new FormData(e.target)))); document.activeElement.blur(); } },
-    h('label', {}, 'Sæson', h('input', { name: 'season', id: `s-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.season ?? group.disc.season ?? 1 })),
-    h('label', {}, 'Første afsnit', h('input', { name: 'firstEpisode', id: `f-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.episode ?? '' })),
-    h('button', { className: 'plain' }, 'Nummerér i rækkefølge'));
+  return h('form', { className: 'numbering', onsubmit: (e) => { e.preventDefault(); document.activeElement.blur(); act(() => api('PATCH', `groups/${group.id}`, Object.fromEntries(new FormData(e.target)))); } },
+    h('label', {}, 'Season', h('input', { name: 'season', id: `s-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.season ?? group.disc.season ?? 1 })),
+    h('label', {}, 'starts with episode', h('input', { name: 'firstEpisode', id: `f-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.episode ?? '' })),
+    h('button', {}, 'Number all'));
 }
-function actions(group, items, open, f) {
+function footer(group, items) {
   const pending = items.some((i) => i.rip === 'pending');
   const ripping = items.some((i) => ['waiting', 'ripping'].includes(i.rip));
-  const rip = (auto) => act(() => api('POST', `groups/${group.id}/rip`, { auto }));
-  const ripButton = (auto, main) => h('button', { className: main ? '' : 'plain', disabled: state.drive.status !== 'ready', onclick: () => rip(auto) }, auto ? 'Rip og upload' : group.type === 'tv' ? 'Rip, og lad mig tjekke først' : 'Kun rip');
-  return [
-    ripping && h('label', { className: 'check' }, h('input', { type: 'checkbox', id: `auto-${group.id}`, checked: group.auto, onchange: (e) => act(() => api('PATCH', `groups/${group.id}`, { auto: e.target.checked })) }), 'Upload automatisk, når alt er rippet'),
-    h('div', { className: 'row actions' },
-      pending ? (group.type === 'tv' ? [ripButton(false, true), ripButton(true)] : [ripButton(true, true), ripButton(false)])
-        : !ripping && h('button', { disabled: !group.match || !state.ready || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, 'Godkend og upload'),
-      h('button', { className: 'plain', onclick: () => { f.open = !open; renderCard(group, true); } }, open ? 'Luk søgning' : 'Vælg en anden titel'),
-      !pending && h('button', { className: 'plain', onclick: () => act(() => api('DELETE', `groups/${group.id}`)) }, ripping ? 'Afbryd alle' : items.length === 1 ? 'Fjern' : 'Fjern alle')),
-  ];
+  const blocked = !group.match || !state.ready;
+  return h('div', { className: 'card-foot' },
+    pending || ripping
+      ? h('label', { className: 'toggle' }, h('input', { type: 'checkbox', role: 'switch', id: `auto-${group.id}`, checked: group.auto, onchange: (e) => act(() => api('PATCH', `groups/${group.id}`, { auto: e.target.checked })) }), 'Upload when ripped')
+      : h('button', { className: 'link danger', onclick: () => act(() => api('DELETE', `groups/${group.id}`)) }, items.length === 1 ? 'Remove' : 'Remove all'),
+    pending ? h('button', { className: 'primary', disabled: state.drive.status !== 'ready' || !items.some((i) => i.selected), onclick: () => act(() => api('POST', `groups/${group.id}/rip`, { auto: group.auto })) }, group.auto ? 'Rip and upload' : 'Rip')
+      : ripping ? h('button', { className: 'danger', onclick: () => act(() => api('DELETE', `groups/${group.id}`)) }, 'Stop ripping')
+        : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, 'Upload'));
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const f = finderFor(group);
-  const signature = JSON.stringify([group, f.open, state.ready, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.received === i.size]), state.drive.status, group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (old && !force) {
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) $(`rip-${i.id}`).value = i.ripped;
     if (old.signature === signature) return;
     const active = document.activeElement;
-    if (old.el.contains(active) && active.tagName === 'INPUT' && active.value !== active.defaultValue) return; // forstyr ikke indtastning
+    if (old.el.contains(active) && active.matches('input:not([type=checkbox])') && active.value !== active.defaultValue) return; // do not disturb typing
   }
   const m = group.match;
-  const open = f.open ?? (!group.searching && !group.certain);
-  const el = h('article', { className: 'card' },
-    m ? poster(m.poster, m.title) : h('div', { className: 'poster' }, group.searching ? 'Søger ...' : 'Ukendt'),
-    h('div', {},
-      h('h3', {}, m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || 'Ukendt titel'),
-      group.disc && h('p', { className: 'soft' }, `Dvd: ${group.disc.label}`),
-      m && h('p', { className: 'soft' }, [group.type === 'tv' ? 'Serie' : 'Film', m.imdb, m.tmdb && `TMDB ${m.tmdb}`].filter(Boolean).join(', ')),
-      group.searching ? h('p', { className: 'soft' }, 'Slår titlen op ...')
-        : group.certain ? h('p', { className: 'good' }, 'Titlen er fundet')
-          : h('p', { className: 'bad' }, m ? 'Usikkert match. Tjek, at det er den rigtige' : 'Titlen blev ikke fundet. Søg den frem herunder'),
-      group.existing && h('p', { className: group.type === 'movie' ? 'bad' : 'soft' }, group.type === 'movie' ? `Filmen har allerede en mappe på serveren: ${group.existing}` : `Lægges i den eksisterende mappe: ${group.existing}`),
-      group.error && h('p', { className: 'bad' }, group.error),
-      numbering(group, items),
-      h('ul', { className: 'files' }, items.map((i) => fileRow(group, i, items.length === 1))),
-      actions(group, items, open, f),
-      open && finderView(group, f)));
+  const dirs = [...new Set(items.filter((i) => i.dest).map((i) => parent(i.dest).join('/')))];
+  const folder = !dirs.length ? null : group.type === 'movie' ? tail(dirs[0].split('/'), 2) : dirs.length === 1 ? tail(dirs[0].split('/'), 3) : tail(parent(dirs[0]), 2);
+  const el = h('article', { className: 'panel card' },
+    h('div', { className: 'card-head' },
+      poster(m?.poster, m?.title),
+      h('div', { className: 'grow' },
+        h('h3', {}, m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title'),
+        h('p', { className: 'soft' }, group.searching ? 'Looking up the title ...' : [group.type === 'tv' ? 'Show' : 'Movie', m?.imdb, m?.tmdb && `TMDB ${m.tmdb}`, group.disc && `DVD: ${group.disc.label}`].filter(Boolean).join(' · ')),
+        folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
+        !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
+        group.existing && group.type === 'movie' && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
+        !state.ready && h('p', { className: 'pill' }, 'Set up the connection under Settings first'),
+        group.error && h('p', { className: 'bad' }, group.error)),
+      h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Change title' : 'Find title')),
+    numbering(group, items),
+    h('ul', {}, items.map((i) => fileRow(group, i, items.length === 1))),
+    footer(group, items));
   const focus = old?.el.contains(document.activeElement) ? document.activeElement.id : null;
   if (old) old.el.replaceWith(el); else $('review').append(el);
   cards.set(group.id, { el, signature });
   if (focus) $(focus)?.focus();
 }
 
+// --- Transfers ---
 function transferRow(item) {
   const receiving = item.received < item.size;
   const percent = Math.floor((receiving ? item.received : item.sent) / item.size * 100);
+  const type = state.groups.find((g) => g.id === item.group)?.type;
+  const until = item.deleteAt && new Date(item.deleteAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const status = {
-    queued: receiving ? `Godkendt. Modtages fra browseren, ${percent} %` : item.error ? `Prøver igen automatisk: ${item.error}` : 'Venter i kø',
-    sending: `Sender, ${percent} % af ${bytes(item.size)}`,
-    conflict: 'Filen findes allerede på serveren',
-    done: !item.local ? 'Færdig' : `Færdig. Lokal kopi (${bytes(item.size)}) ${item.deleteAt ? `slettes ${new Date(item.deleteAt).toLocaleString('da-DK', { dateStyle: 'medium', timeStyle: 'short' })}` : 'beholdes, til du sletter den'}`,
+    queued: receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : 'Waiting',
+    sending: `Uploading, ${percent}% of ${bytes(item.size)}`,
+    conflict: 'The file already exists on the server',
+    done: !item.local ? 'Done' : until ? `Done. Local copy is deleted on ${until}` : 'Done. Local copy is kept',
   }[item.status];
-  return h('li', {},
-    h('p', { className: 'path', title: item.dest }, shortPath(item.dest, state.groups.find((g) => g.id === item.group)?.type)),
-    (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Fremdrift' }),
-    h('p', { className: item.status === 'done' ? 'good' : item.error || item.status === 'conflict' ? 'bad' : 'soft' }, status),
-    item.local && h('div', { className: 'row' },
-      h('button', { className: 'plain', 'data-act': 'resend', 'data-id': item.id }, 'Send igen'),
-      h('button', { className: 'plain', 'data-act': 'remove', 'data-id': item.id }, 'Slet lokal kopi nu')),
-    item.status !== 'done' && h('div', { className: 'row' },
-      item.status === 'conflict' && h('button', { 'data-act': 'overwrite', 'data-id': item.id }, 'Overskriv'),
-      item.error && h('button', { className: 'plain', 'data-act': 'retry', 'data-id': item.id }, 'Prøv nu'),
-      h('button', { className: 'plain', 'data-act': 'remove', 'data-id': item.id }, 'Annuller')));
+  const tone = item.status === 'done' ? 'good' : item.status === 'conflict' || item.error ? 'warn' : 'soft';
+  const button = (action, text, className) => h('button', { className, 'data-act': action, 'data-id': item.id }, text);
+  return h('li', { className: 'row' },
+    h('div', { className: 'grow' },
+      h('p', { className: 'name', title: item.dest }, base(item.dest)),
+      h('p', { className: 'soft' }, tail(parent(item.dest), type === 'tv' ? 3 : 2)),
+      h('p', { className: tone }, status),
+      (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Progress' })),
+    h('div', { className: 'buttons' },
+      item.status === 'done' ? item.local && [button('remove', 'Delete copy', 'link danger'), button('resend', 'Send again')]
+        : [button('remove', 'Cancel', 'link danger'), item.status === 'conflict' && button('overwrite', 'Overwrite'), item.error && button('retry', 'Try now')]));
 }
-// Lytteren sidder på listen, så et klik ikke tabes, når rækkerne tegnes om.
+// The listener sits on the list, so no click is lost when the rows are redrawn.
 $('transfers').addEventListener('click', (e) => {
   const { act: action, id } = e.target.dataset;
   if (action === 'remove') act(() => api('DELETE', `items/${id}`));
   else if (action) act(() => api('POST', `items/${id}/${action}`));
 });
-let lastTransfers = '';
 function renderDrive({ status, label, error, ok }) {
   $('drive').hidden = status === 'none';
   const text = {
-    empty: 'Dvd-drev: sæt en disc i', scanning: `Dvd-drev: læser ${label || 'discen'} ...`, ready: `Dvd-drev: ${label || 'discen'} er klar til rip`,
-    ripping: `Dvd-drev: ripper ${label || 'discen'}`, finished: ok ? 'Dvd-drev: færdig. Sæt den næste disc i' : 'Dvd-drev: ikke alt blev rippet', error: `Dvd-drev: ${error}`,
+    empty: 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: `${label || 'The disc'} is ready to rip`,
+    ripping: `Ripping ${label || 'the disc'}`, finished: ok ? 'Done. Insert the next disc' : 'Some titles were not ripped', error,
   }[status] ?? '';
   if ($('drive-text').textContent !== text) $('drive-text').textContent = text;
+  $('drive-text').className = status === 'error' ? 'bad' : 'soft';
   $('rescan').hidden = !['ready', 'finished', 'error'].includes(status);
 }
 $('rescan').onclick = () => act(() => api('POST', 'rescan'));
+let lastTransfers = '';
 function render() {
   renderDrive(state.drive);
   const waiting = state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
-  for (const [id, { el }] of cards) if (!waiting.some((g) => g.id === id)) { el.remove(); cards.delete(id); finders.delete(id); }
+  for (const [id, { el }] of cards) if (!waiting.some((g) => g.id === id)) { el.remove(); cards.delete(id); }
   for (const g of waiting) renderCard(g);
   $('review-section').hidden = !waiting.length;
 
@@ -371,7 +402,7 @@ function render() {
   }
   $('transfer-section').hidden = !moving.length;
   $('clear-done').hidden = !moving.some((i) => i.status === 'done' && !i.local);
-  $('scan').textContent = state.scan ? (state.scan.ok ? 'Jellyfin er bedt om at scanne biblioteket.' : `Jellyfin-scanning fejlede: ${state.scan.error}`) : '';
+  $('scan').textContent = state.scan ? (state.scan.ok ? 'Jellyfin has been asked to scan the library.' : `Jellyfin scan failed: ${state.scan.error}`) : '';
 }
 let offline = false;
 async function poll() {
@@ -381,112 +412,128 @@ async function poll() {
     if (offline) { offline = false; notice(); }
     render();
   } catch (e) {
-    if (!e.status) { offline = true; notice('Ingen forbindelse til JellyUpload. Prøver igen ...', { sticky: true }); }
+    if (!e.status) { offline = true; notice('No connection to JellyUpload. Retrying ...', { sticky: true }); }
   }
 }
 setInterval(poll, 1000);
 
-// --- Indstillinger ---
+// --- Settings ---
 const LANGUAGES = ['da', 'en', 'sv', 'no', 'fi', 'is', 'de', 'fr', 'es', 'it', 'nl', 'pt', 'pl', 'cs', 'hu', 'el', 'tr', 'ru', 'ar', 'ja', 'ko', 'zh'];
-// Prioritetsliste. Værdien ligger i et skjult felt som "da,en".
-function priorityList(text, name, value) {
+// Titles come in one of these languages. The browser's own language is chosen the first time.
+const LOCALES = { 'en-US': 'en', 'da-DK': 'da', 'sv-SE': 'sv', 'no-NO': 'no', 'fi-FI': 'fi', 'is-IS': 'is', 'de-DE': 'de', 'fr-FR': 'fr', 'es-ES': 'es', 'it-IT': 'it', 'nl-NL': 'nl', 'pt-PT': 'pt', 'pt-BR': 'pt-BR', 'pl-PL': 'pl', 'cs-CZ': 'cs', 'hu-HU': 'hu', 'el-GR': 'el', 'tr-TR': 'tr', 'ru-RU': 'ru', 'ar-SA': 'ar', 'ja-JP': 'ja', 'ko-KR': 'ko', 'zh-CN': 'zh' };
+function browserLanguage() {
+  const wanted = navigator.language.replace(/^(nb|nn)\b/, 'no');
+  const code = wanted.slice(0, 2);
+  const language = Object.keys(LOCALES).find((l) => l === wanted) ?? Object.keys(LOCALES).find((l) => l.startsWith(code)) ?? 'en-US';
+  const langs = [...new Set([language.slice(0, 2), 'en'])].join(',');
+  return { language, audioLangs: langs, subLangs: langs };
+}
+// Priority list. The value is kept in a hidden field as "da,en".
+function priorityList(name, value, changed) {
   const input = h('input', { type: 'hidden', name, value });
   const box = h('ol', { className: 'priority' });
-  const add = h('select', { id: `add-${name}`, 'aria-label': `Tilføj sprog til ${text.toLowerCase()}`, onchange: () => { set([...get(), add.value]); add.focus(); } });
+  const add = h('select', { id: `add-${name}`, 'aria-label': 'Add language', onchange: () => { set([...get(), add.value]); add.focus(); } });
   const get = () => input.value.split(',').filter(Boolean);
-  const set = (list) => { input.value = list.join(','); draw(); };
+  const set = (list) => { input.value = list.join(','); draw(); changed(); };
   const move = (i, by) => { const list = get(); [list[i], list[i + by]] = [list[i + by], list[i]]; set(list); box.children[i + by].querySelector('button:enabled')?.focus(); };
   function draw() {
     const list = get();
+    const tool = (name, text, disabled, onclick) => h('button', { type: 'button', className: 'icon', icon: name, title: text, 'aria-label': text, disabled, onclick });
     box.replaceChildren(...list.map((code, i) => h('li', {}, h('span', {}, `${i + 1}. ${langName(code)}`),
-      h('button', { type: 'button', className: 'plain', disabled: i === 0, 'aria-label': `Flyt ${langName(code)} op`, onclick: () => move(i, -1) }, 'Op'),
-      h('button', { type: 'button', className: 'plain', disabled: i === list.length - 1, 'aria-label': `Flyt ${langName(code)} ned`, onclick: () => move(i, 1) }, 'Ned'),
-      h('button', { type: 'button', className: 'plain', 'aria-label': `Fjern ${langName(code)}`, onclick: () => set(list.filter((c) => c !== code)) }, 'Fjern'))));
-    add.replaceChildren(h('option', { value: '' }, 'Tilføj sprog'), ...LANGUAGES.filter((c) => !list.includes(c)).map((c) => h('option', { value: c }, langName(c))));
+      tool('up', `Move ${langName(code)} up`, i === 0, () => move(i, -1)), tool('down', `Move ${langName(code)} down`, i === list.length - 1, () => move(i, 1)),
+      tool('close', `Remove ${langName(code)}`, false, () => set(list.filter((c) => c !== code))))));
+    add.replaceChildren(h('option', { value: '' }, 'Add language'), ...LANGUAGES.filter((c) => !list.includes(c)).map((c) => h('option', { value: c }, langName(c))));
   }
   draw();
-  return h('div', {}, h('strong', {}, text), input, box, add);
+  return h('div', {}, input, box, add);
 }
+let tab = 'connection';
 async function showSettings() {
   const v = await api('GET', 'settings');
-  show('settings');
-  const field = (text, name, props = {}) => {
-    const secret = v.saved[name];
-    return h('label', { className: 'field' }, text, h(props.tag ?? 'input', { name, id: `set-${name}`, value: v[name] ?? '', autocomplete: 'off', placeholder: secret ? 'Gemt. Udfyld kun for at ændre' : '', ...props }));
+  const save = h('div', { className: 'save', hidden: true }, h('button', { className: 'primary' }, 'Save changes'));
+  const changed = () => { save.hidden = false; };
+  const row = (text, control) => h('div', { className: 'setting' }, control.id ? h('label', { htmlFor: control.id }, text) : h('span', {}, text), control);
+  const input = (name, props = {}) => h(props.tag ?? 'input', { name, id: `set-${name}`, value: v[name] ?? '', autocomplete: 'off', placeholder: v.saved[name] ? 'Saved' : '', ...props });
+  const secret = (name) => input(name, { type: 'password', autocomplete: 'new-password' });
+  const choice = (name, options) => {
+    const list = h('select', { name, id: `set-${name}` }, Object.entries(options).map(([value, text]) => h('option', { value }, text)));
+    list.value = v[name];
+    return list;
   };
+  const group = (...rows) => h('div', { className: 'panel group' }, rows);
+  const pane = (id, title, text, ...content) => h('section', { className: 'pane', 'data-tab': id }, h('h2', {}, title), h('p', { className: 'soft' }, text), content);
   const read = () => ({ ...Object.fromEntries(new FormData(form)), forgetHostKey: forget?.checked });
   const tester = (what, text) => {
     const out = h('span', { role: 'status' });
-    return h('div', { className: 'row' }, h('button', { type: 'button', className: 'plain', onclick: async () => {
-      out.className = 'soft'; out.textContent = 'Tester ...';
+    return h('div', { className: 'test' }, h('button', { type: 'button', onclick: async () => {
+      out.className = 'soft'; out.textContent = 'Testing ...';
       try { out.textContent = (await api('POST', `test/${what}`, read())).message; out.className = 'good'; } catch (e) { out.textContent = e.message; out.className = 'bad'; }
     } }, text), out);
   };
-  const browser = h('div', { className: 'dirs', hidden: true });
   async function browse(name, path) {
     try {
       const { path: at, dirs } = await api('POST', 'browse', { path, settings: read() });
       const join = (d) => `${at.replace(/\/$/, '')}/${d}`;
-      browser.hidden = false;
-      browser.replaceChildren(h('strong', {}, `Vælg mappe til ${name === 'moviesDir' ? 'film' : 'serier'}`), h('p', { className: 'path' }, at),
-        h('ul', {}, at !== '/' && h('li', {}, h('button', { type: 'button', className: 'plain', onclick: () => browse(name, at.replace(/\/[^/]+\/?$/, '') || '/') }, 'Op et niveau')),
-          dirs.map((d) => h('li', {}, h('button', { type: 'button', className: 'plain', onclick: () => browse(name, join(d)) }, d)))),
-        h('div', { className: 'row' }, h('button', { type: 'button', onclick: () => { form.elements[name].value = at; browser.hidden = true; } }, 'Brug denne mappe'),
-          h('button', { type: 'button', className: 'plain', onclick: () => { browser.hidden = true; } }, 'Luk')));
-      browser.scrollIntoView({ block: 'nearest' });
+      openDialog(name === 'moviesDir' ? 'Choose movie folder' : 'Choose show folder', h('p', { className: 'name' }, at),
+        h('div', { className: 'dirs' }, at !== '/' && h('button', { type: 'button', icon: 'back', onclick: () => browse(name, at.replace(/\/[^/]+\/?$/, '') || '/') }, 'Back'),
+          dirs.map((d) => h('button', { type: 'button', icon: 'folder', onclick: () => browse(name, join(d)) }, d))),
+        h('div', { className: 'end' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'),
+          h('button', { type: 'button', className: 'primary', onclick: () => { form.elements[name].value = at; changed(); closeDialog(); } }, 'Choose folder')));
     } catch (e) { notice(e.message); }
   }
-  const storage = field('Hvor ligger Jellyfin-mapperne?', 'storage', { tag: 'select' });
-  const select = storage.querySelector('select');
-  select.append(h('option', { value: 'sftp' }, 'På en server med SFTP'), h('option', { value: 'local' }, 'På denne maskine'));
-  select.value = v.storage;
-  const forget = v.hostKey ? h('input', { type: 'checkbox', id: 'forget' }) : null;
-  if (forget) forget.style.cssText = 'width:22px;min-height:22px;vertical-align:middle';
+  const folder = (text, name) => h('div', { className: 'setting' }, h('label', { htmlFor: `set-${name}` }, text),
+    h('div', { className: 'with' }, input(name), h('button', { type: 'button', onclick: () => browse(name, form.elements[name].value) }, 'Browse')));
+
+  const storage = choice('storage', { sftp: 'Server over SFTP', local: 'This machine' });
+  const forget = v.hostKey ? h('input', { type: 'checkbox', role: 'switch', id: 'forget' }) : null;
   const sftp = h('div', {},
-    h('div', { className: 'grid' }, field('Server', 'host', { placeholder: 'fx 192.168.1.20 eller server.dk' }), field('Port', 'port', { inputMode: 'numeric' }), field('Brugernavn', 'username'), field('Adgangskode', 'password', { type: 'password', autocomplete: 'new-password' })),
-    h('details', {}, h('summary', {}, 'Log ind med SSH-nøgle'), h('div', { className: 'grid' }, field('Privat nøgle', 'privateKey', { tag: 'textarea' }), field('Kode til nøglen', 'passphrase', { type: 'password', autocomplete: 'new-password' }))),
-    v.hostKey && h('p', { className: 'soft' }, `Servernøgle: ${v.hostKey} `, h('label', {}, forget, ' Glem servernøgle')));
-  const toggle = () => { sftp.hidden = select.value !== 'sftp'; };
-  select.addEventListener('change', toggle);
+    group(row('Server', input('host', { placeholder: '192.168.1.20' })), row('Port', input('port', { inputMode: 'numeric' })), row('Username', input('username')), row('Password', secret('password'))),
+    h('details', {}, h('summary', {}, 'Advanced'),
+      group(row('Private SSH key', input('privateKey', { tag: 'textarea' })), row('Key passphrase', secret('passphrase')),
+        forget && h('div', { className: 'setting' }, h('label', { htmlFor: 'forget' }, 'Forget the server key', h('p', { className: 'soft' }, v.hostKey)), h('span', { className: 'toggle' }, forget)))));
+  const toggle = () => { sftp.hidden = storage.value !== 'sftp'; };
+  storage.addEventListener('change', toggle);
   toggle();
-  const language = field('Sprog for titler', 'language', { tag: 'select' });
-  language.querySelector('select').append(h('option', { value: 'da-DK' }, 'Dansk'), h('option', { value: 'en-US' }, 'Engelsk (danske film beholder dansk titel)'));
-  language.querySelector('select').value = v.language;
-  const choice = (text, name, options) => {
-    const label = field(text, name, { tag: 'select' });
-    const list = label.querySelector('select');
-    list.append(...Object.entries(options).map(([value, name]) => h('option', { value }, name)));
-    list.value = v[name];
-    return label;
-  };
-  const folders = { none: 'Titel (år)', tmdb: 'Titel (år) [tmdbid-12345]', imdb: 'Titel (år) [imdbid-tt1234567]' };
-  const ids = [choice('Mappenavne til film', 'movieIds', folders), choice('Mappenavne til serier', 'showIds', folders)];
-  const form = h('form', { onsubmit: async (e) => {
+  const folders = { none: 'Title (year)', tmdb: 'Title (year) [tmdbid-12345]', imdb: 'Title (year) [imdbid-tt1234567]' };
+
+  const form = h('form', { oninput: changed, onchange: changed, onsubmit: async (e) => {
     e.preventDefault();
-    try { await api('PUT', 'settings', read()); notice('Indstillingerne er gemt', { good: true }); show('queue'); await poll(); } catch (err) { notice(err.message); }
+    try { await api('PUT', 'settings', read()); notice('Settings saved'); await showSettings(); } catch (err) { notice(err.message); }
   } },
-  h('section', {}, h('h2', {}, 'Forbindelse'), h('div', { className: 'grid' }, storage), sftp,
-    h('div', { className: 'grid' }, ['moviesDir', 'showsDir'].map((n) => h('div', {}, field(n === 'moviesDir' ? 'Mappe til film' : 'Mappe til serier', n), h('button', { type: 'button', className: 'plain', style: 'margin-top:8px', onclick: () => browse(n, form.elements[n].value) }, 'Find mappe')))),
-    browser, tester('storage', 'Test forbindelse')),
-  h('section', {}, h('h2', {}, 'Lokale kopier'), h('p', { className: 'soft' }, 'Hvor længe skal filen blive på denne maskine efter en vellykket upload? Valget gælder også kopier, der allerede ligger her.'),
-    h('div', { className: 'grid' }, choice('Slet lokal kopi', 'keepDays', { 0: 'Straks efter upload', 1: 'Efter 1 dag', 3: 'Efter 3 dage', 7: 'Efter 7 dage', 14: 'Efter 14 dage', 30: 'Efter 30 dage', forever: 'Aldrig, jeg sletter selv' }))),
-  h('section', {}, h('h2', {}, 'Titelopslag (TMDB)'), h('p', { className: 'soft' }, 'Opret en gratis nøgle på themoviedb.org under Settings, API.'),
-    h('div', { className: 'grid' }, field('API-nøgle', 'tmdbKey', { type: 'password', autocomplete: 'new-password' }), language, ids), tester('tmdb', 'Test TMDB')),
-  h('section', {}, h('h2', {}, 'Jellyfin (valgfrit)'), h('p', { className: 'soft' }, 'Bruges til at scanne biblioteket, når en upload er færdig. Nøglen laves i Jellyfin under Kontrolpanel, API-nøgler.'),
-    h('div', { className: 'grid' }, field('Adresse', 'jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' }), field('API-nøgle', 'jellyfinKey', { type: 'password', autocomplete: 'new-password' })), tester('jellyfin', 'Test Jellyfin')),
-  h('section', {}, h('h2', {}, 'Dvd-drev (valgfrit)'), h('p', { className: 'soft' }, 'Kræver MakeMKV. Nøglen er den, du har købt, eller den gratis betanøgle fra MakeMKV-forummet.'),
-    h('div', { className: 'grid' }, field('Drev', 'dvdDevice'), field('MakeMKV-nøgle', 'makemkvKey', { type: 'password', autocomplete: 'new-password' })), tester('dvd', 'Test drev')),
-  h('section', {}, h('h2', {}, 'Lyd og undertekster ved rip'), h('p', { className: 'soft' }, 'Det øverste sprog, der findes på discen, bliver standard.'),
-    h('div', { className: 'grid' }, priorityList('Lyd', 'audioLangs', v.audioLangs), priorityList('Undertekster', 'subLangs', v.subLangs)),
-    h('div', { className: 'grid' }, choice('Andre sprog', 'otherLangs', { keep: 'Behold dem sidst i listen', drop: 'Fjern dem (originalsproget beholdes)' }),
-      choice('Undertekster slået til', 'subsOn', { auto: 'Når lyden ikke er det øverste undertekstsprog', always: 'Altid', never: 'Aldrig' }))),
-  h('button', {}, 'Gem indstillinger'));
+  pane('connection', 'Connection', 'Where movies and shows are stored. Use the same details as in your SFTP program, such as FileZilla.',
+    group(row('Location', storage)), sftp, group(folder('Movies', 'moviesDir'), folder('Shows', 'showsDir')), tester('storage', 'Test connection')),
+  pane('titles', 'Titles', 'Titles and posters come from TMDB. The key is free: create it at themoviedb.org under Settings, API. This product uses the TMDB API but is not endorsed or certified by TMDB.',
+    group(row('TMDB key', secret('tmdbKey')), row('Title language', choice('language', Object.fromEntries(Object.entries(LOCALES).map(([locale, code]) => [locale, langName(code)]))))),
+    group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders))), tester('tmdb', 'Test TMDB')),
+  pane('dvd', 'DVD', 'Choose the languages you prefer. The first one found on the disc becomes the default.',
+    group(row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
+      row('Other languages', choice('otherLangs', { keep: 'Keep', drop: 'Remove, except the original language' })),
+      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }))),
+    group(row('Drive', input('dvdDevice')), row('MakeMKV key', secret('makemkvKey'))), tester('dvd', 'Test drive')),
+  pane('jellyfin', 'Jellyfin', 'Optional. Scans the library when an upload has finished. Create the key in Jellyfin under Dashboard, API Keys.',
+    group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
+  pane('copies', 'Local copies', 'How long a file stays on this machine after a successful upload. This also applies to copies already here.',
+    group(row('Delete the copy', choice('keepDays', { 0: 'Immediately', 1: 'After 1 day', 3: 'After 3 days', 7: 'After 7 days', 14: 'After 14 days', 30: 'After 30 days', forever: 'Never' })))),
+  save);
   const passwords = h('form', { onsubmit: async (e) => {
     e.preventDefault();
-    try { await api('POST', 'password', Object.fromEntries(new FormData(e.target))); e.target.reset(); notice('Adgangskoden er ændret', { good: true }); } catch (err) { notice(err.message); }
-  } }, h('div', { className: 'grid' }, h('label', { className: 'field' }, 'Nuværende', h('input', { type: 'password', name: 'current', required: true, autocomplete: 'current-password' })),
-    h('label', { className: 'field' }, 'Ny, mindst 8 tegn', h('input', { type: 'password', name: 'password', required: true, minLength: 8, autocomplete: 'new-password' }))), h('button', { className: 'plain' }, 'Skift adgangskode'));
-  $('settings').replaceChildren(form, h('section', { style: 'margin-top:48px' }, h('h2', {}, 'Adgangskode til JellyUpload'), passwords));
+    try { await api('POST', 'password', Object.fromEntries(new FormData(e.target))); e.target.reset(); notice('Password changed'); } catch (err) { notice(err.message); }
+  } }, pane('password', 'Password', 'The one you use to log in to JellyUpload.',
+    group(row('Current', h('input', { type: 'password', id: 'pw-current', name: 'current', required: true, autocomplete: 'current-password' })),
+      row('New', h('input', { type: 'password', id: 'pw-new', name: 'password', required: true, minLength: 8, placeholder: 'At least 8 characters', autocomplete: 'new-password' }))),
+    h('div', { className: 'end' }, h('button', { className: 'primary' }, 'Change password'))));
+
+  const tabs = h('nav', { id: 'tabs', 'aria-label': 'Settings' });
+  const pick = (id) => {
+    tab = id;
+    for (const el of $('settings').querySelectorAll('.pane')) el.hidden = el.dataset.tab !== id;
+    for (const el of tabs.children) el.toggleAttribute('aria-current', el.dataset.tab === id);
+  };
+  tabs.append(...[['connection', 'server', 'Connection'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password']]
+    .map(([id, name, text]) => h('button', { type: 'button', icon: name, 'data-tab': id, onclick: () => pick(id) }, text)));
+  $('settings').replaceChildren(tabs, h('div', {}, form, passwords));
+  pick(tab);
+  show('settings');
 }
 
 $('nav-queue').onclick = () => { show('queue'); poll(); };

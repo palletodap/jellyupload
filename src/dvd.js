@@ -1,17 +1,17 @@
-// Dvd-drevet: opdager discs, læser titler og ripper med MakeMKV. Uploaden klares af køen.
+// The DVD drive: detects discs, reads titles and rips with MakeMKV. The queue handles the upload.
 import { constants, promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyTracks, language, languageList } from './tracks.js';
 
-const MIN_SECONDS = 600; // kortere titler er menuer og trailere
+const MIN_SECONDS = 600; // shorter titles are menus and trailers
 const NO_MEDIA = new Set(['ENOMEDIUM', 'EIO', 'EMEDIUMTYPE', 'ENXIO', 'EBUSY', 'EAGAIN']);
 const GENERIC = /^(dvd ?(video|volume|rom)?( ?\d+)?|logical volume id|undefined|untitled|disc ?\d*|disk ?\d*|new|cdrom|video ts)$/i;
 
-// null: ingen disc. Ellers discens navn, som kan være tomt.
+// null: no disc. Otherwise the disc label, which can be empty.
 export async function readLabel(device) {
-  // O_NONBLOCK gør, at en åben skuffe ikke trækkes ind, hver gang vi kigger.
+  // O_NONBLOCK keeps an open tray from being pulled in on every check.
   const file = await fs.open(device, constants.O_RDONLY | constants.O_NONBLOCK).catch((e) => {
     if (NO_MEDIA.has(e.code) || e.errno === -123) return null;
     throw e;
@@ -43,7 +43,7 @@ export function parseLabel(label) {
   return { title: text, season, disc };
 }
 
-// Afsnit: den største gruppe titler med nogenlunde samme længde. Film: den længste.
+// Episodes: the largest group of titles of similar length. Movie: the longest one.
 export function pickTitles(titles, type) {
   if (!titles.length) return [];
   if (type === 'movie') return [titles.reduce((a, b) => (b.seconds > a.seconds ? b : a)).index];
@@ -81,7 +81,7 @@ export class MakeMkv {
           onLine(line);
         }
       });
-      child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error('MakeMKV er ikke installeret. Se README under "Rip af dvd"') : e));
+      child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error('MakeMKV is not installed. Run the install line from the README again') : e));
       child.on('close', (code) => resolve({ code, message }));
     });
   }
@@ -91,7 +91,7 @@ export class MakeMkv {
     let name = '';
     const streams = new Map();
     const { message } = await this.run(['info', source], { ...options, onLine: ({ kind, fields }) => {
-      if (kind === 'SINFO') { // titel, spor, attribut, kode, værdi. 1: type, 3: sprog, 14: kanaler
+      if (kind === 'SINFO') { // title, track, attribute, code, value. 1: type, 3: language, 14: channels
         const key = `${fields[0]}/${fields[1]}`;
         streams.set(key, { ...streams.get(key), title: Number(fields[0]), [fields[2]]: fields[4], [`code${fields[2]}`]: fields[3] });
       }
@@ -103,7 +103,7 @@ export class MakeMkv {
       if (fields[1] === '11') title.bytes = Number(fields[3]);
       found.set(index, title);
     } });
-    if (!found.size) throw new Error(message ? `MakeMKV: ${message}` : 'Der blev ikke fundet film på discen');
+    if (!found.size) throw new Error(message ? `MakeMKV: ${message}` : 'No movies found on the disc');
     const list = (title, code) => [...streams.values()].filter((s) => s.title === title && s.code1 === code).map((s) => ({ lang: language(s[3]), channels: Number(s[14]) || null }));
     return { name, titles: [...found.values()].map((t) => ({ ...t, tracks: { audio: list(t.index, '6202'), subs: list(t.index, '6203') } })) };
   }
@@ -114,13 +114,13 @@ export class MakeMkv {
     const { onProgress, ...rest } = options;
     const { message } = await this.run(['--noscan', 'mkv', source, String(index), dir], { ...rest, onLine: ({ kind, fields }) => {
       if (kind === 'PRGV') onProgress(Number(fields[1]) / Number(fields[2]));
-      // 5004: "N titles saved, M failed". MakeMKV kan slutte med kode 0, selvom noget fejlede.
+      // 5004: "N titles saved, M failed". MakeMKV can exit with code 0 even if something failed.
       if (kind === 'MSG' && fields[0] === '5004' && Number(fields[6]) > 0) this.failed = true;
     } });
     const failed = this.failed;
     this.failed = false;
     const files = (await fs.readdir(dir)).filter((n) => n.endsWith('.mkv'));
-    if (failed || files.length !== 1) throw new Error(message ? `MakeMKV: ${message}` : 'Rip fejlede');
+    if (failed || files.length !== 1) throw new Error(message ? `MakeMKV: ${message}` : 'The rip failed');
     return join(dir, files[0]);
   }
 }
@@ -147,7 +147,7 @@ export class Drive {
   async check() {
     let label;
     try { label = this.device ? await readLabel(this.device) : null; } catch (e) {
-      if (e.code !== 'ENOENT') throw new Error(e.code === 'EACCES' || e.code === 'EPERM' ? `Ingen adgang til ${this.device}` : e.message);
+      if (e.code !== 'ENOENT') throw new Error(e.code === 'EACCES' || e.code === 'EPERM' ? `No access to ${this.device}` : e.message);
       label = undefined;
     }
     if (label === null || label === undefined) {
@@ -155,7 +155,7 @@ export class Drive {
       this.label = null;
       return this.set(label === undefined || !this.device ? 'none' : 'empty');
     }
-    if (label === this.label) return; // samme disc som sidst
+    if (label === this.label) return; // same disc as last time
     this.queue.dropDisc();
     this.label = label;
     await this.scan();
@@ -171,7 +171,7 @@ export class Drive {
     this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles });
   }
   async rescan() {
-    await (['scanning', 'ripping'].includes(this.state.status) ? null : this.busy); // et rutinetjek er hurtigt overstået
+    await (['scanning', 'ripping'].includes(this.state.status) ? null : this.busy); // a routine check is over quickly
     if (this.busy) return;
     this.queue.dropDisc();
     this.label = null;
@@ -179,9 +179,9 @@ export class Drive {
   }
 
   start(groupId, input) {
-    if (this.starting || this.state.status !== 'ready') throw Object.assign(new Error('Drevet er optaget. Prøv igen om lidt'), { status: 409 });
+    if (this.starting || this.state.status !== 'ready') throw Object.assign(new Error('The drive is busy. Try again in a moment'), { status: 409 });
     this.starting = true;
-    // Et rutinetjek af drevet kan være i gang; vent på det i stedet for at afvise brugeren.
+    // A routine check of the drive may be running; wait for it instead of turning the user away.
     const run = Promise.resolve(this.busy).then(() => this.queue.startRip(groupId, input)).finally(() => { this.starting = false; }).then((items) => { started(); return this.rip(items); });
     let started;
     const begun = new Promise((resolve, reject) => { started = resolve; run.catch(reject); });
@@ -192,7 +192,7 @@ export class Drive {
     this.set('ripping');
     let saved = 0;
     for (const item of items) {
-      if (item.rip !== 'waiting') continue; // fjernet imens
+      if (item.rip !== 'waiting') continue; // removed meanwhile
       this.current = item;
       this.abort = new AbortController();
       item.rip = 'ripping';
@@ -202,7 +202,7 @@ export class Drive {
         await this.queue.ripDone(item, await this.sortTracks(item, file, dir));
         saved++;
       } catch (e) {
-        if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', error: e.name === 'AbortError' ? 'Afbrudt' : e.message });
+        if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', error: e.name === 'AbortError' ? 'Cancelled' : e.message });
       } finally {
         this.current = null;
         await fs.rm(dir, { recursive: true, force: true });
@@ -211,18 +211,18 @@ export class Drive {
     if (saved === items.length && this.device.startsWith('/dev/')) spawn('eject', [this.device], { stdio: 'ignore' }).on('error', () => {});
     this.set('finished', { ok: saved === items.length });
   }
-  // Går sporvalget galt, beholdes den fulde rip med alle spor.
+  // If choosing tracks fails, the full rip with all tracks is kept.
   async sortTracks(item, file, dir) {
     const v = this.settings.values;
     item.phase = 'tracks';
     const output = join(dir, 'valgt.mkv');
     try {
       const original = this.queue.groups.get(item.group)?.match?.originalLang ?? null;
-      item.tracks = await applyTracks(file, output, { audioLangs: languageList(v.audioLangs), subLangs: languageList(v.subLangs), others: v.otherLangs, subsOn: v.subsOn, original }, this.abort.signal);
+      item.tracks = await applyTracks(file, output, { audioLangs: languageList(v.audioLangs), subLangs: languageList(v.subLangs), others: v.otherLangs, subsOn: v.subsOn, original, disc: item.discTracks }, this.abort.signal);
       return output;
     } catch (e) {
       if (e.name === 'AbortError') throw e;
-      item.trackNote = `Lyd og undertekster blev ikke sorteret: ${e.message}`;
+      item.trackNote = `Audio and subtitles were not sorted: ${e.message}`;
       return file;
     }
   }
@@ -233,10 +233,10 @@ export class Drive {
   }
 
   async test(draft) {
-    const problem = await readLabel(draft.dvdDevice).then(() => null, (e) => (e.code === 'ENOENT' ? 'Drevet blev ikke fundet' : e.message));
+    const problem = await readLabel(draft.dvdDevice).then(() => null, (e) => (e.code === 'ENOENT' ? 'Drive not found' : e.message));
     if (problem) throw new Error(`${draft.dvdDevice}: ${problem}`);
     await this.makemkv.run([], { key: draft.makemkvKey, onLine() {} });
-    return 'Drevet og MakeMKV er klar';
+    return 'The drive and MakeMKV are ready';
   }
   async close() {
     this.closed = true;

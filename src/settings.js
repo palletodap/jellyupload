@@ -1,4 +1,4 @@
-// Alt sættes op i webfladen og gemmes i data/settings.json (kun læsbar for ejeren).
+// Everything is set up in the web UI and saved in settings.json in the data folder (readable by the owner only).
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { dirname } from 'node:path';
@@ -14,9 +14,9 @@ export const readJson = (file, fallback) => (existsSync(file) ? JSON.parse(readF
 
 const DEFAULTS = {
   storage: 'sftp', host: '', port: 22, username: '', password: '', privateKey: '', passphrase: '', hostKey: '',
-  moviesDir: '', showsDir: '', tmdbKey: '', language: 'da-DK', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
+  moviesDir: '', showsDir: '', tmdbKey: '', language: 'en-US', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
   dvdDevice: '/dev/sr0', makemkvKey: '',
-  audioLangs: 'da,en', subLangs: 'da,en', otherLangs: 'keep', subsOn: 'auto',
+  audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto',
   keepDays: '0',
 };
 const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
@@ -31,7 +31,7 @@ export class Settings {
   }
   save() { writeJson(this.file, { auth: this.auth, values: this.values }); }
 
-  // Tomme hemmeligheder betyder "behold den gemte".
+  // An empty secret means "keep the saved one".
   merge(input = {}) {
     const next = { ...this.values };
     for (const key of Object.keys(DEFAULTS)) {
@@ -41,8 +41,8 @@ export class Settings {
     }
     for (const key of ['audioLangs', 'subLangs']) next[key] = languageList(next[key]).join(',');
     if (next.keepDays !== 'forever' && !/^\d{1,3}$/.test(next.keepDays)) next.keepDays = '0';
-    if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('MakeMKV-nøglen indeholder ugyldige tegn');
-    if (next.dvdDevice && !next.dvdDevice.startsWith('/')) throw new Error('Drevet skal angives som fx /dev/sr0');
+    if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('The MakeMKV key contains invalid characters');
+    if (next.dvdDevice && !next.dvdDevice.startsWith('/')) throw new Error('The drive must be a path such as /dev/sr0');
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
     for (const key of ['moviesDir', 'showsDir']) if (next[key].length > 1) next[key] = next[key].replace(/\/+$/, '');
     for (const key of input.clear ?? []) if (SECRETS.includes(key)) next[key] = '';
@@ -61,7 +61,7 @@ export class Settings {
   }
 
   setPassword(password) {
-    if (typeof password !== 'string' || password.length < 8) throw new Error('Adgangskoden skal være mindst 8 tegn');
+    if (typeof password !== 'string' || password.length < 8) throw new Error('The password must be at least 8 characters');
     const salt = randomBytes(16).toString('hex');
     this.auth = { salt, hash: scryptSync(password, salt, 32).toString('hex'), secret: randomBytes(32).toString('hex') };
     this.save();

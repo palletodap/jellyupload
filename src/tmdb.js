@@ -1,13 +1,13 @@
 import { normalize } from './parse.js';
 
 export class Tmdb {
-  constructor({ key, language = 'da-DK', originalLanguages = ['da'], base = 'https://api.themoviedb.org/3' }) {
-    Object.assign(this, { key, language, originalLanguages, base });
+  constructor({ key, language = 'en-US', base = 'https://api.themoviedb.org/3' }) {
+    Object.assign(this, { key, language, base });
     this.seasons = new Map();
   }
 
   async get(path, params = {}) {
-    if (!this.key) throw new Error('TMDB-nøglen mangler under Indstillinger');
+    if (!this.key) throw new Error('The TMDB key is missing under Settings');
     const url = new URL(this.base + path);
     for (const [k, v] of Object.entries({ language: this.language, ...params })) if (v) url.searchParams.set(k, v);
     const headers = {};
@@ -15,8 +15,8 @@ export class Tmdb {
     else url.searchParams.set('api_key', this.key);
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
     if (res.status === 404) return null;
-    if (res.status === 401) throw new Error('TMDB afviste API-nøglen');
-    if (!res.ok) throw new Error(`TMDB svarede ${res.status}`);
+    if (res.status === 401) throw new Error('TMDB rejected the API key');
+    if (!res.ok) throw new Error(`TMDB responded with ${res.status}`);
     return res.json();
   }
 
@@ -25,7 +25,7 @@ export class Tmdb {
     const local = r.title ?? r.name;
     return {
       type, tmdb: r.id, original, originalLang: r.original_language ?? null,
-      title: this.originalLanguages.includes(r.original_language) ? original : local,
+      title: local,
       year: Number((r.release_date ?? r.first_air_date ?? '').slice(0, 4)) || null,
       poster: r.poster_path ?? null,
       overview: (r.overview ?? '').slice(0, 240),
@@ -39,7 +39,7 @@ export class Tmdb {
     return (found?.results ?? []).slice(0, 8).map((r) => this.toMatch(r, type));
   }
 
-  // Fritekst, IMDb-link/tt-nummer eller TMDB-link.
+  // Free text, IMDb link/tt number or TMDB link.
   async search(query, type, year) {
     const imdb = /\btt\d{6,10}\b/.exec(query)?.[0];
     if (imdb) {
@@ -48,7 +48,7 @@ export class Tmdb {
     }
     const link = /themoviedb\.org\/(movie|tv)\/(\d+)/.exec(query);
     if (link) return [await this.details(link[1], link[2])];
-    if (/^\d+$/.test(query)) { // rent tal: TMDB-id først, men titler som "1917" skal også findes
+    if (/^\d+$/.test(query)) { // a plain number can be a TMDB id, but also a title such as "1917"
       const [byId, byText] = await Promise.all([this.details(type, query).catch(() => null), this.searchText(query, type)]);
       return [...byText, ...(byId ? [byId] : [])];
     }
@@ -57,7 +57,7 @@ export class Tmdb {
 
   async details(type, id) {
     const r = await this.get(`/${type}/${Number(id)}`, { append_to_response: 'external_ids' });
-    if (!r) throw new Error('Titlen findes ikke på TMDB');
+    if (!r) throw new Error('The title does not exist on TMDB');
     return { ...this.toMatch(r, type), imdb: r.external_ids?.imdb_id || r.imdb_id || null };
   }
 

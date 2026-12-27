@@ -1,4 +1,4 @@
-// Bygger Jellyfin-stier og genkender mapper, der allerede findes på serveren.
+// Builds Jellyfin paths and recognises folders that already exist on the server.
 import { extension, normalize } from './parse.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -6,11 +6,11 @@ const pad = (n) => String(n).padStart(2, '0');
 export function clean(name) {
   const out = name.replace(/\s*:\s*/g, ' - ').replace(/[/\\|]/g, '-').replace(/[<>"?*\u0000-\u001f]/g, '')
     .replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').replace(/^\.+/, '');
-  return [...out].slice(0, 120).join('') || 'Uden titel';
+  return [...out].slice(0, 120).join('') || 'Untitled';
 }
 
 export const label = (m) => clean(m.title) + (m.year ? ` (${m.year})` : '');
-// ids: 'none', 'tmdb' eller 'imdb'
+// ids: 'none', 'tmdb' or 'imdb'
 export function folderName(m, ids = 'none') {
   const id = ids !== 'none' && m[ids];
   return label(m) + (id ? ` [${ids}id-${id}]` : '');
@@ -25,8 +25,8 @@ export function findExisting(names, m) {
   });
   const byId = parsed.find((p) => (m.imdb && p.ids.imdb === m.imdb) || (m.tmdb && p.ids.tmdb === String(m.tmdb)));
   if (byId) return byId.name;
-  const conflicts = (p) => (m.imdb && p.ids.imdb) || (m.tmdb && p.ids.tmdb); // et andet id = en anden titel
-  // Biblioteket kan have den danske eller den originale titel; den originale kræver samme årstal.
+  const conflicts = (p) => (m.imdb && p.ids.imdb) || (m.tmdb && p.ids.tmdb); // another id = another title
+  // The library may use the local or the original title; the original one needs the same year.
   const title = normalize(clean(m.title));
   const titles = [title, ...(m.names ?? []).filter(Boolean).map((n) => normalize(clean(n)))];
   const open = parsed.filter((p) => !conflicts(p));

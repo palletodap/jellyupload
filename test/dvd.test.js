@@ -9,7 +9,7 @@ import { createApp } from '../src/server.js';
 import { parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
 import { mockTmdb } from './mock-tmdb.js';
 
-test('discnavne', () => {
+test('disc labels', () => {
   assert.deepEqual(parseLabel('THE_BEAR_S2_D1'), { title: 'The Bear', season: 2, disc: 1 });
   assert.deepEqual(parseLabel('THE_BEAR_S2D3'), { title: 'The Bear', season: 2, disc: 3 });
   assert.deepEqual(parseLabel('BLUE_MOUNTAIN_STATE_SEASON_1_DISC_2'), { title: 'Blue Mountain State', season: 1, disc: 2 });
@@ -17,16 +17,16 @@ test('discnavne', () => {
   assert.equal(parseLabel('DVD_VIDEO').title, '');
   assert.equal(parseLabel('8_MILE_16X9').title, '8 Mile');
 });
-test('valg af titler', () => {
+test('choosing titles', () => {
   const t = [130, 22, 23, 21, 22, 44].map((m, index) => ({ index, seconds: m * 60 }));
   assert.deepEqual(pickTitles(t, 'tv'), [1, 2, 3, 4]);
   assert.deepEqual(pickTitles(t, 'movie'), [0]);
 });
-test('MakeMKV-linjer med komma og citationstegn', () => {
+test('MakeMKV lines with commas and quotes', () => {
   assert.deepEqual(parseLine('MSG:5,0,1,"a, \\"b\\"","%1"'), { kind: 'MSG', fields: ['5', '0', '1', 'a, "b"', '%1'] });
 });
 
-test('disc til færdige afsnit, rettet mens der rippes', async (t) => {
+test('disc to finished episodes, edited while ripping', async (t) => {
   const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-dvd-'));
   for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
   const device = join(root, 'disc');
@@ -36,7 +36,7 @@ test('disc til færdige afsnit, rettet mens der rippes', async (t) => {
   t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
   settings.update(settings.merge({ storage: 'local', moviesDir: join(root, 'film'), showsDir: join(root, 'serier'), tmdbKey: 'k', dvdDevice: device }));
   queue.applySettings();
-  const until = async (check) => { for (let i = 0; i < 400; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`Ventede for længe: ${JSON.stringify([drive.state, queue.state()])}`); };
+  const until = async (check) => { for (let i = 0; i < 400; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`Timed out: ${JSON.stringify([drive.state, queue.state()])}`); };
   const insert = async (label) => {
     const image = Buffer.alloc(34816);
     image.write('\x01CD001', 32768, 'latin1');
@@ -54,23 +54,23 @@ test('disc til færdige afsnit, rettet mens der rippes', async (t) => {
   assert.equal((await queue.tmdb.season(136315, 2))[2].name, 'Sundae');
 
   await drive.start(group.id, { auto: true });
-  assert.throws(() => drive.start(group.id, {}), /optaget/);
+  assert.throws(() => drive.start(group.id, {}), /busy/);
   assert.equal(items().length, 3);
-  await assert.rejects(queue.approve(group.id), /Vent/);
+  await assert.rejects(queue.approve(group.id), /Wait/);
   await queue.editGroup(group.id, { season: '2', firstEpisode: '2' });
   await until(() => items().every((i) => i.status === 'done'));
   const season = join(root, 'serier/The Bear (2022) [tmdbid-136315]/Season 02');
   assert.deepEqual((await fs.readdir(season)).sort(), ['The Bear (2022) S02E02 - Pasta.mkv', 'The Bear (2022) S02E03 - Sundae.mkv', 'The Bear (2022) S02E04 - Honeydew.mkv']);
   assert.equal(await fs.readFile(join(season, 'The Bear (2022) S02E03 - Sundae.mkv'), 'utf8'), 'rip 1');
 
-  // Disc 2: startafsnittet er ukendt og skal udfyldes. Tages discen ud, forsvinder forslaget.
+  // Disc 2: the first episode is unknown and must be filled in. Removing the disc removes the suggestion.
   await insert('THE_BEAR_S2_D2');
   await until(() => items().filter((i) => i.rip === 'pending').length === 4);
   assert.equal(items().find((i) => i.selected && i.rip === 'pending').episode, null);
   await fs.rm(device);
   await until(() => !items().some((i) => i.rip === 'pending') && drive.state.status === 'none');
 
-  // Afbryd midt i en rip.
+  // Cancel in the middle of a rip.
   await insert('THE_BEAR_S2_D1');
   await until(() => drive.state.status === 'ready' && items().some((i) => i.rip === 'pending'));
   const again = [...queue.groups.values()].find((g) => g.disc && queue.itemsOf(g, 'review').length);

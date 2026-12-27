@@ -1,11 +1,11 @@
-// Modtageren af filerne: en lokal mappe eller en SFTP-server, bag samme grænseflade.
+// Where the files go: a local folder or an SFTP server behind the same interface.
 import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import ssh2 from 'ssh2';
 
 const BLOCK = 32000;
-const WINDOW = 64; // samtidige blokke; holder farten oppe på forbindelser med høj svartid
+const WINDOW = 64; // blocks in flight; keeps the speed up on high-latency connections
 
 class LocalTarget {
   rewind = 0;
@@ -28,7 +28,7 @@ class LocalTarget {
 }
 
 class SftpTarget {
-  rewind = BLOCK * WINDOW; // ved afbrydelse kan kun de sidste WINDOW blokke have huller
+  rewind = BLOCK * WINDOW; // after an interruption only the last WINDOW blocks can have gaps
   constructor(settings, onHostKey) { this.settings = settings; this.onHostKey = onHostKey; }
 
   connect() {
@@ -49,9 +49,9 @@ class SftpTarget {
         sftp.on('error', drop);
         resolve(sftp);
       }));
-      client.on('error', (e) => drop(changed ? new Error('Serverens SSH-nøgle er ændret. Tjek serveren, og vælg "Glem servernøgle" under Indstillinger, hvis det er forventet.')
-        : e.level === 'client-authentication' ? new Error('SFTP-login blev afvist: forkert brugernavn, adgangskode eller nøgle') : e));
-      client.on('close', () => drop(new Error('SFTP-forbindelsen blev lukket')));
+      client.on('error', (e) => drop(changed ? new Error('The server\'s SSH key has changed. Check the server, and choose "Forget the server key" under Settings, Connection, Advanced if this is expected.')
+        : e.level === 'client-authentication' ? new Error('SFTP login rejected: wrong username, password or key') : e));
+      client.on('close', () => drop(new Error('The SFTP connection was closed')));
       client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => s.password)));
       try {
         client.connect({
@@ -68,7 +68,7 @@ class SftpTarget {
         });
       } catch (e) { drop(e); }
     }).then((sftp) => {
-      // Først efter login er godkendt, stoler vi på nøglen fremover.
+      // Only trust the key from now on once login has succeeded.
       if (!this.settings.hostKey) { this.settings.hostKey = this.fingerprint; this.onHostKey?.(this.fingerprint); }
       return sftp;
     });
@@ -103,7 +103,7 @@ class SftpTarget {
   async rename(from, to, overwrite) {
     if (!overwrite) return this.call('rename', from, to);
     try { await this.call('ext_openssh_rename', from, to); } catch {
-      if ((await this.size(from)) === null) throw new Error('Den midlertidige fil mangler på serveren');
+      if ((await this.size(from)) === null) throw new Error('The temporary file is missing on the server');
       if ((await this.size(to)) !== null) await this.call('unlink', to);
       await this.call('rename', from, to);
     }
@@ -115,7 +115,7 @@ class SftpTarget {
 
 export const createTarget = (settings, onHostKey) => (settings.storage === 'local' ? new LocalTarget() : new SftpTarget(settings, onHostKey));
 
-// Sender en lokal fil fra `offset`. Venter altid på den ældste blok, så huller højst ligger i det sidste vindue.
+// Sends a local file from `offset`. Always waits for the oldest block, so gaps can only be in the last window.
 export async function sendFile(target, source, path, { offset, exists, signal, onProgress }) {
   const input = await fs.open(source, 'r');
   let output;
@@ -127,7 +127,7 @@ export async function sendFile(target, source, path, { offset, exists, signal, o
       signal?.throwIfAborted();
       const buf = Buffer.allocUnsafe(Math.min(BLOCK, size - pos));
       const { bytesRead } = await input.read(buf, 0, buf.length, pos);
-      if (!bytesRead) throw new Error('Filen i mellemlageret er for kort');
+      if (!bytesRead) throw new Error('The staged file is too short');
       const at = pos;
       const write = output.write(buf.subarray(0, bytesRead), at).then(() => at + bytesRead);
       write.catch(() => {});
