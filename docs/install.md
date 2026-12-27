@@ -71,7 +71,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
    - Press **Test drive**.
    - Put your audio and subtitle languages in the order you prefer.
 5. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the library when an upload is done.
-   - JellyUpload makes the preview images for Jellyfin's timeline. To use them, turn on trickplay and **Save trickplay images next to media** for the library in Jellyfin.
+   - JellyUpload makes the preview images for Jellyfin's timeline. To use them, turn on trickplay, **Save trickplay images next to media** and **Extract trickplay images during the library scan** for each library in Jellyfin. Without the last one they first show up after Jellyfin's nightly trickplay task.
 
 ## 5. Rip your first DVD
 
