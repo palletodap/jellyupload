@@ -320,12 +320,16 @@ function transferRow(item) {
   const status = {
     queued: receiving ? `Godkendt. Modtages fra browseren, ${percent} %` : item.error ? `Prøver igen automatisk: ${item.error}` : 'Venter i kø',
     sending: `Sender, ${percent} % af ${bytes(item.size)}`,
-    conflict: 'Filen findes allerede på serveren', done: 'Færdig',
+    conflict: 'Filen findes allerede på serveren',
+    done: !item.local ? 'Færdig' : `Færdig. Lokal kopi (${bytes(item.size)}) ${item.deleteAt ? `slettes ${new Date(item.deleteAt).toLocaleString('da-DK', { dateStyle: 'medium', timeStyle: 'short' })}` : 'beholdes, til du sletter den'}`,
   }[item.status];
   return h('li', {},
     h('p', { className: 'path', title: item.dest }, shortPath(item.dest, state.groups.find((g) => g.id === item.group)?.type)),
     (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Fremdrift' }),
     h('p', { className: item.status === 'done' ? 'good' : item.error || item.status === 'conflict' ? 'bad' : 'soft' }, status),
+    item.local && h('div', { className: 'row' },
+      h('button', { className: 'plain', 'data-act': 'resend', 'data-id': item.id }, 'Send igen'),
+      h('button', { className: 'plain', 'data-act': 'remove', 'data-id': item.id }, 'Slet lokal kopi nu')),
     item.status !== 'done' && h('div', { className: 'row' },
       item.status === 'conflict' && h('button', { 'data-act': 'overwrite', 'data-id': item.id }, 'Overskriv'),
       item.error && h('button', { className: 'plain', 'data-act': 'retry', 'data-id': item.id }, 'Prøv nu'),
@@ -366,7 +370,7 @@ function render() {
     lastTransfers = signature;
   }
   $('transfer-section').hidden = !moving.length;
-  $('clear-done').hidden = !moving.some((i) => i.status === 'done');
+  $('clear-done').hidden = !moving.some((i) => i.status === 'done' && !i.local);
   $('scan').textContent = state.scan ? (state.scan.ok ? 'Jellyfin er bedt om at scanne biblioteket.' : `Jellyfin-scanning fejlede: ${state.scan.error}`) : '';
 }
 let offline = false;
@@ -464,6 +468,8 @@ async function showSettings() {
   h('section', {}, h('h2', {}, 'Forbindelse'), h('div', { className: 'grid' }, storage), sftp,
     h('div', { className: 'grid' }, ['moviesDir', 'showsDir'].map((n) => h('div', {}, field(n === 'moviesDir' ? 'Mappe til film' : 'Mappe til serier', n), h('button', { type: 'button', className: 'plain', style: 'margin-top:8px', onclick: () => browse(n, form.elements[n].value) }, 'Find mappe')))),
     browser, tester('storage', 'Test forbindelse')),
+  h('section', {}, h('h2', {}, 'Lokale kopier'), h('p', { className: 'soft' }, 'Hvor længe skal filen blive på denne maskine efter en vellykket upload? Valget gælder også kopier, der allerede ligger her.'),
+    h('div', { className: 'grid' }, choice('Slet lokal kopi', 'keepDays', { 0: 'Straks efter upload', 1: 'Efter 1 dag', 3: 'Efter 3 dage', 7: 'Efter 7 dage', 14: 'Efter 14 dage', 30: 'Efter 30 dage', forever: 'Aldrig, jeg sletter selv' }))),
   h('section', {}, h('h2', {}, 'Titelopslag (TMDB)'), h('p', { className: 'soft' }, 'Opret en gratis nøgle på themoviedb.org under Settings, API.'),
     h('div', { className: 'grid' }, field('API-nøgle', 'tmdbKey', { type: 'password', autocomplete: 'new-password' }), language, ids), tester('tmdb', 'Test TMDB')),
   h('section', {}, h('h2', {}, 'Jellyfin (valgfrit)'), h('p', { className: 'soft' }, 'Bruges til at scanne biblioteket, når en upload er færdig. Nøglen laves i Jellyfin under Kontrolpanel, API-nøgler.'),

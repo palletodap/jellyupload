@@ -85,4 +85,27 @@ test('fra upload til færdig fil', async (t) => {
     assert.equal(await fs.readFile(dest, 'utf8'), 'ny udgave');
     assert.deepEqual(await fs.readdir(join(film, '.jellyupload')), []);
   });
+  await t.test('lokal kopi beholdes, kan sendes igen og slettes efter fristen', async () => {
+    await call('PUT', 'settings', { keepDays: '3' });
+    const id = await upload('/The.Bear.S02E04.mkv', 'gemt');
+    const { group } = await matched(id);
+    await call('POST', `groups/${group.id}/approve`);
+    const done = () => until(async () => { const { item } = await find(id); return item.status === 'done' && item; });
+    const item = await done();
+    const stage = join(root, 'data/stage', id);
+    assert.equal(item.deleteAt, item.finished + 3 * 864e5);
+    await call('DELETE', 'done');
+    assert.equal(await fs.readFile(stage, 'utf8'), 'gemt');
+
+    await fs.rm(item.dest);
+    await call('POST', `items/${id}/resend`);
+    await done();
+    assert.equal(await fs.readFile(item.dest, 'utf8'), 'gemt');
+
+    app.queue.items.get(id).finished -= 3 * 864e5;
+    await until(async () => !(await find(id)).item.local);
+    await assert.rejects(fs.stat(stage), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(item.dest, 'utf8'), 'gemt');
+    assert.equal((await call('POST', `items/${id}/resend`)).status, 409);
+  });
 });

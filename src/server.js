@@ -61,7 +61,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
   // Kort klip i et format, browseren kan afspille, så man kan se, hvilket afsnit det er.
   function clip(id, at, res) {
     const item = queue.item(id);
-    if (item.received !== item.size || item.status === 'done') throw new HttpError(409, 'Filen er ikke klar til afspilning');
+    if (item.received !== item.size || (item.status === 'done' && !item.local)) throw new HttpError(409, 'Filen er ikke klar til afspilning');
     const args = ['-v', 'error', '-ss', String(Math.max(0, Math.trunc(at) || 0)), '-i', queue.stagePath(item), '-t', '60', '-map', '0:v:0', '-map', '0:a:0?', '-sn',
       '-vf', 'yadif=deint=interlaced,scale=640:-2,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-c:a', 'aac', '-ac', '2',
       '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1'];
@@ -110,6 +110,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
       case 'PATCH items/:id': return queue.editItem(id, await json(req));
       case 'DELETE items/:id': return queue.remove(id);
       case 'POST items/:id/retry': return queue.retry(id, false);
+      case 'POST items/:id/resend': return queue.resend(id);
       case 'POST items/:id/overwrite': return queue.retry(id, true);
       case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
       case 'PATCH groups/:id': return queue.editGroup(id, await json(req));

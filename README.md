@@ -65,6 +65,7 @@ Kopibeskyttede discs må som udgangspunkt ikke omgås i Danmark, heller ikke dem
 - Siden bruger almindelig HTTP. Brug den på hjemmenetværket eller gennem VPN/Tailscale, ikke åbent på internettet.
 - Afbrudte uploads genoptages. Lukkede du browseren undervejs, så træk den samme fil eller mappe ind igen.
 - Ufærdige filer ligger i `.jellyupload` i film- og seriemappen og flyttes først på plads, når de er komplette.
+- Under Indstillinger vælger du, hvor længe filen bliver på JellyUpload-maskinen efter en vellykket upload. Standard er, at den slettes straks. En dvd fylder typisk 4-8 GB, så hold øje med pladsen.
 - Findes en fil i forvejen, bliver du spurgt, før den overskrives.
 - Glemt adgangskode: stop programmet, slet `auth` i `data/settings.json`, og start igen.
 

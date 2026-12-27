@@ -17,6 +17,7 @@ const DEFAULTS = {
   moviesDir: '', showsDir: '', tmdbKey: '', language: 'da-DK', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
   dvdDevice: '/dev/sr0', makemkvKey: '',
   audioLangs: 'da,en', subLangs: 'da,en', otherLangs: 'keep', subsOn: 'auto',
+  keepDays: '0',
 };
 const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
 const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);
@@ -39,6 +40,7 @@ export class Settings {
       next[key] = key === 'port' ? Number(input[key]) || 22 : String(input[key]).trim();
     }
     for (const key of ['audioLangs', 'subLangs']) next[key] = languageList(next[key]).join(',');
+    if (next.keepDays !== 'forever' && !/^\d{1,3}$/.test(next.keepDays)) next.keepDays = '0';
     if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('MakeMKV-nøglen indeholder ugyldige tegn');
     if (next.dvdDevice && !next.dvdDevice.startsWith('/')) throw new Error('Drevet skal angives som fx /dev/sr0');
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';

@@ -76,7 +76,7 @@ export class Queue {
 
     const disk = await fs.statfs(this.stage);
     const promised = [...this.items.values()].reduce((sum, i) => sum + (i.status === 'done' || i.rip === 'pending' || i.rip === 'failed' ? 0 : i.size - i.received), 0);
-    if (disk.bavail * disk.bsize - promised - RESERVE < size) throw new HttpError(507, 'Ikke plads nok i mellemlageret');
+    if (disk.bavail * disk.bsize - promised - RESERVE < size) throw new HttpError(507, 'Ikke plads nok på JellyUpload-maskinen. Slet eventuelt lokale kopier');
     await fs.writeFile(join(this.stage, id), '');
     if (this.items.has(id) && this.items.get(id).status !== 'done') return this.items.get(id);
 
@@ -163,7 +163,7 @@ export class Queue {
     if (!items.length) throw new HttpError(400, 'Vælg mindst én titel på discen');
     const disk = await fs.statfs(this.stage);
     const promised = [...this.items.values()].reduce((sum, i) => sum + (i.rip || i.status === 'done' ? 0 : i.size - i.received), 0);
-    if (disk.bavail * disk.bsize - promised - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Ikke plads nok til at rippe discen');
+    if (disk.bavail * disk.bsize - promised - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Ikke plads nok til at rippe discen. Slet eventuelt lokale kopier');
     for (const i of pending) if (i.selected) i.rip = 'waiting'; else this.items.delete(i.id);
     group.auto = Boolean(auto);
     this.save();
@@ -329,8 +329,28 @@ export class Queue {
     this.prune();
   }
   async removeGroup(id) { for (const i of this.itemsOf(this.group(id), 'review')) await this.remove(i.id); }
+  // Lokale kopier slettes, når de har ligget så længe som valgt efter en vellykket upload.
+  deleteAt(item) {
+    const { keepDays } = this.settings.values;
+    return keepDays === 'forever' ? Infinity : item.finished + Number(keepDays) * 864e5;
+  }
+  async expire() {
+    for (const item of this.items.values()) {
+      if (item.status !== 'done' || !item.local || this.deleteAt(item) > Date.now()) continue;
+      item.local = false;
+      this.dirty = true;
+      await fs.rm(this.stagePath(item), { force: true }).catch((e) => { item.local = true; console.error(e.message); });
+    }
+  }
+  resend(id) {
+    const item = this.item(id);
+    if (item.status !== 'done' || !item.local) throw new HttpError(409, 'Den lokale kopi er slettet');
+    Object.assign(item, { status: 'queued', sent: 0, nextTry: 0, error: null, finished: null, finishing: false, overwrite: false, local: false });
+    this.save();
+    this.kick();
+  }
   clearDone() {
-    for (const i of this.items.values()) if (i.status === 'done') this.items.delete(i.id);
+    for (const i of this.items.values()) if (i.status === 'done' && !i.local) this.items.delete(i.id);
     this.prune();
   }
   prune() {
@@ -342,6 +362,7 @@ export class Queue {
   kick() {
     if (this.closed) return;
     this.autoApprove();
+    this.expire();
     if (this.working) return;
     const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now());
     const work = next ? this.send(next) : this.needScan && ![...this.items.values()].some((i) => i.status === 'queued') ? this.scan() : null;
@@ -376,10 +397,10 @@ export class Queue {
         this.save();
         await target.rename(item.part, item.dest, item.overwrite);
       }
-      Object.assign(item, { status: 'done', sent: item.size, finished: Date.now(), attempts: 0 });
+      Object.assign(item, { status: 'done', sent: item.size, finished: Date.now(), attempts: 0, local: true });
       this.needScan = true;
       this.listings.clear();
-      await fs.rm(this.stagePath(item), { force: true });
+      await this.expire();
     } catch (e) {
       // Prøv igen med stigende pause, højst fem minutter.
       item.status = 'queued';
@@ -406,7 +427,7 @@ export class Queue {
     return {
       ready: this.settings.ready, tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, ...g }) => g),
-      items: [...this.items.values()].map(({ part, ...i }) => i),
+      items: [...this.items.values()].map(({ part, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) } : i)),
     };
   }
 }
