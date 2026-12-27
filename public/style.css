@@ -127,3 +127,4 @@ button,.button,input,select{min-height:44px}.icon{width:44px}input:not([type=che
 .timeline{display:flex;align-items:center;gap:12px}.timeline input{flex:1;min-width:0;padding:0;border:0;background:none;accent-color:var(--blue)}.timeline span{font-variant-numeric:tabular-nums}
 video::-webkit-media-controls-timeline,video::-webkit-media-controls-current-time-display,video::-webkit-media-controls-time-remaining-display{display:none}
 .over{display:flex;align-items:center;gap:4px}.external.small{display:inline-flex;padding:3px 5px;margin:-3px 0}.external.small svg{color:var(--link)}
+.box{padding:14px 18px}.news{margin:8px 0;padding-left:20px;list-style:disc}.news li{margin:3px 0}#update>*+*{margin-top:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:var(--fill);padding:10px 12px;border-radius:8px;margin:8px 0}

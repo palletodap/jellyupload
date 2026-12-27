@@ -39,8 +39,8 @@ main() {
 
   say '1/4 Installing packages'
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends ca-certificates curl nodejs npm ffmpeg mkvtoolnix eject avahi-daemon \
+  apt-get -o DPkg::Lock::Timeout=300 update -qq
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends ca-certificates curl nodejs npm ffmpeg mkvtoolnix eject avahi-daemon \
     build-essential pkg-config libssl-dev libexpat1-dev libavcodec-dev zlib1g-dev >/dev/null
 
   work=$(mktemp -d)
@@ -61,7 +61,9 @@ main() {
 
   say '3/4 JellyUpload'
   mkdir "$work/app"
-  curl -fsSL --retry 3 "$SOURCE" | tar xz -C "$work/app" --strip-components=1
+  curl -fsSL --retry 3 -o "$work/app.tar.gz" "$SOURCE"
+  tar xzf "$work/app.tar.gz" -C "$work/app" --strip-components=1
+  gzip -dc "$work/app.tar.gz" | head -c 1024 | grep -aoE 'comment=[0-9a-f]{40}' | cut -d= -f2 > "$work/app/VERSION" || true
   (cd "$work/app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent)
   id jellyupload >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin jellyupload
   usermod -aG cdrom jellyupload
@@ -98,8 +100,59 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 UNIT
+  # The Update button: the app may only leave a request; this fixed script does the work as root.
+  cat > /usr/local/sbin/jellyupload-update.new <<'SCRIPT'
+#!/bin/bash
+# Started by jellyupload-update.path when the web UI asks for an update or a restart.
+main() {
+  local data=/var/lib/jellyupload results=/var/lib/jellyupload-update debian=ok
+  if [ -e "$data/request-restart" ]; then
+    rm -f "$data/request-restart" "$data/request-update"
+    systemctl reboot
+    return
+  fi
+  mkdir -p -m 755 "$results"
+  exec > "$results/log" 2>&1
+  echo "failed $(date +%s)" > "$results/status" # until it has succeeded
+  rm -f "$data/request-update"
+  export DEBIAN_FRONTEND=noninteractive HOME=/root
+  echo '0/4 Updating Debian'
+  { apt-get -o DPkg::Lock::Timeout=300 update -qq &&
+    apt-get -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade -y -qq; } || debian=failed
+  if curl -fsSL --retry 3 -o /run/jellyupload-install.sh "https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh" &&
+    bash /run/jellyupload-install.sh; then
+    if [ "$debian" = ok ]; then echo "done $(date +%s)"; else echo "partial $(date +%s)"; fi > "$results/status"
+  fi
+  rm -f /run/jellyupload-install.sh
+}
+main
+exit
+SCRIPT
+  chmod 755 /usr/local/sbin/jellyupload-update.new
+  mv /usr/local/sbin/jellyupload-update.new /usr/local/sbin/jellyupload-update # a running copy keeps the old file
+  cat > /etc/systemd/system/jellyupload-update.service <<'UNIT'
+[Unit]
+Description=Update JellyUpload and Debian
+
+[Service]
+Type=oneshot
+RuntimeDirectory=jellyupload-update
+ExecStart=/usr/local/sbin/jellyupload-update
+UNIT
+  cat > /etc/systemd/system/jellyupload-update.path <<UNIT
+[Unit]
+Description=Update JellyUpload when the web UI asks for it
+
+[Path]
+PathExists=$DATA/request-update
+PathExists=$DATA/request-restart
+
+[Install]
+WantedBy=multi-user.target
+UNIT
   systemctl daemon-reload
   systemctl enable --quiet jellyupload avahi-daemon
+  systemctl enable --quiet --now jellyupload-update.path
   systemctl restart jellyupload
   systemctl start avahi-daemon || true
 

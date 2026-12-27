@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parse.js';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import http from 'node:http';
+import { Updater } from '../src/update.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -70,4 +73,32 @@ test('timeline images have the name and form Jellyfin expects', async (t) => {
   const size = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', join(dir, 'tiles/1.jpg')]).stdout.toString().trim();
   assert.equal(size, '3200,2400');
   await assert.rejects(makeTrickplay(join(dir, 'missing.mkv'), join(dir, 'tiles')), /No such file/);
+});
+
+test('updating from the web UI', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-update-'));
+  const github = http.createServer((req, res) => res.end(JSON.stringify({ commits: ['Older\n\nDetails', 'Newest'].map((message) => ({ commit: { message } })) }))).listen(0, '127.0.0.1');
+  await once(github, 'listening');
+  t.after(() => github.close());
+  let busy = 'Wait';
+  const u = new Updater({ dataDir: dir, busy: () => busy, api: `http://127.0.0.1:${github.address().port}`, unit: join(dir, 'unit'), results: dir, active: join(dir, 'active'), app: dir, boot: join(dir, 'boot'), kernel: '6.1' });
+  assert.deepEqual([(await u.state()).supported, (await u.state()).changes], [false, null]);
+  await assert.rejects(u.request('update'), /install line/);
+  writeFileSync(join(dir, 'unit'), '');
+  writeFileSync(join(dir, 'VERSION'), `${'a'.repeat(40)}\n`);
+  await assert.rejects(u.request('update'), /Wait/);
+  busy = null;
+  assert.deepEqual((await u.state()).changes, ['Newest', 'Older']);
+  await u.request('update');
+  assert.ok(existsSync(join(dir, 'request-update')));
+  assert.equal((await u.state()).running, true);
+
+  mkdirSync(join(dir, 'boot'));
+  writeFileSync(join(dir, 'boot/vmlinuz-6.2'), '');
+  writeFileSync(join(dir, 'status'), 'failed 1700000000\n');
+  writeFileSync(join(dir, 'log'), '0/4 Updating Debian\n\n\x1b[1m1/4 Installing packages\x1b[0m\nE: no network\n');
+  assert.equal((await u.state()).step, '1/4 Installing packages');
+  spawnSync('rm', [join(dir, 'request-update')]);
+  const state = await u.state();
+  assert.deepEqual([state.running, state.result, state.finished, state.restart, state.log.at(-1)], [false, 'failed', 1700000000000, true, 'E: no network']);
 });

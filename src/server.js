@@ -4,6 +4,7 @@ import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
+import { Updater } from './update.js';
 import { Settings } from './settings.js';
 import { HttpError, Queue, jellyfin } from './queue.js';
 import { Drive } from './dvd.js';
@@ -26,10 +27,12 @@ async function json(req) {
   try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
-export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardware }) {
+export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardware, update }) {
   const settings = new Settings(join(dataDir, 'settings.json'));
   const queue = new Queue({ dataDir, settings, tmdbBase, retryMs });
   const drive = new Drive({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
+  const updater = new Updater({ dataDir, ...update, busy: () => (drive.state.status === 'ripping' ? 'Wait until the disc has been ripped'
+    : queue.receiving.size ? 'Wait until the files from your browser have been received' : null) });
 
   async function withTarget(draft, work) {
     const target = createTarget(draft);
@@ -115,6 +118,9 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
       case 'PATCH groups/:id': return queue.editGroup(id, await json(req));
       case 'POST groups/:id/rip': return drive.start(id, await json(req));
+      case 'GET update': return updater.state(url.searchParams.has('check'));
+      case 'POST update': return updater.request('update');
+      case 'POST restart': return updater.request('restart');
       case 'GET drives': return drive.list();
       case 'POST rescan': return drive.rescan();
       case 'POST groups/:id/approve': return queue.approve(id);

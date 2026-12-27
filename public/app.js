@@ -15,7 +15,7 @@ function h(tag, props = {}, ...children) {
 const ICONS = {
   upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', close: 'M6 6l12 12M18 6 6 18',
   play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7',
-  link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
+  update: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -536,6 +536,45 @@ function libraryList(saved, changed, browse) {
     el: h('div', { className: 'panel group' }, list, h('div', { className: 'setting' }, h('div', {}, h('button', { type: 'button', onclick: () => { add().label.focus(); changed(); } }, 'Add library')))),
   };
 }
+const INSTALL = 'wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash';
+let updateTimer;
+// `watch` is set while an update or a restart is under way; the app goes away for a moment and comes back.
+async function renderUpdate(box, { check, watch } = {}) {
+  clearTimeout(updateTimer);
+  const again = (options) => { updateTimer = setTimeout(() => box.isConnected && renderUpdate(box, options), 2000); };
+  let u;
+  try { u = await api('GET', `update${check ? '?check' : ''}`); } catch (e) {
+    if (!watch || e.status === 401) { box.replaceChildren(h('p', { className: 'bad' }, e.message)); return; }
+    watch.away = true;
+    box.replaceChildren(h('p', {}, watch.restart ? 'The machine is restarting ...' : 'JellyUpload is restarting ...'), h('progress', { 'aria-label': 'Working' }));
+    return again({ watch });
+  }
+  if (u.running) {
+    box.replaceChildren(h('p', {}, `Updating: ${u.step.replace(/^\d\/\d /, '')}`), h('progress', { 'aria-label': 'Updating' }), h('p', { className: 'soft' }, 'This can take several minutes. You can close the page; it continues by itself.'));
+    return again({ watch: watch ?? {} });
+  }
+  if (watch?.restart && !watch.away) return again({ watch });
+  if (watch && !watch.restart && u.result !== 'failed') { sessionStorage.setItem('updated', u.result); location.reload(); return; } // the page itself may be new
+  const start = async (what, question) => {
+    if (!confirm(question)) return;
+    try { await api('POST', what); renderUpdate(box, { watch: { restart: what === 'restart' } }); } catch (e) { notice(e.message); }
+  };
+  const failed = { failed: 'The last update did not succeed. Try again in a little while.', partial: 'JellyUpload was updated, but Debian was not. Try again in a little while.' }[u.result];
+  const status = u.error ?? (u.changes === null ? 'The installed version is unknown.' : u.changes.length ? 'A new version of JellyUpload is ready.' : 'JellyUpload is up to date.');
+  box.replaceChildren(...[
+    h('div', { className: 'panel box' }, h('p', { className: 'name' }, status),
+      u.changes?.length > 0 && h('ul', { className: 'news' }, u.changes.slice(0, 12).map((c) => h('li', {}, c))),
+      h('p', { className: 'soft' }, [u.version && `Installed version: ${u.version.slice(0, 7)}`, u.finished && `last updated ${new Date(u.finished).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' })}`].filter(Boolean).join(', '))),
+    failed && h('p', { className: 'bad' }, failed),
+    failed && u.log.length > 0 && h('details', {}, h('summary', {}, 'Details'), h('pre', {}, u.log.join('\n'))),
+    u.restart && h('p', { className: 'warn' }, 'Restart the machine to finish updating Debian.'),
+    u.supported ? h('div', { className: 'buttons' },
+      h('button', { type: 'button', className: u.restart && !u.changes?.length ? '' : 'primary', onclick: () => start('update', 'Update JellyUpload and Debian now? Uploads pause and continue afterwards.') }, 'Update now'),
+      h('button', { type: 'button', className: u.restart && !u.changes?.length ? 'primary' : '', onclick: () => start('restart', 'Restart the machine now? Uploads continue afterwards.') }, 'Restart machine'),
+      h('button', { type: 'button', className: 'link', onclick: () => renderUpdate(box, { check: true }) }, 'Check again'))
+      : h('div', {}, h('p', {}, 'Run this once on the machine. After that, you can update from here.'), h('pre', {}, INSTALL)),
+  ].filter(Boolean));
+}
 let tab = 'connection';
 async function showSettings() {
   const v = await api('GET', 'settings');
@@ -617,15 +656,18 @@ async function showSettings() {
       row('New', h('input', { type: 'password', id: 'pw-new', name: 'password', required: true, minLength: 8, placeholder: 'At least 8 characters', autocomplete: 'new-password' }))),
     h('div', { className: 'end' }, h('button', { className: 'primary' }, 'Change password'))));
 
+  const updates = h('div', { id: 'update' });
+  const updating = pane('update', 'Update', 'Gets the newest JellyUpload and the updates for Debian. Your settings and the queue are kept.', updates);
   const tabs = h('nav', { id: 'tabs', 'aria-label': 'Settings' });
   const pick = (id) => {
     tab = id;
+    if (id === 'update') setTimeout(() => renderUpdate(updates));
     for (const el of $('settings').querySelectorAll('.pane')) el.hidden = el.dataset.tab !== id;
     for (const el of tabs.children) el.toggleAttribute('aria-current', el.dataset.tab === id);
   };
-  tabs.append(...[['connection', 'server', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password']]
+  tabs.append(...[['connection', 'server', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password'], ['update', 'update', 'Update']]
     .map(([id, name, text]) => h('button', { type: 'button', icon: name, 'data-tab': id, onclick: () => pick(id) }, text)));
-  $('settings').replaceChildren(tabs, h('div', {}, form, passwords));
+  $('settings').replaceChildren(tabs, h('div', {}, form, passwords, updating));
   pick(tab);
   show('settings');
 }
@@ -643,3 +685,4 @@ async function start() {
   if (!state.ready) await showSettings();
 }
 start().catch((e) => notice(e.message, { sticky: true }));
+if (sessionStorage.getItem('updated')) { sessionStorage.removeItem('updated'); notice('The update is done'); }
