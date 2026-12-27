@@ -110,7 +110,7 @@ button,.button,input,select{min-height:44px}.icon{width:44px}input:not([type=che
 #settings{grid-template-columns:minmax(0,1fr);gap:16px}#tabs{position:static;flex-direction:row;overflow-x:auto;margin-inline:-12px;padding-inline:12px}#tabs button{flex:none}#tabs svg{display:none}
 .setting{grid-template-columns:minmax(0,1fr)}.setting:has(.toggle){grid-template-columns:minmax(0,1fr) auto}
 .card-head,.file,.card-foot,.numbering,.row{padding-inline:14px}.card-head{flex-wrap:wrap}.card-head>button{width:100%;border-color:var(--edge)}
-.fields{flex:1 1 0}.fields .wide{flex:1}.file .tools{min-width:0;margin-left:auto}.fields select{width:100%}
+.fields{flex:1 1 200px}.fields .wide{flex:1}.file .tools{min-width:0;margin-left:auto}.fields select{width:100%}
 .search{grid-template-columns:minmax(0,1fr) 100px}.search button{grid-column:1/-1}
 #sources .buttons{width:100%}#sources .button{flex:1}
 }
