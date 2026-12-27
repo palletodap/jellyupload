@@ -238,6 +238,12 @@ async function openClip(group, item) {
   let length = item.seconds ?? 0;
   const video = h('video', { controls: true, autoplay: true });
   const play = (to) => { from = Math.max(0, length ? Math.min(to, length - 10) : to); video.src = `${url}/clip?at=${Math.trunc(from)}`; };
+  // Short jumps stay in what the browser already has, when they can; otherwise the video is converted from there.
+  const jump = (by) => {
+    const to = Math.max(-from, video.currentTime + by);
+    const loaded = [...Array(video.buffered.length).keys()].some((i) => to >= video.buffered.start(i) && to < video.buffered.end(i));
+    if (loaded) video.currentTime = to; else play(from + to);
+  };
   // The video is converted while it plays, so the player itself does not know the length. This is the timeline.
   const time = h('span', { className: 'soft' });
   const line = h('input', { type: 'range', min: 0, step: 1, value: 0, 'aria-label': 'Position' });
@@ -253,7 +259,7 @@ async function openClip(group, item) {
   video.addEventListener('error', () => { if (video.isConnected) notice('The video could not be played. Is ffmpeg installed?'); });
   const about = h('div', { className: 'plots' });
   openDialog(item.dest ? base(item.dest) : item.name, video, timeline, strip, h('div', { className: 'buttons' },
-    h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(from + video.currentTime + 120) }, '2 minutes ahead'), last), about);
+    h('button', { onclick: () => play(0) }, 'Start'), h('button', { onclick: () => jump(-10), title: '10 seconds back', 'aria-label': '10 seconds back' }, '−10 s'), h('button', { onclick: () => jump(10), title: '10 seconds ahead', 'aria-label': '10 seconds ahead' }, '+10 s'), h('button', { onclick: () => jump(120), title: '2 minutes ahead', 'aria-label': '2 minutes ahead' }, '+2 min'), last), about);
   setLength();
   play(0);
   renderPlots(about, group.id, item.id);
