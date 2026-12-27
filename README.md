@@ -68,6 +68,7 @@ The line also installs [MakeMKV](https://www.makemkv.com) for DVDs and accepts i
 Connect a DVD drive to the JellyUpload machine. It is found by itself and shown by name under **Settings, DVD**. Enter your MakeMKV key there and press **Test drive**. With more than one drive, the one with a disc in it is used, or you can pick one.
 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
+- **The drive rests.** When the disc has been read, the motor stops. It starts again when you press **Rip** or **Read again**, so a disc can stay in the drive without noise.
 - **Edit while it rips.** Title, season and episode can be changed at any time before the upload.
 - **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Look out for the warning when a length does not match TMDB.
 - **The disc's own menu:** press **Show disc menu** to see it, with every button marked with the title it plays. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. A menu that moves is played as a video, which you can pause and drag back and forth when the text fades in late. **Show titles** hides the marks if they cover something. On some discs the picture is copy protected and only the buttons can be shown.

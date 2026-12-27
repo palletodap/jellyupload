@@ -77,7 +77,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
 
 Start with a movie; it is easier than a TV show.
 
-1. Go to **Upload** and insert the disc. After a little while it appears under **Ready for review**.
+1. Go to **Upload** and insert the disc. After a little while it appears under **Ready for review**. The drive goes quiet when everything has been read, and starts again when you rip.
 2. Check the title. If it is wrong, press **Change title** and search.
 3. Turn on **Upload when ripped** and press **Rip and upload**.
 4. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background.

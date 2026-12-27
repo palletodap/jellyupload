@@ -155,3 +155,54 @@ test('disc to finished episodes, edited while ripping', async (t) => {
   assert.deepEqual(queue.itemsOf(third).map((i) => [i.id, i.rip]), kept.map((id) => [id, 'done']));
   assert.deepEqual(await fs.readdir(queue.stage), kept);
 });
+
+test('the drive rests when the disc has been read, and starts again for a rip', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-rest-'));
+  const hardware = { sys: join(root, 'sys'), dev: join(root, 'dev'), udev: join(root, 'udev') };
+  for (const d of [join(hardware.sys, 'sr0/device'), hardware.dev, hardware.udev, join(root, 'film')]) await fs.mkdir(d, { recursive: true });
+  await fs.writeFile(join(hardware.sys, 'sr0/dev'), '11:0\n');
+  const device = join(hardware.dev, 'sr0');
+  const insert = async (label) => {
+    const image = Buffer.alloc(34816);
+    image.write('\x01CD001', 32768, 'latin1');
+    image.write(label.padEnd(32), 32768 + 40, 'latin1');
+    await fs.writeFile(device, image);
+    await fs.writeFile(join(hardware.udev, 'b11:0'), `I:123\nE:ID_CDROM=1\nE:ID_CDROM_MEDIA=1\nE:ID_FS_LABEL=${label}\n`);
+  };
+  await insert('BIG_BUCK_BUNNY');
+  const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, hardware, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', path: join(root, 'film') }], dvdDrive: 'auto' }));
+  const motor = [];
+  drive.motor = async (d, on) => { assert.equal(d, device); motor.push(on ? 'start' : 'stop'); };
+  await drive.poll();
+  assert.equal(drive.state.status, 'ready');
+  await drive.reading;
+  assert.deepEqual(motor, []);
+  for (let i = 0; i < 3; i++) await drive.poll();
+  assert.deepEqual(motor, ['stop']);
+  // At rest nothing is read: the disc could not be, and is still known.
+  await fs.rename(device, `${device}.away`);
+  await drive.poll();
+  assert.equal(drive.state.status, 'ready');
+  assert.equal((await drive.list())[0].disc, 'BIG_BUCK_BUNNY');
+  await fs.rename(`${device}.away`, device);
+
+  const group = [...queue.groups.values()][0];
+  await drive.start(group.id, {});
+  while (drive.busy) await drive.busy;
+  assert.deepEqual(motor, ['stop', 'start']);
+  await drive.poll();
+  assert.deepEqual(motor, ['stop', 'start', 'stop']);
+
+  await insert('ANOTHER_DISC');
+  await drive.poll();
+  assert.deepEqual([drive.label, motor.at(-1)], ['ANOTHER_DISC', 'start']);
+  await drive.reading;
+  await drive.poll();
+  // The disc is taken out.
+  await fs.writeFile(join(hardware.udev, 'b11:0'), 'I:123\nE:ID_CDROM=1\n');
+  await fs.rm(device);
+  await drive.poll();
+  assert.equal(drive.state.status, 'none');
+});

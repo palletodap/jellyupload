@@ -1,8 +1,8 @@
 // The DVD drive: detects discs, reads titles and rips with MakeMKV. The queue handles the upload.
 import { constants, promises as fs } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { applyTracks, language, languageList } from './tracks.js';
@@ -28,6 +28,26 @@ export async function readLabel(device) {
     throw e;
   } finally { await file.close(); }
 }
+
+// What Debian (udev) knows about the disc in a drive. It is kept up to date without reading from the disc,
+// so the drive can be at rest. null: no disc, or nothing is known.
+export async function discMark(device, { sys = '/sys/class/block', udev = '/run/udev/data' } = {}) {
+  // Opening it, without reading, makes Linux ask the drive whether the disc has been changed.
+  await fs.open(device, constants.O_RDONLY | constants.O_NONBLOCK).then((f) => f.close()).catch(() => {});
+  try {
+    const number = (await fs.readFile(join(sys, basename(device), 'dev'), 'utf8')).trim();
+    const lines = (await fs.readFile(join(udev, `b${number}`), 'utf8')).split('\n').filter((l) => /^E:ID_(CDROM_MEDIA|FS_)/.test(l));
+    return lines.includes('E:ID_CDROM_MEDIA=1') ? lines.sort().join('\n') : null;
+  } catch { return null; }
+}
+// Starts or stops the motor. Node cannot do this itself, but Perl is part of every Debian. 2048 = O_NONBLOCK, which leaves the tray alone.
+const spin = (device, on) => new Promise((resolve) => {
+  const code = 'sysopen(my $d, $ARGV[0], 2048) or die "$!\\n"; defined(ioctl($d, $ARGV[1], 0)) or die "$!\\n"';
+  execFile('perl', ['-e', code, device, String(on ? 0x5308 : 0x5307)], { timeout: 30000 }, (e, out, err) => {
+    if (e) console.log(`The drive could not be ${on ? 'started' : 'stopped'}: ${err.trim() || e.message}`);
+    resolve();
+  });
+});
 
 const BRANDS = { tsstcorp: 'Samsung', 'hl-dt-st': 'LG', matshita: 'Panasonic', slimtype: 'Lite-On', plds: 'Lite-On' }; // what drives call themselves
 // All DVD drives connected to the machine, USB first. `id` stays the same when drives are plugged in another order.
@@ -181,8 +201,8 @@ export class MakeMkv {
 }
 
 export class Drive {
-  constructor({ dataDir, settings, queue, command, pollMs = 3000, hardware }) {
-    Object.assign(this, { settings, queue, dataDir, hardware, device: null });
+  constructor({ dataDir, settings, queue, command, pollMs = 3000, hardware, motor = spin }) {
+    Object.assign(this, { settings, queue, dataDir, hardware, motor, device: null, resting: null, mark: null });
     this.makemkv = new MakeMkv({ dataDir, command });
     this.state = { status: 'none' };
     this.timer = setInterval(() => this.poll(), pollMs);
@@ -196,7 +216,7 @@ export class Drive {
   }
   async list() {
     return Promise.all((await findDrives(this.hardware)).map(async (d) => {
-      if (d.device === this.device && ['scanning', 'ripping'].includes(this.state.status)) return { ...d, disc: this.label }; // do not disturb a drive at work
+      if (d.device === this.device && (this.mark || ['scanning', 'ripping'].includes(this.state.status))) return { ...d, disc: this.label }; // do not disturb a drive at work or at rest
       try { return { ...d, disc: await readLabel(d.device) }; } catch (e) { return { ...d, disc: null, error: reason(e) }; }
     }));
   }
@@ -209,9 +229,28 @@ export class Drive {
     const busy = this.busy = this.check().catch((e) => this.set('error', { error: e.message })).finally(() => { if (this.busy === busy) this.busy = null; });
     return this.busy;
   }
+  // The motor is stopped when everything has been read, and started again before the disc is used.
+  async rest() {
+    if (this.resting === this.device) return;
+    this.resting = this.device;
+    await this.motor(this.device, false);
+  }
+  async wake() {
+    if (!this.resting) return;
+    const device = this.resting;
+    this.resting = null;
+    await this.motor(device, true);
+  }
   async check() {
+    const now = await this.candidates();
+    if (this.mark && now.includes(this.device) && this.mark === await discMark(this.device, this.hardware)) {
+      if (!this.readingMenu) await this.rest();
+      return;
+    }
+    this.mark = null;
+    await this.wake();
     // Stay with the current drive while it has a disc; otherwise use the first drive that has one.
-    const devices = (await this.candidates()).sort((a, b) => Number(b === this.device) - Number(a === this.device));
+    const devices = now.sort((a, b) => Number(b === this.device) - Number(a === this.device));
     let label;
     let device = null;
     let problem = null;
@@ -230,6 +269,7 @@ export class Drive {
       this.label = null;
       return this.set(label === undefined ? 'none' : 'empty');
     }
+    this.mark = await discMark(device, this.hardware);
     if (label === this.label && !moved) return; // same disc as last time
     this.queue.dropDisc();
     this.label = label;
@@ -257,6 +297,7 @@ export class Drive {
   // Reads the menus while the user looks at the list. A rip waits for it, so that they do not compete for the drive.
   async readMenu(group, titles) {
     const abort = this.menuAbort = new AbortController();
+    this.readingMenu = true;
     const dir = join(this.queue.menus, group.id);
     group.menus = 'reading';
     let count = 0;
@@ -275,6 +316,7 @@ export class Drive {
       count = list.length;
       console.log(`Disc menus: ${list.map((m, i) => `${i + 1}${m.protected ? ' (protected)' : list[i].video ? ' (video)' : ''}=${m.buttons.map((b) => (b.title !== null ? `t${b.title + 1}` : b.menu !== null ? `m${b.menu + 1}` : '?')).join(',')}`).join(' ')}`);
     } catch (e) { if (!abort.signal.aborted) console.log(`The disc menus could not be read: ${e.message}`); }
+    this.readingMenu = false;
     group.menus = count;
     if (!this.queue.groups.has(group.id)) await fs.rm(dir, { recursive: true, force: true });
     this.queue.save();
@@ -285,6 +327,7 @@ export class Drive {
     this.menuAbort?.abort();
     this.queue.dropDisc();
     this.label = null;
+    this.mark = null;
     this.poll();
   }
 
@@ -300,6 +343,7 @@ export class Drive {
   }
   async rip(items) {
     this.set('ripping');
+    await this.wake();
     await this.reading;
     let saved = 0;
     for (const item of items) {
@@ -346,6 +390,7 @@ export class Drive {
   async test(draft) {
     const devices = await this.candidates(draft.dvdDrive);
     if (!devices.length) throw new Error('No DVD drive found. Check that it is connected to the JellyUpload machine');
+    await this.wake();
     for (const d of devices) await readLabel(d).catch((e) => { throw new Error(reason(e)); });
     await this.makemkv.run([], { key: draft.makemkvKey, onLine() {} });
     return 'The drive and MakeMKV are ready';
