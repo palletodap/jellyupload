@@ -1,6 +1,8 @@
 # JellyUpload
 
-**Get movies and TV shows into your [Jellyfin](https://jellyfin.org) library from a web page, with the right names and in the right folders.**
+**Turn a spare computer into a dedicated upload machine for your [Jellyfin](https://jellyfin.org) library.**
+
+JellyUpload is made for working through a whole shelf of DVDs. Put a small PC in a corner, connect a DVD drive, and control it all from a web page on your computer or phone: insert a disc, check the title, press **Rip**, and move on to the next one. Movies and shows end up on your server with the right names and in the right folders. Video files you already have can be added the same way.
 
 ![JellyUpload showing a DVD being ripped, with episode names filled in](docs/ripping.png)
 
@@ -16,7 +18,17 @@ Jellyfin finds posters, descriptions and episodes only when files and folders ar
 | Start over when the connection drops | Continues where it left off |
 | Rip a DVD, then work out which episode is which | Insert the disc, check the suggestion, press **Rip** |
 
-It suits you if Jellyfin runs on a server or NAS you reach over SFTP, and you have a small, always-on computer to spare. No accounts and no cloud: it runs on your own network, and everything is set up in the browser.
+## The upload machine
+
+JellyUpload is meant to have a computer of its own that is always on, such as an old ThinkCentre or another small PC. It needs no screen or keyboard once it is installed.
+
+Working through a pile of DVDs looks like this:
+
+1. Insert a disc. It is read, and the title and episodes are suggested.
+2. Check the suggestion, turn on **Upload when ripped**, and press **Rip and upload**.
+3. The disc is ejected when it has been ripped. Insert the next one while the last is still uploading.
+
+One disc is ripped at a time. Your Jellyfin server can be another machine or a NAS you reach over SFTP, or the files can be saved in a folder on the same machine. There are no accounts and no cloud: everything runs on your own network and is set up in the browser.
 
 ## How it works
 
@@ -35,7 +47,7 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 ## Install
 
-You need a 64-bit PC with [Debian 13](https://www.debian.org/distrib/) and a free [TMDB API key](https://www.themoviedb.org/settings/api). In the Debian installer, choose **SSH server** and **standard system utilities**, no desktop, and leave the root password empty so your own user gets `sudo`. Then run:
+You need a spare 64-bit PC with [Debian 13](https://www.debian.org/distrib/) and a free [TMDB API key](https://www.themoviedb.org/settings/api). In the Debian installer, choose **SSH server** and **standard system utilities**, no desktop, and leave the root password empty so your own user gets `sudo`. Then run:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
