@@ -47,13 +47,15 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 ## Install
 
-You need a spare 64-bit PC with [Debian 13](https://www.debian.org/distrib/) and a free [TMDB API key](https://www.themoviedb.org/settings/api). In the Debian installer, choose **SSH server** and **standard system utilities**, no desktop, and leave the root password empty so your own user gets `sudo`. Then run:
+**New to Linux? Follow the [step-by-step guide](docs/install.md).** It covers everything from the USB stick and Debian to SSH and your first DVD.
+
+If you already have a machine with [Debian 13](https://www.debian.org/download) (64-bit), run this:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
 ```
 
-Open the address shown at the end and **choose a password right away**: the first person to open the page sets it. Then fill in **Settings**.
+Open the address shown at the end and **choose a password right away**: the first person to open the page sets it. Then fill in **Settings**. You need a free [TMDB API key](https://www.themoviedb.org/settings/api) to look up titles.
 
 JellyUpload starts by itself after a reboot. Run the same line again to update; settings and queue are kept.
 
