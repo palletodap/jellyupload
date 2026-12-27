@@ -80,7 +80,7 @@ function showAuth(setup) {
 }
 function openDialog(title, ...content) {
   $('dialog-title').textContent = title;
-  $('dialog-body').replaceChildren(...content);
+  $('dialog-body').replaceChildren(...content.filter(Boolean));
   if (!$('dialog').open) $('dialog').showModal();
 }
 const closeDialog = () => $('dialog').close();
@@ -235,9 +235,20 @@ function openClip(group, item) {
   let from = 0;
   const video = h('video', { controls: true, autoplay: true });
   const play = (to) => { from = Math.max(0, item.seconds ? Math.min(to, item.seconds - 10) : to); video.src = `/api/items/${item.id}/clip?at=${Math.trunc(from)}`; };
+  // The video is converted while it plays, so the player itself does not know the length. This is the timeline.
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const time = h('span', { className: 'soft' });
+  const line = item.seconds && h('input', { type: 'range', min: 0, max: item.seconds, step: 1, 'aria-label': 'Position' });
+  let dragging = false;
+  const show = (s) => { time.textContent = `${clock(s)} / ${clock(item.seconds)}`; };
+  if (line) {
+    video.addEventListener('timeupdate', () => { if (!dragging) { line.value = from + video.currentTime; show(from + video.currentTime); } });
+    line.addEventListener('input', () => { dragging = true; show(line.value); });
+    line.addEventListener('change', () => { dragging = false; play(Number(line.value)); });
+  }
   video.addEventListener('error', () => { if (video.isConnected) notice('The video could not be played. Is ffmpeg installed?'); });
   const about = episodesOf(group, item.season).filter((e) => e.number >= item.episode && e.number <= item.episodeEnd);
-  openDialog(item.dest ? base(item.dest) : item.name, video, h('div', { className: 'buttons' },
+  openDialog(item.dest ? base(item.dest) : item.name, video, line && h('div', { className: 'timeline' }, line, time), h('div', { className: 'buttons' },
     h('button', { onclick: () => play(0) }, 'From start'), h('button', { onclick: () => play(from + video.currentTime + 120) }, '2 minutes ahead'),
     item.seconds && h('button', { onclick: () => play(item.seconds - 60) }, 'Last minute')),
   ...about.map((e) => h('div', { className: 'about' }, e.still && h('img', { src: `https://image.tmdb.org/t/p/w300${e.still}`, alt: '' }),
