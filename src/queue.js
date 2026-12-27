@@ -130,7 +130,7 @@ export class Queue {
     for (const t of titles) {
       const id = randomUUID().replaceAll('-', '').slice(0, 24);
       this.items.set(id, {
-        id, group: group.id, rel: `${label}, title ${t.index + 1}`, name: 'title.mkv', kind: 'video', title: t.index, copyOf: copies.get(t.index) ?? null, seconds: t.seconds,
+        id, group: group.id, rel: `${label}, title ${t.index + 1}`, name: 'title.mkv', kind: 'video', title: t.index, cells: t.cells, copyOf: copies.get(t.index) ?? null, seconds: t.seconds,
         size: t.bytes, received: 0, sent: 0, status: 'review', rip: 'pending', ripped: 0, selected: false, resolution: null,
         discTracks: t.tracks, season: null, episode: null, episodeEnd: null, added: Date.now(), attempts: 0, nextTry: 0,
       });
@@ -140,7 +140,7 @@ export class Queue {
   }
   chooseTitles(group) {
     const items = this.itemsOf(group).filter((i) => i.rip === 'pending');
-    const picked = pickTitles(items.map((i) => ({ index: i.title, seconds: i.seconds, bytes: i.size })), group.type);
+    const picked = pickTitles(items.map((i) => ({ index: i.title, seconds: i.seconds, cells: i.cells })), group.type);
     for (const i of items) i.selected = picked.includes(i.title);
     this.numberEpisodes(group, group.disc.season ?? 1, group.disc.number > 1 ? null : 1);
   }
@@ -443,7 +443,7 @@ export class Queue {
     return {
       ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, ...g }) => g),
-      items: [...this.items.values()].map(({ part, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) } : i)),
+      items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) } : i)),
     };
   }
 }

@@ -3,6 +3,7 @@ import { constants, promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { jumps, readLayout, shared } from './ifo.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
 const MIN_SECONDS = 600; // shorter titles are menus and trailers
@@ -65,14 +66,18 @@ export function parseLabel(label) {
   return { title: text, season, disc };
 }
 
-// Some discs hold every episode twice: the same video under two title numbers, with the same length and size.
-// Returns a map from the copy to the title it repeats.
+// Finds titles that mostly repeat video from other titles of similar length (`cells` comes from readLayout).
+// Returns Map(index → { title, part }): the title it has most in common with, and how much of it is repeated.
 export function findCopies(titles) {
+  const kept = [];
   const copies = new Map();
-  titles.forEach((t, n) => {
-    const first = titles.slice(0, n).find((o) => !copies.has(o.index) && Math.abs(o.seconds - t.seconds) <= 1 && Math.abs(o.bytes - t.bytes) <= t.bytes * 0.002);
-    if (first) copies.set(t.index, first.index);
-  });
+  for (const t of titles.filter((x) => x.cells?.length).sort((a, b) => jumps(a.cells) - jumps(b.cells) || a.index - b.index)) {
+    const alike = kept.filter((k) => Math.abs(k.seconds - t.seconds) <= t.seconds * 0.5);
+    const part = shared(t.cells, alike.flatMap((k) => k.cells));
+    if (part < 0.5) { kept.push(t); continue; }
+    const most = alike.map((k) => [shared(t.cells, k.cells), k.index]).sort((a, b) => b[0] - a[0])[0][1];
+    copies.set(t.index, { title: most, part });
+  }
   return copies;
 }
 
@@ -135,6 +140,7 @@ export class MakeMkv {
       const index = Number(fields[0]);
       const title = found.get(index) ?? { index, seconds: 0, bytes: 0 };
       if (fields[1] === '9') title.seconds = seconds(fields[3]);
+      if (fields[1] === '24') title.number = Number(fields[3]);
       if (fields[1] === '11') title.bytes = Number(fields[3]);
       found.set(index, title);
     } });
@@ -220,6 +226,11 @@ export class Drive {
     this.set('scanning');
     this.abort = new AbortController();
     const { name, titles } = await this.makemkv.titles(this.source, this.options);
+    try {
+      const layout = await readLayout(this.device);
+      for (const t of titles) t.cells = layout.get(t.number);
+      console.log(`Disc ${this.label || name}: ${titles.map((t) => `${t.index + 1}=${(t.cells ?? []).map((c) => `${c.set}:${c.first}-${c.last}`).join(',')}`).join(' ')}`);
+    } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
     const parsed = parseLabel(this.label || name);
     this.label ||= '';
     this.set('ready');

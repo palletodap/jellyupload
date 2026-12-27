@@ -18,15 +18,21 @@ test('disc labels', () => {
   assert.equal(parseLabel('8_MILE_16X9').title, '8 Mile');
 });
 test('choosing titles', () => {
-  const t = [130, 22, 23, 21, 22, 44].map((m, index) => ({ index, seconds: m * 60, bytes: m * 4e7 + index * 1e7 }));
+  const t = [130, 22, 23, 21, 22, 44].map((m, index) => ({ index, seconds: m * 60 }));
   assert.deepEqual(pickTitles(t, 'tv'), [1, 2, 3, 4]);
   assert.deepEqual(pickTitles(t, 'movie'), [0]);
 });
-test('a disc with every episode twice', () => {
-  const episodes = [[1440, 1.0e9], [1441, 0.9965e9], [1260, 0.8908e9], [1140, 0.8042e9], [1380, 0.9585e9]];
-  const t = [...episodes, ...episodes].map(([seconds, bytes], index) => ({ index, seconds, bytes }));
-  assert.deepEqual(pickTitles(t, 'tv'), [0, 1, 2, 3, 4]);
-  assert.deepEqual([...findCopies(t)], [[5, 0], [6, 1], [7, 2], [8, 3], [9, 4]]);
+test('titles that repeat other titles are left out', () => {
+  const cell = (first, last) => ({ set: 1, first, last });
+  const t = [
+    [cell(0, 49), cell(150, 199)], // put together from the next two
+    [cell(0, 49), cell(50, 99)], [cell(100, 149), cell(150, 199)], [cell(200, 299)],
+    [cell(200, 299)], // the same as the previous
+    [cell(0, 299)], // play all
+  ].map((cells, index) => ({ index, seconds: index === 5 ? 4200 : 1400, cells }));
+  assert.deepEqual([...findCopies(t)], [[4, { title: 3, part: 1 }], [0, { title: 1, part: 1 }]]);
+  assert.deepEqual(pickTitles(t, 'tv'), [1, 2, 3]);
+  assert.deepEqual(pickTitles(t, 'movie'), [5]);
 });
 test('MakeMKV lines with commas and quotes', () => {
   assert.deepEqual(parseLine('MSG:5,0,1,"a, \\"b\\"","%1"'), { kind: 'MSG', fields: ['5', '0', '1', 'a, "b"', '%1'] });
