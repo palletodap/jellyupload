@@ -447,6 +447,36 @@ function priorityList(name, value, changed) {
   draw();
   return h('div', {}, input, box, add);
 }
+// Shows the connected DVD drives and updates by itself when one is plugged in.
+function drivePicker(value, changed) {
+  const input = h('input', { type: 'hidden', name: 'dvdDrive', value });
+  const box = h('div', { role: 'radiogroup', 'aria-label': 'DVD drive' });
+  let drawn = '';
+  function draw(drives) {
+    const signature = JSON.stringify([drives, input.value]);
+    if (signature === drawn) return;
+    drawn = signature;
+    const focused = box.contains(document.activeElement) ? document.activeElement.value : null;
+    const missing = input.value !== 'auto' && !drives.some((d) => d.id === input.value);
+    const choose = drives.length > 1 || input.value !== 'auto';
+    const row = (id, name, text, tone = 'soft') => h(choose ? 'label' : 'div', { className: 'drive' },
+      choose && h('input', { type: 'radio', name: 'drive-choice', value: id, checked: input.value === id, onchange: () => { input.value = id; changed(); draw(drives); } }),
+      h('span', { className: 'badge', icon: 'disc' }),
+      h('span', { className: 'grow' }, h('span', { className: 'name' }, name), h('span', { className: tone }, text)));
+    box.replaceChildren(...[
+      choose && row('auto', 'Automatic', 'Uses the drive that has a disc in it'),
+      ...drives.map((d) => row(d.id, d.name, d.error ?? [d.usb ? 'USB' : 'Built-in', d.disc === null ? 'No disc' : `Disc: ${d.disc || 'no name'}`].join(' · '), d.error ? 'bad' : 'good')),
+      missing && row(input.value, 'Chosen drive', 'Not connected', 'warn'),
+      !drives.length && !missing && h('div', { className: 'drive' }, h('span', { className: 'badge', icon: 'disc' }),
+        h('span', { className: 'grow' }, h('span', { className: 'name' }, 'No DVD drive found'), h('span', { className: 'soft' }, 'Connect it to a USB port on the machine JellyUpload runs on. It appears here by itself.'))),
+    ].filter(Boolean));
+    if (focused) [...box.querySelectorAll('input')].find((i) => i.value === focused)?.focus();
+  }
+  const refresh = async () => { try { draw(await api('GET', 'drives')); } catch { /* the next try is in a moment */ } };
+  refresh();
+  const timer = setInterval(() => { if (!box.isConnected) clearInterval(timer); else if (box.offsetParent) refresh(); }, 3000);
+  return h('div', {}, input, box);
+}
 let tab = 'connection';
 async function showSettings() {
   const v = await api('GET', 'settings');
@@ -505,11 +535,14 @@ async function showSettings() {
   pane('titles', 'Titles', 'Titles and posters come from TMDB. The key is free: create it at themoviedb.org under Settings, API. This product uses the TMDB API but is not endorsed or certified by TMDB.',
     group(row('TMDB key', secret('tmdbKey')), row('Title language', choice('language', Object.fromEntries(Object.entries(LOCALES).map(([locale, code]) => [locale, langName(code)]))))),
     group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders))), tester('tmdb', 'Test TMDB')),
-  pane('dvd', 'DVD', 'Choose the languages you prefer. The first one found on the disc becomes the default.',
+  pane('dvd', 'DVD', 'Drives are found automatically. Nothing is ripped until you press Rip.',
+    h('div', { className: 'panel group' }, drivePicker(v.dvdDrive, changed)),
+    group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-makemkvKey' }, 'MakeMKV key', h('p', { className: 'soft' }, 'Get the free beta key on the ', h('a', { href: 'https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053', target: '_blank', rel: 'noreferrer' }, 'MakeMKV forum'), '. It changes now and then.')), secret('makemkvKey'))),
+    tester('dvd', 'Test drive'),
+    h('h3', {}, 'Languages'), h('p', { className: 'soft' }, 'The first language in the list that is on the disc becomes the default.'),
     group(row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
       row('Other languages', choice('otherLangs', { keep: 'Keep', drop: 'Remove, except the original language' })),
-      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }))),
-    group(row('Drive', input('dvdDevice')), row('MakeMKV key', secret('makemkvKey'))), tester('dvd', 'Test drive')),
+      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })))),
   pane('jellyfin', 'Jellyfin', 'Optional. Scans the library when an upload has finished. Create the key in Jellyfin under Dashboard, API Keys.',
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
   pane('copies', 'Local copies', 'How long a file stays on this machine after a successful upload. This also applies to copies already here.',

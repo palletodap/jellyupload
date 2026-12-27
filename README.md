@@ -49,7 +49,7 @@ The line also installs [MakeMKV](https://www.makemkv.com) for DVDs and accepts i
 
 ## DVDs
 
-Connect a DVD drive, enter your MakeMKV key under **Settings, DVD**, and press **Test drive**.
+Connect a DVD drive to the JellyUpload machine. It is found by itself and shown by name under **Settings, DVD**. Enter your MakeMKV key there and press **Test drive**. With more than one drive, the one with a disc in it is used, or you can pick one.
 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
 - **Edit while it rips.** Title, season and episode can be changed at any time before the upload.

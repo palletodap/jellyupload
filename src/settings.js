@@ -15,7 +15,7 @@ export const readJson = (file, fallback) => (existsSync(file) ? JSON.parse(readF
 const DEFAULTS = {
   storage: 'sftp', host: '', port: 22, username: '', password: '', privateKey: '', passphrase: '', hostKey: '',
   moviesDir: '', showsDir: '', tmdbKey: '', language: 'en-US', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
-  dvdDevice: '/dev/sr0', makemkvKey: '',
+  dvdDrive: 'auto', makemkvKey: '',
   audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto',
   keepDays: '0',
 };
@@ -42,7 +42,7 @@ export class Settings {
     for (const key of ['audioLangs', 'subLangs']) next[key] = languageList(next[key]).join(',');
     if (next.keepDays !== 'forever' && !/^\d{1,3}$/.test(next.keepDays)) next.keepDays = '0';
     if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('The MakeMKV key contains invalid characters');
-    if (next.dvdDevice && !next.dvdDevice.startsWith('/')) throw new Error('The drive must be a path such as /dev/sr0');
+    if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
     for (const key of ['moviesDir', 'showsDir']) if (next[key].length > 1) next[key] = next[key].replace(/\/+$/, '');
     for (const key of input.clear ?? []) if (SECRETS.includes(key)) next[key] = '';

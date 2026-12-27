@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createApp } from '../src/server.js';
-import { parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
+import { findDrives, parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
 import { mockTmdb } from './mock-tmdb.js';
 
 test('disc labels', () => {
@@ -26,6 +26,50 @@ test('MakeMKV lines with commas and quotes', () => {
   assert.deepEqual(parseLine('MSG:5,0,1,"a, \\"b\\"","%1"'), { kind: 'MSG', fields: ['5', '0', '1', 'a, "b"', '%1'] });
 });
 
+// Two drives as Linux presents them: a built-in one and a USB one.
+async function twoDrives(root) {
+  const hardware = { sys: join(root, 'sys'), dev: join(root, 'dev') };
+  await fs.mkdir(hardware.sys, { recursive: true });
+  await fs.mkdir(join(hardware.dev, 'disk/by-id'), { recursive: true });
+  for (const [name, bus, vendor, model] of [['sr0', 'pci/ata1', 'HL-DT-ST', 'DVDRAM GT80N'], ['sr1', 'pci/usb2/2-1', 'TSSTcorp', 'CDDVDW SE-208GB']]) {
+    const device = join(root, 'devices', bus, name);
+    await fs.mkdir(device, { recursive: true });
+    await fs.writeFile(join(device, 'vendor'), `${vendor}\n`);
+    await fs.writeFile(join(device, 'model'), `${model}  \n`);
+    await fs.mkdir(join(hardware.sys, name));
+    await fs.symlink(device, join(hardware.sys, name, 'device'));
+    await fs.writeFile(join(hardware.dev, name), '');
+  }
+  await fs.symlink('../../sr1', join(hardware.dev, 'disk/by-id/usb-TSSTcorp'));
+  return hardware;
+}
+test('drives are found with readable names, and the one with a disc is used', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-drives-')));
+  const hardware = await twoDrives(root);
+  const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, hardware, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  const [usb, internal] = [join(hardware.dev, 'sr1'), join(hardware.dev, 'sr0')];
+  const image = Buffer.alloc(34816);
+  image.write('\x01CD001', 32768, 'latin1');
+  image.write('MOVIE'.padEnd(32), 32768 + 40, 'latin1');
+
+  assert.deepEqual((await findDrives(hardware)).map((d) => [d.name, d.usb, d.id]), [['Samsung SE-208GB', true, join(hardware.dev, 'disk/by-id/usb-TSSTcorp')], ['LG GT80N', false, internal]]);
+  await drive.poll();
+  assert.deepEqual([drive.state.status, drive.device], ['empty', usb]);
+  await fs.writeFile(internal, image);
+  await drive.poll();
+  assert.deepEqual([drive.state.status, drive.device], ['ready', internal]);
+  await fs.writeFile(usb, image);
+  await drive.poll();
+  assert.equal(drive.device, internal); // stays while its disc is in
+  assert.deepEqual((await drive.list()).map((d) => d.disc), ['MOVIE', 'MOVIE']);
+  settings.update(settings.merge({ dvdDrive: join(hardware.dev, 'disk/by-id/usb-TSSTcorp') }));
+  await drive.poll();
+  assert.deepEqual([drive.state.status, drive.device], ['ready', usb]);
+  await fs.rm(hardware.sys, { recursive: true });
+  await assert.rejects(drive.test({ dvdDrive: 'auto' }), /No DVD drive found/);
+});
+
 test('disc to finished episodes, edited while ripping', async (t) => {
   const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-dvd-'));
   for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
@@ -34,7 +78,7 @@ test('disc to finished episodes, edited while ripping', async (t) => {
   await once(tmdb, 'listening');
   const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 20, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
   t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
-  settings.update(settings.merge({ storage: 'local', moviesDir: join(root, 'film'), showsDir: join(root, 'serier'), tmdbKey: 'k', dvdDevice: device }));
+  settings.update(settings.merge({ storage: 'local', moviesDir: join(root, 'film'), showsDir: join(root, 'serier'), tmdbKey: 'k', dvdDrive: device }));
   queue.applySettings();
   const until = async (check) => { for (let i = 0; i < 400; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`Timed out: ${JSON.stringify([drive.state, queue.state()])}`); };
   const insert = async (label) => {

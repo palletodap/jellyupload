@@ -26,10 +26,10 @@ async function json(req) {
   try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
-export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
+export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardware }) {
   const settings = new Settings(join(dataDir, 'settings.json'));
   const queue = new Queue({ dataDir, settings, tmdbBase, retryMs });
-  const drive = new Drive({ dataDir, settings, queue, command: makemkv, pollMs });
+  const drive = new Drive({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
 
   async function withTarget(draft, work) {
     const target = createTarget(draft);
@@ -115,6 +115,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs }) {
       case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
       case 'PATCH groups/:id': return queue.editGroup(id, await json(req));
       case 'POST groups/:id/rip': return drive.start(id, await json(req));
+      case 'GET drives': return drive.list();
       case 'POST rescan': return drive.rescan();
       case 'POST groups/:id/approve': return queue.approve(id);
       case 'DELETE groups/:id': return queue.removeGroup(id);

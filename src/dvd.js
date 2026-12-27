@@ -27,6 +27,28 @@ export async function readLabel(device) {
   } finally { await file.close(); }
 }
 
+const BRANDS = { tsstcorp: 'Samsung', 'hl-dt-st': 'LG', matshita: 'Panasonic', slimtype: 'Lite-On', plds: 'Lite-On' }; // what drives call themselves
+// All DVD drives connected to the machine, USB first. `id` stays the same when drives are plugged in another order.
+export async function findDrives({ sys = '/sys/class/block', dev = '/dev' } = {}) {
+  const names = (await fs.readdir(sys).catch(() => [])).filter((n) => /^sr\d+$/.test(n));
+  const ids = new Map();
+  for (const n of (await fs.readdir(join(dev, 'disk/by-id')).catch(() => [])).sort()) {
+    const link = join(dev, 'disk/by-id', n);
+    const target = await fs.realpath(link).catch(() => null);
+    if (target && !ids.has(target)) ids.set(target, link);
+  }
+  const drives = await Promise.all(names.map(async (n) => {
+    const read = async (file) => (await fs.readFile(join(sys, n, 'device', file), 'utf8').catch(() => '')).trim();
+    const vendor = await read('vendor');
+    const model = (await read('model')).replace(/^(cddvdw|dvdram|dvd-ram)\s+/i, '');
+    const device = join(dev, n);
+    const usb = /\/usb\d*\//.test(await fs.realpath(join(sys, n, 'device')).catch(() => ''));
+    return { id: ids.get(await fs.realpath(device).catch(() => device)) ?? device, device, usb, name: [BRANDS[vendor.toLowerCase()] ?? vendor, model].filter(Boolean).join(' ') || 'DVD drive' };
+  }));
+  return drives.sort((a, b) => Number(b.usb) - Number(a.usb) || a.device.localeCompare(b.device, undefined, { numeric: true }));
+}
+const reason = (e) => (e.code === 'ENOENT' ? 'Not connected' : e.code === 'EACCES' || e.code === 'EPERM' ? 'JellyUpload has no access to the drive. Run the install line again' : e.message);
+
 export function parseLabel(label) {
   let text = label.replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim();
   const take = (pattern) => {
@@ -126,15 +148,25 @@ export class MakeMkv {
 }
 
 export class Drive {
-  constructor({ dataDir, settings, queue, command, pollMs = 3000 }) {
-    Object.assign(this, { settings, queue, dataDir });
+  constructor({ dataDir, settings, queue, command, pollMs = 3000, hardware }) {
+    Object.assign(this, { settings, queue, dataDir, hardware, device: null });
     this.makemkv = new MakeMkv({ dataDir, command });
     this.state = { status: 'none' };
     this.timer = setInterval(() => this.poll(), pollMs);
     this.timer.unref();
     queue.onRemove = (item) => this.removed(item);
   }
-  get device() { return this.settings.values.dvdDevice; }
+  // The drives to use: the chosen one, or all of them.
+  async candidates(choice = this.settings.values.dvdDrive) {
+    if (choice === 'auto') return (await findDrives(this.hardware)).map((d) => d.device);
+    return [await fs.realpath(choice).catch(() => choice)];
+  }
+  async list() {
+    return Promise.all((await findDrives(this.hardware)).map(async (d) => {
+      if (d.device === this.device && ['scanning', 'ripping'].includes(this.state.status)) return { ...d, disc: this.label }; // do not disturb a drive at work
+      try { return { ...d, disc: await readLabel(d.device) }; } catch (e) { return { ...d, disc: null, error: reason(e) }; }
+    }));
+  }
   get source() { return `${this.device.startsWith('/dev/') ? 'dev' : 'iso'}:${this.device}`; }
   get options() { return { key: this.settings.values.makemkvKey, signal: this.abort.signal }; }
   set(status, extra = {}) { this.state = { status, label: this.label, ...extra }; }
@@ -145,17 +177,27 @@ export class Drive {
     return this.busy;
   }
   async check() {
+    // Stay with the current drive while it has a disc; otherwise use the first drive that has one.
+    const devices = (await this.candidates()).sort((a, b) => Number(b === this.device) - Number(a === this.device));
     let label;
-    try { label = this.device ? await readLabel(this.device) : null; } catch (e) {
-      if (e.code !== 'ENOENT') throw new Error(e.code === 'EACCES' || e.code === 'EPERM' ? `No access to ${this.device}` : e.message);
-      label = undefined;
+    let device = null;
+    let problem = null;
+    for (const d of devices) {
+      try {
+        const found = await readLabel(d);
+        if (label === undefined || found !== null) { label = found; device = d; }
+        if (found !== null) break;
+      } catch (e) { if (e.code !== 'ENOENT') problem ??= new Error(reason(e)); }
     }
+    if (label === undefined && problem) throw problem;
+    const moved = device !== this.device;
+    this.device = device;
     if (label === null || label === undefined) {
       if (this.label !== null && this.label !== undefined) this.queue.dropDisc();
       this.label = null;
-      return this.set(label === undefined || !this.device ? 'none' : 'empty');
+      return this.set(label === undefined ? 'none' : 'empty');
     }
-    if (label === this.label) return; // same disc as last time
+    if (label === this.label && !moved) return; // same disc as last time
     this.queue.dropDisc();
     this.label = label;
     await this.scan();
@@ -215,7 +257,7 @@ export class Drive {
   async sortTracks(item, file, dir) {
     const v = this.settings.values;
     item.phase = 'tracks';
-    const output = join(dir, 'valgt.mkv');
+    const output = join(dir, 'sorted.mkv');
     try {
       const original = this.queue.groups.get(item.group)?.match?.originalLang ?? null;
       item.tracks = await applyTracks(file, output, { audioLangs: languageList(v.audioLangs), subLangs: languageList(v.subLangs), others: v.otherLangs, subsOn: v.subsOn, original, disc: item.discTracks }, this.abort.signal);
@@ -233,8 +275,9 @@ export class Drive {
   }
 
   async test(draft) {
-    const problem = await readLabel(draft.dvdDevice).then(() => null, (e) => (e.code === 'ENOENT' ? 'Drive not found' : e.message));
-    if (problem) throw new Error(`${draft.dvdDevice}: ${problem}`);
+    const devices = await this.candidates(draft.dvdDrive);
+    if (!devices.length) throw new Error('No DVD drive found. Check that it is connected to the JellyUpload machine');
+    for (const d of devices) await readLabel(d).catch((e) => { throw new Error(reason(e)); });
     await this.makemkv.run([], { key: draft.makemkvKey, onLine() {} });
     return 'The drive and MakeMKV are ready';
   }
