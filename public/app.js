@@ -564,7 +564,7 @@ async function renderUpdate(box, { check, watch } = {}) {
   box.replaceChildren(...[
     h('div', { className: 'panel box' }, h('p', { className: 'name' }, status),
       u.changes?.length > 0 && h('ul', { className: 'news' }, u.changes.slice(0, 12).map((c) => h('li', {}, c))),
-      h('p', { className: 'soft' }, [u.version && `Installed version: ${u.version.slice(0, 7)}`, u.finished && `last updated ${new Date(u.finished).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' })}`].filter(Boolean).join(', '))),
+      h('p', { className: 'soft' }, [u.version && `Installed version: ${u.version.slice(0, 7)}`, u.finished && u.result !== 'failed' && `last updated ${new Date(u.finished).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' })}`].filter(Boolean).join(', '))),
     failed && h('p', { className: 'bad' }, failed),
     failed && u.log.length > 0 && h('details', {}, h('summary', {}, 'Details'), h('pre', {}, u.log.join('\n'))),
     u.restart && h('p', { className: 'warn' }, 'Restart the machine to finish updating Debian.'),

@@ -85,7 +85,7 @@ Start with a movie; it is easier than a TV show.
 
 ## Connect with SSH
 
-You only need this for updates and troubleshooting. SSH lets you type commands on the upload machine from your normal computer, so you can copy and paste.
+You only need this for troubleshooting. SSH lets you type commands on the upload machine from your normal computer, so you can copy and paste.
 
 1. Open a terminal on your normal computer:
    - **Windows:** press Start, type `terminal` and open **Terminal**. On older versions, open **PowerShell**.
@@ -106,16 +106,12 @@ When the line starts with something like `jelly@jellyupload:~$`, you are connect
 
 JellyUpload starts by itself whenever the machine is turned on.
 
-**Update JellyUpload:** [connect with SSH](#connect-with-ssh) and run this. Your settings are kept.
+**Update:** open **Settings**, **Update** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**.
+
+If the page does not open, [connect with SSH](#connect-with-ssh) and run this instead:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
-```
-
-**Update Debian**, for example once a month:
-
-```bash
-sudo apt update && sudo apt full-upgrade
 ```
 
 **Turn the machine off** properly:

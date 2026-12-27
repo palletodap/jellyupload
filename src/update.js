@@ -19,12 +19,12 @@ export class Updater {
     if (!force && this.checked?.version === version && this.checked.until > Date.now()) return this.checked.news;
     try {
       const res = await fetch(`${this.api}/compare/${version}...HEAD`, { headers: { 'user-agent': 'JellyUpload' }, signal: AbortSignal.timeout(15000) });
-      if (!res.ok) throw new Error(`GitHub responded with ${res.status}`);
+      if (!res.ok) throw new Error([403, 429].includes(res.status) ? 'GitHub has been asked too often' : `GitHub responded with ${res.status}`);
       const { commits } = await res.json();
       const news = { changes: commits.map((c) => c.commit.message.split('\n')[0]).reverse() };
       this.checked = { version, news, until: Date.now() + 600000 };
       return news;
-    } catch (e) { return { changes: null, error: `Could not check for updates: ${e.message}` }; }
+    } catch (e) { return { changes: null, error: `Could not see what is new: ${e.message}. You can still update.` }; }
   }
   // A new kernel is used only after a restart.
   async needsRestart() {
@@ -41,7 +41,7 @@ export class Updater {
     const log = running || status === 'failed' || status === 'partial' ? (await text(join(this.results, 'log'))).replace(/\x1b\[[\d;]*m/g, '').split('\n').filter(Boolean) : [];
     return {
       supported, version, running, result: requested ? null : status || null, finished: Number(finished) * 1000 || null,
-      step: running ? log.findLast((l) => /^\d\/\d /.test(l)) ?? 'Starting' : null, log: running ? [] : log.slice(-15),
+      step: requested ? 'Starting' : running ? log.findLast((l) => /^\d\/\d /.test(l)) ?? 'Starting' : null, log: running ? [] : log.slice(-15),
       restart: await this.needsRestart(), ...(running ? { changes: null } : await this.news(version, force)),
     };
   }

@@ -57,7 +57,7 @@ wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.
 
 Open the address shown at the end and **choose a password right away**: the first person to open the page sets it. Then fill in **Settings**. You need a free [TMDB API key](https://www.themoviedb.org/settings/api) to look up titles.
 
-JellyUpload starts by itself after a reboot. Run the same line again to update; settings and queue are kept.
+JellyUpload starts by itself after a reboot. Update it under **Settings, Update**, which also updates Debian; settings and queue are kept.
 
 The line also installs [MakeMKV](https://www.makemkv.com) for DVDs and accepts its license. To leave it out, use `sudo MAKEMKV=no bash`.
 

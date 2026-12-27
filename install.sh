@@ -63,7 +63,7 @@ main() {
   mkdir "$work/app"
   curl -fsSL --retry 3 -o "$work/app.tar.gz" "$SOURCE"
   tar xzf "$work/app.tar.gz" -C "$work/app" --strip-components=1
-  gzip -dc "$work/app.tar.gz" | head -c 1024 | grep -aoE 'comment=[0-9a-f]{40}' | cut -d= -f2 > "$work/app/VERSION" || true
+  gzip -dc "$work/app.tar.gz" 2>/dev/null | head -c 1024 | grep -aoE 'comment=[0-9a-f]{40}' | cut -d= -f2 > "$work/app/VERSION" || true
   (cd "$work/app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent)
   id jellyupload >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin jellyupload
   usermod -aG cdrom jellyupload

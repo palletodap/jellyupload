@@ -97,8 +97,11 @@ test('updating from the web UI', async (t) => {
   writeFileSync(join(dir, 'boot/vmlinuz-6.2'), '');
   writeFileSync(join(dir, 'status'), 'failed 1700000000\n');
   writeFileSync(join(dir, 'log'), '0/4 Updating Debian\n\n\x1b[1m1/4 Installing packages\x1b[0m\nE: no network\n');
-  assert.equal((await u.state()).step, '1/4 Installing packages');
+  assert.equal((await u.state()).step, 'Starting');
   spawnSync('rm', [join(dir, 'request-update')]);
+  mkdirSync(join(dir, 'active'));
+  assert.equal((await u.state()).step, '1/4 Installing packages');
+  spawnSync('rm', ['-r', join(dir, 'active')]);
   const state = await u.state();
   assert.deepEqual([state.running, state.result, state.finished, state.restart, state.log.at(-1)], [false, 'failed', 1700000000000, true, 'E: no network']);
 });
