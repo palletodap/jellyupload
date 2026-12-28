@@ -99,7 +99,7 @@ Copying protected discs is restricted in many countries, even discs you own. Che
 - The SFTP password and API keys are stored unencrypted in `/var/lib/jellyupload/settings.json`, readable only by the service and root.
 - Finished files are deleted from the JellyUpload machine right away. Under **Settings, Local copies** you can keep them longer. A DVD often takes 4-8 GB.
 - Existing files are never overwritten without asking.
-- During a rip, the read speed of the drive and the time left are shown. Drives are slowest at the start of a disc, and scratches slow them down.
+- During a rip, the read speed of the drive and the time left are shown. The speed changes along the way: drives are slowest near the middle of the disc, which is the start and, on discs with two layers, also the end. Scratches slow them down too. The log has the average for each title.
 - **Transfers** shows the upload speed and the time left. A gigabit cable all the way gives up to about 110 MB/s, and a 100 Mbit cable or switch about 11 MB/s.
 - If you closed the browser during an upload, add the same file again to continue.
 - Unfinished files are kept in a `.jellyupload` folder inside the movie and show folders.

@@ -498,13 +498,17 @@ class Drive {
       item.rip = 'ripping';
       const dir = join(this.queue.stage, `rip-${item.id}`);
       try {
+        let from = null; // when saving began, without the time it takes to open the disc
         const onProgress = (p) => {
           item.ripped = p;
+          from ??= performance.now();
           this.speed ??= new Speed(p * item.size);
           this.speed.add(p * item.size);
         };
-        const onPhase = (p) => { item.phase = p; this.speed = null; };
+        const onPhase = (p) => { item.phase = p; this.speed = from = null; };
         const file = await this.makemkv.rip(this.source, item.title, dir, { ...this.options, onProgress, onPhase, onReadError: () => { item.readError = true; } });
+        const seconds = (performance.now() - from) / 1000;
+        if (from !== null && seconds > 1) console.log(`Ripped title ${item.title + 1} of ${this.label || 'the disc'} in ${this.name}: ${(item.size / 1e9).toFixed(1)} GB in ${Math.round(seconds / 60)} min, ${(item.size / 1e6 / seconds).toFixed(1)} MB/s${item.readError ? ', with read errors' : ''}`);
         await this.queue.ripDone(item, await this.sortTracks(item, file, dir));
         saved++;
       } catch (e) {
