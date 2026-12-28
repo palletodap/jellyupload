@@ -1,0 +1,114 @@
+# User guide
+
+What JellyUpload can do, one thing at a time. Not installed yet? Start with the [installation guide](install.md).
+
+**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [The machine](#the-machine)
+
+## Adding files
+
+1. Drag files or folders to the page, or press **Choose files**. Subtitle files can come along.
+2. Check the title, season and episode. They are read from the file name and looked up on TMDB. If the title is wrong, press **Change title** and search, or paste a link from IMDb or TMDB.
+3. Press **Upload**.
+
+You can close the browser when the file has been received. If you closed it before that, add the same file again, and it continues.
+
+![The upload page with a DVD and a file ready for review](upload.png)
+
+## Ripping DVDs
+
+Insert a disc. When it has been read, it appears under **Ready for review**. Nothing is ripped until you press **Rip**.
+
+- **Upload when ripped** sends each title as soon as it is ripped, while the rest of the disc goes on. You can turn it on or off during the rip.
+- **Already on the server?** Movies and episodes you already have are marked before the rip. Episodes are recognized by season and episode number, whatever the files are called. Press **Skip them** to leave them out, or rip them anyway.
+- **Edit while it rips.** Title, season and episode can be changed until the upload starts.
+- **Speed.** The read speed and the time left are shown. Drives are slowest near the middle of the disc, which is the start and, on discs with two layers, also the end. Scratches slow them down too.
+- **The first title takes a while to start**, because the disc has to be opened. The next ones normally follow right after. If there is a large title you did not choose in between, the disc is opened again instead.
+- **Scratched discs.** You get a warning if the drive had trouble reading a title, so you can watch it before the upload.
+- **Stop ripping** asks whether to keep what is already ripped.
+- **A quiet drive.** The motor stops when the disc has been read, and starts again when you rip.
+
+## TV shows
+
+A disc does not say which episodes it holds. On the first disc of a season, JellyUpload starts with episode 1. On the others, enter the first episode and press **Number all**. There are three ways to check that it is right:
+
+1. **Show disc menu** shows the menu of the disc, with every button marked with the title it plays. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. If the names fade in late, let the menu play for a moment. **Show titles** hides the marks if they cover something.
+2. **The warning about length** appears when the title is much shorter or longer than the episode on TMDB.
+3. **The play button** lets you watch a title when it has been ripped. Read what TMDB says about each episode, and press **It is this one** at the right one.
+
+Many discs also hold one long title with all the episodes, or the same episodes again. Those are left unticked.
+
+On some discs the picture of the menu is copy protected, and only the buttons can be shown, unless you [add support for it](install.md#copy-protected-disc-menus).
+
+## Specials and extra material
+
+Tick the title and choose its **Type**:
+
+| Type | Use it for |
+| --- | --- |
+| *Special* | Specials that TMDB knows. Jellyfin keeps them as season 0 |
+| *Extra*, *Behind the scenes*, *Deleted scene*, *Interview*, *Featurette*, *Trailer* | Everything else. Type a name, and Jellyfin shows it on the page of the movie or show |
+
+Nothing extra is ticked for you. Titles under 10 minutes are behind **Show short titles**.
+
+**A bonus disc** is often suggested as the movie itself. Change the type of every title you choose.
+
+## Audio and subtitles
+
+Under **Settings, DVD** you put your languages in order. The first one that is on the disc becomes the default, and you choose whether other languages are kept or removed.
+
+Before each rip you can also untick what you do not want from that disc, such as a commentary.
+
+![Drives and languages under Settings](dvd-settings.png)
+
+## Several drives
+
+Connect two or three cheap USB drives, and each rips on its own while you change the disc in another.
+
+- Each drive has its own box. Press **Eject** to see which is which.
+- Fold a disc to one line to see how much is ripped and uploaded, and whether it needs you. With more than one disc, it folds by itself when you press **Rip**.
+- Connect the drives directly to the machine, or through a hub with its own power supply.
+- Expect up to 9 GB of disk space for each disc until it has been uploaded.
+- To use only one of them, pick it under **Settings, DVD**.
+
+If a disc fails in one drive, try it in the other. Drives differ in what they can read.
+
+## Uploads
+
+**Transfers** shows the speed and the time left. A network cable all the way gives up to about 110 MB/s, and an old 100 Mbit cable or switch about 11 MB/s.
+
+- A file only appears in your library when it is complete. Until then it is in a `.jellyupload` folder next to your movies and shows.
+- If the connection drops, the upload continues where it left off.
+- If a file with the same name exists, you are asked before it is replaced.
+- Jellyfin can be asked to scan the library afterwards. Set it up under **Settings, Jellyfin**.
+- Finished files are deleted from the JellyUpload machine right away. Under **Settings, Local copies** you can keep them longer.
+
+## Names and folders
+
+```
+movies/Home Alone 2 - Lost in New York (1992)/Home Alone 2 - Lost in New York (1992).mkv
+shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.mkv
+```
+
+- You can add as many movie and show libraries as you have. A title goes to the library that already has it, and you can always choose another.
+- Folders you already have are reused, also when they are named a little differently.
+- Under **Settings, Titles** you choose whether folders carry an id, and whether episode files carry the title. Jellyfin goes by the season and episode number and finds the title itself.
+
+## Timeline images
+
+JellyUpload makes the small preview images for Jellyfin's timeline (trickplay). To use them, turn on these three for each library in Jellyfin:
+
+- Trickplay
+- *Save trickplay images next to media*
+- *Extract trickplay images during the library scan*. Without it, Jellyfin first finds them during its nightly trickplay task
+
+Keep the width at 320 and the tiles at 10 x 10, which are the defaults. **Show timeline images** lets you see them here. On the server they are in a folder ending in `.trickplay` next to the video. You can turn them off under **Settings, Jellyfin**.
+
+## The machine
+
+- **Updates:** press **Update now** under **Settings, System**. It also updates Debian, and keeps your settings and queue. Wait until no drive is ripping.
+- **Saving power:** press **Shut down**, or let the machine turn itself off when it has not been used for a while. It never does that during a rip or an upload, or while someone is logged in over SSH, and the page warns five minutes before. Titles waiting for you are kept. Use the power button to turn it on again.
+- **Passwords and keys** are stored unencrypted in `/var/lib/jellyupload/settings.json`, readable only by the service and root.
+- **Log:** `sudo journalctl -u jellyupload`. It also has the average speed of each rip.
+- **Forgotten password:** stop the service with `sudo systemctl stop jellyupload`, change `"auth"` to `null` in `settings.json`, start it with `sudo systemctl start jellyupload`, and choose a new one.
+
+Something not working? See [Problems](install.md#problems).

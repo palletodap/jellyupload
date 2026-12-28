@@ -89,6 +89,8 @@ Start with a movie; it is easier than a TV show.
 
 **Extra material:** tick the title and choose its **Type**. *Special* is for the ones TMDB knows. The others, such as *Behind the scenes*, only need a name, and Jellyfin shows them on the page of the movie or show. Clips under 10 minutes appear when you press **Show short titles**.
 
+The [user guide](guide.md) explains everything else.
+
 ## Connect with SSH
 
 You only need this for troubleshooting. SSH lets you type commands on the upload machine from your normal computer, so you can copy and paste.
