@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createApp } from '../src/server.js';
 import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
+import { gunzipSync } from 'node:zlib';
+import { cellsOf, readLayout } from '../src/ifo.js';
 import { mockTmdb } from './mock-tmdb.js';
 
 test('disc labels', () => {
@@ -272,4 +274,34 @@ test('rip progress is only for the video itself', async (t) => {
   await new MakeMkv({ dataDir: root, command }).rip('iso:x', 0, join(root, 'out'), { onProgress: (p) => seen.push(p), onPhase: (p) => seen.push(p), onReadError: () => { errors++; } });
   assert.deepEqual(seen, [0, 'opening', 0, null, 0.25, 1]);
   assert.equal(errors, 1);
+});
+
+test('episodes that are parts of one "Play all" title', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-parts-'));
+  t.after(() => fs.rm(root, { recursive: true }));
+  const image = gunzipSync(await fs.readFile(new URL('menu.iso.gz', import.meta.url)));
+  // The two chapters of title 1 become episode 1 and episode 2.
+  for (let s = 0; s < image.length; s += 2048) {
+    if (image.toString('latin1', s, s + 12) !== 'DVDVIDEO-VTS') continue;
+    const table = s + image.readUInt32BE(s + 0xc8) * 2048;
+    const chapters = table + image.readUInt32BE(table + 8);
+    image.writeUInt32BE(0x00010001, chapters);
+    image.writeUInt32BE(0x00020001, chapters + 4);
+  }
+  await fs.writeFile(join(root, 'disc.iso'), image);
+  const layout = await readLayout(join(root, 'disc.iso'));
+  assert.deepEqual(layout.get(1).map((p) => p.seconds), [635, 650]);
+
+  // What MakeMKV 2.1.0 prints for such a disc. Every title has number 01.
+  const lines = [['1', '0:10:35'], ['1/1', '0:10:50'], ['1/2', '0:10:50']].map(([name, time]) => `MSG:3028,0,3,"Title #${name} was added (2 cell(s), ${time})","Title #%1 was added (%2 cell(s), %3)","${name}","2","${time}"`);
+  lines.push('MSG:3027,0,3,"Title #01/2 in VTS 1 is equal to title #01/1 and was skipped","","1","#01/1","#01/2"');
+  for (const [i, time] of ['0:10:35', '0:10:50'].entries()) lines.push(`TINFO:${i},9,0,"${time}"`, `TINFO:${i},24,0,"01"`);
+  const command = join(root, 'makemkvcon');
+  await fs.writeFile(command, `#!/bin/sh\ncat <<'END'\n${lines.join('\n')}\nEND\n`, { mode: 0o755 });
+  const { titles } = await new MakeMkv({ dataDir: root, command }).titles('iso:x', {});
+  for (const x of titles) x.cells = cellsOf(x, layout);
+  assert.deepEqual(titles.map((x) => [x.number, x.part, x.cells[0].first]), [[1, 0, 0], [1, 1, 29221]]);
+  assert.deepEqual(pickTitles(titles, 'tv'), [0, 1]);
+  // Nothing is claimed about a title whose length does not fit.
+  assert.equal(cellsOf({ number: 1, part: 0, seconds: 1300 }, layout), undefined);
 });

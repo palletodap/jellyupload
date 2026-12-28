@@ -4,7 +4,7 @@ import { constants, promises as fs } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { jumps, readLayout, shared } from './ifo.js';
+import { cellsOf, jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
@@ -169,7 +169,12 @@ export class MakeMkv {
     const found = new Map();
     let name = '';
     const streams = new Map();
+    let added = [];
     const { message } = await this.run(['--noscan', 'info', source], { ...options, onLine: ({ kind, fields }) => {
+      // "Title #1/2 was added (5 cell(s), 0:21:30)": part 2 of title 1, where the first part is 0 and has no number.
+      if (kind === 'MSG' && fields[0] === '3028') added.push({ name: fields[5], part: Number(/\/(\d+)$/.exec(fields[5])?.[1] ?? 0), seconds: seconds(fields[7] ?? '') });
+      // "Title #04 in VTS 1 is equal to title #01 and was skipped"
+      if (kind === 'MSG' && fields[0] === '3027') added = added.filter((a) => a.name !== fields[7]?.replace(/^#0*/, ''));
       if (kind === 'SINFO') { // title, track, attribute, code, value. 1: type, 3: language, 14: channels, 22: flags
         const key = `${fields[0]}/${fields[1]}`;
         streams.set(key, { ...streams.get(key), title: Number(fields[0]), [fields[2]]: fields[4], [`code${fields[2]}`]: fields[3] });
@@ -184,6 +189,8 @@ export class MakeMkv {
       found.set(index, title);
     } });
     if (!found.size) throw new Error(message ? `MakeMKV: ${message}` : 'No movies found on the disc');
+    const all = [...found.values()].sort((a, b) => a.index - b.index);
+    if (added.length === all.length && all.every((t, i) => t.seconds === added[i].seconds)) for (const [i, t] of all.entries()) t.part = added[i].part;
     const list = (title, code) => [...streams.values()].filter((s) => s.title === title && s.code1 === code).map((s) => ({ lang: language(s[3]), channels: Number(s[14]) || null, forced: Boolean(s[22] & 4096), commentary: Boolean(s[22] & 3) }));
     return { name, titles: [...found.values()].map((t) => ({ ...t, tracks: { audio: list(t.index, '6202'), subs: list(t.index, '6203') } })) };
   }
@@ -352,7 +359,7 @@ class Drive {
     const { name, titles } = await this.makemkv.titles(this.source, this.options);
     try {
       const layout = await readLayout(this.device);
-      for (const t of titles) t.cells = layout.get(t.number);
+      for (const t of titles) t.cells = cellsOf(t, layout);
       console.log(`Disc ${this.label || name}: ${titles.map((t) => `${t.index + 1}=${(t.cells ?? []).map((c) => `${c.set}:${c.first}-${c.last}`).join(',')}`).join(' ')}`);
     } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
     const parsed = parseLabel(this.label || name);

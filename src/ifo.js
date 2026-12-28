@@ -38,7 +38,9 @@ export async function withDisc(path, work) {
   } finally { await file.close(); }
 }
 
-// Returns Map(title number → [{ set, first, last }]), in playing order. Sectors count from the start of the title set.
+const bcd = (n) => (n >> 4) * 10 + (n & 15);
+// Returns Map(title number → [{ seconds, cells: [{ set, first, last }] }]). Cells are in playing order, and sectors count from the
+// start of the title set. Most titles have one part, but "Play all" can have one for each episode, in the order they are on the disc.
 export async function readLayout(path) {
   return withDisc(path, async ({ open }) => {
     const main = await open('VIDEO_TS.IFO');
@@ -52,13 +54,29 @@ export async function readLayout(path) {
       const ifo = sets.get(set);
       const chapters = ifo.subarray(ifo.readUInt32BE(0xc8) * SECTOR);
       const programs = ifo.subarray(ifo.readUInt32BE(0xcc) * SECTOR);
-      const program = chapters.readUInt16BE(chapters.readUInt32BE(8 + (number - 1) * 4));
-      const chain = programs.subarray(programs.readUInt32BE(8 + (program - 1) * 8 + 4));
-      const cells = chain.subarray(chain.readUInt16BE(0xe8));
-      layout.set(n + 1, Array.from({ length: chain[3] }, (_, c) => ({ set, first: cells.readUInt32BE(c * 24 + 8), last: cells.readUInt32BE(c * 24 + 20) })));
+      const start = chapters.readUInt32BE(8 + (number - 1) * 4);
+      const used = Array.from({ length: entry.readUInt16BE(2) }, (_, c) => chapters.readUInt16BE(start + c * 4));
+      const chains = [...new Set(used)].filter((c) => c >= 1 && c <= programs.readUInt16BE(0)).sort((a, b) => a - b);
+      layout.set(n + 1, chains.map((c) => {
+        const chain = programs.subarray(programs.readUInt32BE(8 + (c - 1) * 8 + 4));
+        const cells = chain.subarray(chain.readUInt16BE(0xe8));
+        return {
+          seconds: bcd(chain[4]) * 3600 + bcd(chain[5]) * 60 + bcd(chain[6]),
+          cells: Array.from({ length: chain[3] }, (_, i) => ({ set, first: cells.readUInt32BE(i * 24 + 8), last: cells.readUInt32BE(i * 24 + 20) })),
+        };
+      }));
     }
     return layout;
   });
+}
+
+// The parts of the disc that a title from MakeMKV plays. Nothing is better than something wrong, so the length must fit.
+export function cellsOf({ number, part, seconds }, layout) {
+  const fits = (p) => p && Math.abs(p.seconds - seconds) <= 10 + seconds * 0.05;
+  const parts = layout.get(number) ?? [];
+  if (part !== undefined) return fits(parts[part]) ? parts[part].cells : undefined;
+  const possible = parts.filter(fits);
+  return possible.length === 1 ? possible[0].cells : undefined;
 }
 
 const sectors = (cells) => cells.reduce((sum, c) => sum + c.last - c.first + 1, 0);
