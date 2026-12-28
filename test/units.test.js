@@ -12,6 +12,7 @@ import { execute, readMenus } from '../src/menu.js';
 import { modelName, systemInfo } from '../src/system.js';
 import { decode, drawSelected } from '../src/subpicture.js';
 import { titleOf } from '../src/dvd.js';
+import { Idle } from '../src/idle.js';
 import { Updater } from '../src/update.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -245,4 +246,53 @@ test('copy protected menus', async () => {
   assert.ok((await read(broken)).every((m) => m.protected && m.tried && !m.video));
   const menus = await read(program);
   assert.ok(menus.every((m, i) => !m.protected && m.video.equals(expected[i].video)));
+});
+
+test('turning off when idle', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-idle-'));
+  writeFileSync(join(dir, 'unit'), '');
+  mkdirSync(join(dir, 'sessions'));
+  const updater = new Updater({ dataDir: dir, busy: () => null, unit: join(dir, 'unit'), active: join(dir, 'active') });
+  const queue = { items: new Map(), groups: new Map(), receiving: new Set(), itemsOf: () => [...queue.items.values()] };
+  const drives = { working: false };
+  const settings = { values: { idleOff: '0' } };
+  let time = 0;
+  const idle = new Idle({ settings, queue, drives, updater, sessions: join(dir, 'sessions'), now: () => time, every: 1e8 });
+  const request = join(dir, 'request-restart');
+  const after = async (minutes) => { time += minutes * 60000; await idle.check(); return existsSync(request); };
+  assert.equal(await after(1000), false); // off unless chosen
+  settings.values.idleOff = '60';
+  idle.used();
+  assert.equal(await after(54), false);
+  assert.equal(idle.state().left, null);
+  assert.equal(await after(2), false);
+  assert.equal(idle.state().left, 240);
+  idle.used();
+  assert.equal(idle.state().left, null);
+
+  // Each of these keeps it on, and it waits the whole time again afterwards.
+  const item = (i) => [() => queue.items.set('a', i), () => queue.items.clear()];
+  for (const [start, stop] of [
+    [() => { drives.working = true; }, () => { drives.working = false; }],
+    [() => queue.receiving.add('a'), () => queue.receiving.clear()],
+    [() => { queue.working = true; }, () => { queue.working = null; }],
+    [() => { idle.playing = 1; }, () => { idle.playing = 0; }],
+    item({ status: 'queued' }), item({ status: 'review', rip: 'waiting' }),
+    [() => { queue.items.set('a', { status: 'review', rip: 'done' }); queue.groups.set('g', { disc: true, auto: true, match: {} }); }, () => { queue.items.clear(); queue.groups.clear(); }],
+    [() => mkdirSync(join(dir, 'active')), () => spawnSync('rm', ['-r', join(dir, 'active')])],
+    [() => writeFileSync(join(dir, 'sessions/4'), ''), () => spawnSync('rm', [join(dir, 'sessions/4')])],
+  ]) {
+    start();
+    assert.equal(await after(100), false, String(start));
+    stop();
+    assert.equal(await after(59), false, String(stop));
+  }
+  queue.items.set('a', { status: 'review', rip: 'done' }); // waits for the user
+  queue.items.set('b', { status: 'conflict' });
+  assert.equal(await after(2), true);
+  assert.equal(readFileSync(request, 'utf8'), 'poweroff');
+  assert.equal(idle.state().off, true);
+  await updater.request('restart');
+  assert.equal(readFileSync(request, 'utf8'), 'restart');
+  idle.close();
 });

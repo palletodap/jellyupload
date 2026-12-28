@@ -103,12 +103,14 @@ UNIT
   # The Update button: the app may only leave a request; this fixed script does the work as root.
   cat > /usr/local/sbin/jellyupload-update.new <<'SCRIPT'
 #!/bin/bash
-# Started by jellyupload-update.path when the web UI asks for an update or a restart.
+# Started by jellyupload-update.path when the web UI asks for an update, a restart or to turn off.
 main() {
   local data=/var/lib/jellyupload results=/var/lib/jellyupload-update debian=ok
   if [ -e "$data/request-restart" ]; then
+    local what
+    what=$(cat "$data/request-restart")
     rm -f "$data/request-restart" "$data/request-update"
-    systemctl reboot
+    if [ "$what" = poweroff ]; then systemctl poweroff; else systemctl reboot; fi
     return
   fi
   mkdir -p -m 755 "$results"

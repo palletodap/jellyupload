@@ -6,6 +6,7 @@ import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execFile, spawn } from 'node:child_process';
+import { Idle } from './idle.js';
 import { Updater } from './update.js';
 import { systemInfo } from './system.js';
 import { Settings } from './settings.js';
@@ -20,6 +21,9 @@ const HEADERS = {
   'content-security-policy': "default-src 'self'; img-src 'self' https://image.tmdb.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-cache',
 };
+
+// What an open page asks for by itself. It does not count as using the machine.
+const WATCHING = ['GET state', 'GET system', 'GET drives', 'GET update', 'GET items/:id/preview'];
 
 async function json(req) {
   let text = '';
@@ -36,6 +40,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
     : queue.receiving.size ? 'Wait until the files from your browser have been received' : null) });
+  const idle = new Idle({ settings, queue, drives, updater });
 
   async function withTarget(draft, work) {
     const target = createTarget(draft);
@@ -74,7 +79,8 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'inherit'] });
     child.on('error', () => { if (!res.headersSent) res.statusCode = 501; res.end(); });
     child.on('spawn', () => { res.setHeader('content-type', 'video/mp4'); child.stdout.pipe(res); });
-    res.on('close', () => child.kill('SIGKILL'));
+    idle.playing++;
+    res.on('close', () => { idle.playing--; idle.used(); child.kill('SIGKILL'); });
     return res;
   }
 
@@ -136,9 +142,10 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     }
     if (!authed(req)) throw new HttpError(401, 'Log in first');
 
+    if (!WATCHING.includes(route)) idle.used();
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
-      case 'GET state': return { ...queue.state(), drives: drives.state() };
+      case 'GET state': return { ...queue.state(), drives: drives.state(), power: idle.state() };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
@@ -164,6 +171,8 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');
       case 'POST restart': return updater.request('restart');
+      case 'POST poweroff': return idle.turnOff();
+      case 'POST awake': return; // asking is enough
       case 'GET drives': return drives.list();
       case 'POST drives/:id/rescan': return drives.get(id).rescan();
       case 'POST drives/:id/eject': return drives.get(id).eject();
@@ -218,7 +227,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     }
   });
   server.requestTimeout = 0; // large chunks over slow wifi
-  return { server, queue, settings, drives };
+  return { server, queue, settings, drives, idle };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -128,11 +128,7 @@ If the page does not open, [connect with SSH](#connect-with-ssh) and run this in
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
 ```
 
-**Turn the machine off** properly:
-
-```bash
-sudo poweroff
-```
+**Turn the machine off** properly: open **Settings**, **System** and press **Shut down**. With **Turn off when idle** it does so by itself when it has not been used for the time you choose, but never during a rip or an upload. Press the power button on the machine to turn it on again.
 
 **Keep the same address:** your router can give the machine a new address some day. Look for *DHCP reservation* or *static lease* in the router's settings to give it a fixed one.
 

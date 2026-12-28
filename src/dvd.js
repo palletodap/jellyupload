@@ -262,6 +262,7 @@ export class Drives {
     }
   }
   get ripping() { return [...this.all.values()].some((d) => d.state.status === 'ripping'); }
+  get working() { return [...this.all.values()].some((d) => ['scanning', 'ripping'].includes(d.state.status) || d.readingMenu || d.starting); }
   state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, ...d.state })); }
   async list() {
     return Promise.all((await findDrives(this.options.hardware)).map(async (d) => {

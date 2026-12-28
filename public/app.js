@@ -639,7 +639,19 @@ function renderDrives() {
   $('sources').classList.toggle('many', state.drives.length > 1);
 }
 let lastTransfers = '';
+const OFF = 'The machine has been turned off. Press its power button to use it again.';
+function renderPower({ off, left }) {
+  const show = !off && left !== null;
+  if (show && $('power').hidden) $('power').replaceChildren(h('span', {}), h('button', { onclick: () => act(() => api('POST', 'awake')) }, 'Keep it on'));
+  $('power').hidden = !show;
+  if (show) {
+    const text = left > 60 ? `Nothing is going on, so the machine turns off in ${Math.ceil(left / 60)} minutes.` : 'Nothing is going on, so the machine turns off in less than a minute.';
+    if ($('power').firstChild.textContent !== text) $('power').firstChild.textContent = text;
+  }
+  if (off) notice(OFF, { sticky: true });
+}
 function render() {
+  renderPower(state.power);
   renderDrives();
   const waiting = state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
   for (const [id, { el }] of cards) if (!waiting.some((g) => g.id === id)) { el.remove(); cards.delete(id); }
@@ -668,7 +680,7 @@ async function poll() {
     if (offline) { offline = false; notice(); }
     render();
   } catch (e) {
-    if (!e.status) { offline = true; notice('No connection to JellyUpload. Retrying ...', { sticky: true }); }
+    if (!e.status) { offline = true; notice(state?.power.off ? OFF : 'No connection to JellyUpload. Retrying ...', { sticky: true }); }
   }
 }
 setInterval(poll, 1000);
@@ -907,10 +919,21 @@ async function showSettings() {
       row('New', h('input', { type: 'password', id: 'pw-new', name: 'password', required: true, minLength: 8, placeholder: 'At least 8 characters', autocomplete: 'new-password' }))),
     h('div', { className: 'end' }, h('button', { className: 'primary' }, 'Change password'))));
 
+  const idle = h('select', { id: 'idle-off', onchange: async () => {
+    try { await api('PUT', 'settings', { idleOff: idle.value }); v.idleOff = idle.value; notice('Settings saved'); } catch (e) { idle.value = v.idleOff; notice(e.message); }
+  } }, Object.entries({ 0: 'Never', 30: 'After 30 minutes', 60: 'After 1 hour', 120: 'After 2 hours', 240: 'After 4 hours' }).map(([value, text]) => h('option', { value }, text)));
+  idle.value = v.idleOff;
+  const turnOff = async () => {
+    if (!confirm('Turn the machine off now? The queue is kept, and uploads continue when you turn it on again with its power button.')) return;
+    try { await api('POST', 'poweroff'); $('nav-queue').click(); } catch (e) { notice(e.message); }
+  };
   const updates = h('div', { id: 'update' });
   const machine = h('div', { id: 'system' });
-  const updating = pane('system', 'System', 'Disk space, information about this machine, and updates.', machine,
-    h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyUpload and the updates for Debian. Your settings and the queue are kept.'), updates);
+  const updating = pane('system', 'System', 'Disk space, information about this machine, updates and power.', machine,
+    h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyUpload and the updates for Debian. Your settings and the queue are kept.'), updates,
+    h('h3', {}, 'Power'), h('p', { className: 'soft' }, 'When the machine is off, press its power button to use it again. Everything in the queue is kept.'),
+    group(h('div', { className: 'setting' }, h('label', { htmlFor: 'idle-off' }, 'Turn off when idle', h('p', { className: 'soft' }, 'Only when nothing is being ripped or uploaded, and nobody is using JellyUpload.')), idle)),
+    h('div', { className: 'buttons' }, h('button', { type: 'button', onclick: turnOff }, 'Shut down')));
   const tabs = h('nav', { id: 'tabs', 'aria-label': 'Settings' });
   const pick = (id) => {
     tab = id;

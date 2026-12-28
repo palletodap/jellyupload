@@ -1,4 +1,4 @@
-// Updates from the web UI. The app has no rights to change the system: it leaves a request file in its data folder,
+// Updates, restarting and turning off from the web UI. The app has no rights to change the system: it leaves a request file in its data folder,
 // and systemd (jellyupload-update.path, set up by install.sh) starts a fixed script as root.
 import { promises as fs } from 'node:fs';
 import { release } from 'node:os';
@@ -32,6 +32,7 @@ export class Updater {
     const kernels = await Promise.all(names.map(async (n) => ({ name: n.slice(8), time: (await fs.stat(join(this.boot, n))).mtimeMs })));
     return kernels.length > 0 && kernels.sort((a, b) => b.time - a.time)[0].name !== this.kernel;
   }
+  running() { return Promise.any([join(this.dataDir, 'request-update'), this.active].map((f) => fs.access(f))).then(() => true, () => false); }
   async state(force) {
     const supported = await fs.access(this.unit).then(() => true, () => false);
     const version = await text(join(this.app, 'VERSION'));
@@ -46,9 +47,13 @@ export class Updater {
     };
   }
   async request(what) {
-    if (!(await fs.access(this.unit).then(() => true, () => false))) throw Object.assign(new Error('This installation cannot update itself. Run the install line from the README'), { status: 409 });
+    if (!(await fs.access(this.unit).then(() => true, () => false))) throw Object.assign(new Error('This installation cannot do that yet. Run the install line from the README'), { status: 409 });
     const reason = this.busy();
     if (reason) throw Object.assign(new Error(reason), { status: 409 });
-    await fs.writeFile(join(this.dataDir, `request-${what}`), '');
+    if (what === 'poweroff' && await this.running()) throw Object.assign(new Error('Wait until the update has finished'), { status: 409 });
+    // systemd acts as soon as the file is there, so it must be complete from the start.
+    const file = join(this.dataDir, 'request.tmp');
+    await fs.writeFile(file, what);
+    await fs.rename(file, join(this.dataDir, `request-${what === 'poweroff' ? 'restart' : what}`));
   }
 }

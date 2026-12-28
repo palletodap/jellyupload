@@ -61,6 +61,8 @@ Open the address shown at the end and **choose a password right away**: the firs
 
 JellyUpload starts by itself after a reboot. **Settings, System** shows the disk space, how the machine is doing, and whether there is a new version. **Update now** also updates Debian; settings and queue are kept.
 
+**Saving power:** under **Settings, System** you can press **Shut down**, or let the machine turn itself off when it has not been used for a while. It never does that during a rip or an upload, or while someone is logged in over SSH, and the page warns five minutes before. Titles waiting for you are kept. Press the power button on the machine to use it again.
+
 The line also installs [MakeMKV](https://www.makemkv.com) for DVDs and accepts its license. To leave it out, use `sudo MAKEMKV=no bash`.
 
 ## DVDs

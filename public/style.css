@@ -141,3 +141,6 @@ video::-webkit-media-controls-timeline,video::-webkit-media-controls-current-tim
 .tracks{border-width:1px 0 0;margin:0;gap:8px}.tracks legend{float:left;padding:0;margin-right:6px}.numbering .chip{border:1px solid var(--edge);border-radius:16px;padding:5px 12px 5px 9px;gap:7px;font-size:14px;cursor:pointer}.chip input{width:auto;margin:0}.chip:not(:has(:checked)){color:var(--soft)}
 /* No blinking cursor in plain text when the browser has caret browsing (F7) turned on. */
 html{caret-color:transparent}input,textarea,select{caret-color:auto}
+
+#update+h3{margin-top:28px}
+#power{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:12px 20px;margin-bottom:14px}#power[hidden]{display:none}
