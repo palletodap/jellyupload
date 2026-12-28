@@ -2,7 +2,7 @@
 
 What JellyUpload can do, one thing at a time. Not installed yet? Start with the [installation guide](install.md).
 
-**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [The machine](#the-machine)
+**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Full auto](#full-auto) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [The machine](#the-machine)
 
 ## Adding files
 
@@ -71,6 +71,24 @@ Connect two or three cheap USB drives, and each rips on its own while you change
 - To use only one of them, pick it under **Settings, DVD**.
 
 If a disc fails in one drive, try it in the other. Drives differ in what they can read.
+
+## Full auto
+
+For the days when you just want to feed the drives and look through it all later. Turn on **Full auto** on the front page. A window explains it with pictures, and nothing starts before you press **Yes, start**.
+
+![The window that explains full auto](auto.png)
+
+1. **Insert a disc.** It is read and ripped: the movie itself, or all the episodes. When it comes out, insert the next one.
+2. **Errors are tried again.** If a title still cannot be read, or the drive gets stuck on it, the rest is ripped and the disc comes out. The drive's box turns red, so you can put the disc aside.
+3. **Try these discs again** lists every disc that had problems, and which episodes are missing. Clean the disc and insert it again, in any drive. Only what is missing is ripped, and it joins the others.
+4. **Discs you already have are skipped**: movies that are on your server, and discs that have been ripped before. To rip one of them anyway, turn off full auto first.
+5. **In the evening** you check titles and episode numbers under **Ready for review**, and press **Upload**.
+
+**Upload movies by itself** is a choice of its own in the same window. A movie is then uploaded only when the title is certain, the length fits TMDB, audio and subtitles follow your languages, there were no errors, and it is not on the server. Otherwise it waits for you and says why. Shows always wait for you, as a disc does not say which episodes it holds.
+
+**Your languages** are shown in the window, because tracks you have chosen to remove cannot be brought back without ripping again. If you change them later, movies wait until you have accepted the new choice.
+
+**Disk space:** the front page shows about how many DVDs there is room for. When it is full, the drives wait until something has been uploaded or deleted.
 
 ## Uploads
 

@@ -58,7 +58,7 @@ export class Tmdb {
   async details(type, id) {
     const r = await this.get(`/${type}/${Number(id)}`, { append_to_response: 'external_ids' });
     if (!r) throw new Error('The title does not exist on TMDB');
-    return { ...this.toMatch(r, type), imdb: r.external_ids?.imdb_id || r.imdb_id || null };
+    return { ...this.toMatch(r, type), imdb: r.external_ids?.imdb_id || r.imdb_id || null, minutes: r.runtime || null };
   }
 
   async guess({ type, title, year }) {

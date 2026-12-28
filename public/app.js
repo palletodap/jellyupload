@@ -17,6 +17,8 @@ const ICONS = {
   play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7', forward: 'M9 5l7 7-7 7',
   back10: 'M8.2 5A8.5 8.5 0 1 1 4 9.6M8.8 1.8 7.6 5.3l3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z', ahead10: 'M15.8 5A8.5 8.5 0 1 0 20 9.6M15.2 1.8l1.2 3.5-3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z',
   pause: 'M8 5v14M16 5v14', start: 'M6 5v14M19 5 9 12l10 7z', end: 'M18 5v14M5 5l10 7-10 7z', ahead: 'M4 6l8 6-8 6zM12 6l8 6-8 6z',
+  eject: 'M5 14l7-9 7 9zM5 19h14', check: 'M5 12.5l5 5L19 7', warn: 'M12 4 2.5 20h19zM12 10v4.5M12 17.3h.01', bolt: 'M13 3 5 14h6l-1 7 8-11h-6z', moon: 'M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z', sound: 'M4 9.5v5h4l5 4v-13l-5 4zM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11', text: 'M4 5h16v12h-9l-5 4v-4H4zM8 9.5h8M8 13h5',
+  scratched: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM3.5 3.5l17 17', wipe: 'M4 14c3-6 6 2 9-4s5-3 7-5M4 20c3-6 6 2 9-4s5-3 7-5', loop: 'M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5',
   system: 'M3 4h18v12H3zM8 20h8M12 16v4', update: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
 };
 function icon(name) {
@@ -658,6 +660,7 @@ function renderCard(group, force) {
         group.existing && group.type === 'movie' && !items.some((i) => i.there) && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
         !state.ready ? h('p', { className: 'pill' }, 'Set up the connection and libraries under Settings first')
           : !state.libraries.some((l) => l.type === group.type) && h('p', { className: 'pill' }, `Add a library for ${group.type === 'tv' ? 'shows' : 'movies'} under Settings first`),
+        group.waits?.length > 0 && h('p', { className: 'pill' }, `Waiting for you. ${group.waits.join('. ')}`),
         group.error && h('p', { className: 'bad' }, group.error)),
       h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Change title' : 'Find title'),
       foldButton(group, m?.title ?? (group.title || 'this title'))),
@@ -728,20 +731,30 @@ function drivePanel(id) {
   p.el = h('section', { className: 'panel' }, h('span', { className: 'badge', icon: 'disc' }), h('div', { className: 'grow' }, p.name, p.text), h('div', { className: 'buttons' }, p.menu, p.rescan, p.eject));
   return p;
 }
+// What happened to the disc that was in the drive last, until the next one is inserted.
+function lastText(last) {
+  if (!last) return null;
+  const name = last.label || 'The disc';
+  if (last.tone === 'good') return `${name} is done. Insert the next disc`;
+  if (last.tone === 'skip') return `${name} was skipped: ${last.reason.toLowerCase()}`;
+  return `${last.count && last.count < last.total ? `${name}: ${last.count} of ${last.total} titles had errors` : `${name} could not be read`}. Put it aside for cleaning`;
+}
 function renderDrives() {
   for (const [id, p] of drivePanels) if (!state.drives.some((d) => d.id === id)) { p.el.remove(); drivePanels.delete(id); }
-  for (const { id, name, status, label, group, error, ok, open } of state.drives) {
+  for (const { id, name, status, label, group, error, ok, open, last, note } of state.drives) {
     if (!drivePanels.has(id)) { drivePanels.set(id, drivePanel(id)); $('sources').append(drivePanels.get(id).el); }
     const p = drivePanels.get(id);
     const titles = state.items.filter((i) => i.group === group && i.rip);
     const at = nowRipping(titles) + 1;
     const text = {
-      empty: 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: `${label || 'The disc'} is ready to rip`,
-      ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at} of ${titles.length}` : ''}`, finished: ok ? 'Done. Insert the next disc' : 'Some titles were not ripped', error,
+      empty: lastText(last) ?? 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: note ?? `${label || 'The disc'} is ready to rip`,
+      ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at} of ${titles.length}` : ''}`, finished: lastText(last) ?? (ok ? 'Done. Insert the next disc' : 'Some titles were not ripped'), error,
     }[status] ?? '';
     p.name.textContent = name;
     if (p.text.textContent !== text) p.text.textContent = text;
-    p.text.className = status === 'error' ? 'bad' : 'soft';
+    const shown = ['empty', 'finished'].includes(status) ? last?.tone : null;
+    p.text.className = status === 'error' || shown === 'bad' ? 'bad' : shown === 'good' ? 'good' : note ? 'warn' : 'soft';
+    p.el.classList.toggle('failed', shown === 'bad');
     const menus = state.groups.find((g) => g.id === group)?.menus;
     p.menu.hidden = !menus || !['ready', 'ripping', 'finished'].includes(status);
     p.menu.disabled = menus === 'reading';
@@ -751,6 +764,80 @@ function renderDrives() {
   }
   $('sources').classList.toggle('many', state.drives.length > 1);
 }
+// --- Full auto ---
+const native = (code) => { try { const n = new Intl.DisplayNames([code], { type: 'language' }).of(code); return n[0].toUpperCase() + n.slice(1); } catch { return langName(code); } };
+let autoLook = '';
+function renderAuto() {
+  const { auto, space } = state;
+  $('auto').hidden = !state.drives.length && !auto.rip;
+  const look = JSON.stringify([auto, space && [Math.round(space.free / 1e9), space.discs, space.total]]);
+  if (look === autoLook) return;
+  autoLook = look;
+  const paused = auto.rip && auto.upload && !auto.accepted;
+  const change = async (e) => {
+    if (e.target.checked) { e.target.checked = false; openAuto(); return; }
+    await act(() => api('PUT', 'auto', { rip: false }));
+    notice('Full auto is off. A disc that is being ripped is finished first');
+  };
+  const used = space ? 1 - space.free / space.total : 0;
+  $('auto').className = `panel${auto.rip ? ' on' : ''}`;
+  $('auto').replaceChildren(h('span', { className: 'badge', icon: 'bolt' }),
+    h('div', { className: 'grow' }, h('h2', {}, 'Full auto'),
+      h('p', { className: paused ? 'warn' : 'soft' }, !auto.rip ? 'Just insert discs. The rest happens by itself.' : paused ? 'Your language settings have changed. Movies wait until you accept them. '
+        : auto.upload ? 'On. Insert discs. Movies are uploaded when everything fits.' : 'On. Insert discs, and look through them when you like.', ' ',
+      auto.rip && h('button', { type: 'button', className: 'link inline', onclick: openAuto }, paused ? 'Look at them' : 'How it works'))),
+    space && h('div', { className: 'room' }, h('p', {}, h('strong', {}, space.discs ? `Room for about ${space.discs} DVD${space.discs === 1 ? '' : 's'}` : 'No room for more DVDs')),
+      h('div', { className: `gauge${space.discs < 1 ? ' full' : space.discs < 4 ? ' low' : ''}`, role: 'img', 'aria-label': `${bytes(space.free)} free of ${bytes(space.total)}` }, h('i', { style: `width:${(used * 100).toFixed(1)}%` })),
+      h('p', { className: 'soft' }, `${bytes(space.free)} free of ${bytes(space.total)}`)),
+    h('input', { type: 'checkbox', role: 'switch', id: 'auto-switch', checked: auto.rip, 'aria-label': 'Full auto', onchange: change }));
+}
+// Explains it with pictures and few words, and starts only when the user says so.
+function openAuto() {
+  const { auto } = state;
+  const { rules } = auto;
+  const step = (name, title, text, tone = '') => h('li', {}, h('span', { className: `big ${tone}`, icon: name }), h('strong', {}, title), h('span', { className: 'soft' }, text));
+  const langs = (list) => { const codes = list.split(',').filter(Boolean); return codes.length ? codes.flatMap((c, i) => [i > 0 && icon('forward'), h('span', { className: 'chip' }, h('b', {}, i + 1), native(c))]) : [h('span', { className: 'soft' }, 'No choice')]; };
+  const rule = (name, title, ...value) => h('div', { className: 'rule' }, h('span', { icon: name }), h('span', { className: 'what' }, title), h('span', { className: 'langs' }, ...value));
+  const needs = h('ul', { className: 'needs' }, ['Right title', 'Right length', 'Your languages', 'No errors', 'Not on the server'].map((t) => h('li', {}, icon('check'), t)));
+  const upload = h('input', { type: 'checkbox', role: 'switch', id: 'auto-upload', checked: auto.upload, onchange: () => { more.hidden = !upload.checked; } });
+  const more = h('div', { hidden: !auto.upload }, needs, h('p', { className: 'soft' }, 'If just one is missing, the movie waits for you. Shows always wait for you.'));
+  openDialog('Full auto',
+    h('ol', { className: 'story' },
+      step('disc', 'Insert a DVD', 'In any drive'), step('bolt', 'It rips', 'By itself', 'blue'), step('eject', 'It comes out', 'Insert the next one'), step('moon', 'In the evening', 'Check and upload', 'dark')),
+    h('ul', { className: 'cases' },
+      h('li', {}, h('span', { className: 'big red', icon: 'scratched' }), h('div', {}, h('strong', {}, 'Cannot read the disc?'), h('p', { className: 'soft' }, 'It tries again. Then the disc comes out, and you see it in a list. Clean it and insert it again.'))),
+      h('li', {}, h('span', { className: 'big green', icon: 'check' }), h('div', {}, h('strong', {}, 'Already have it?'), h('p', { className: 'soft' }, 'The disc is skipped.')))),
+    h('section', { className: 'choices' }, h('div', { className: 'heading' }, h('h3', {}, 'Your languages'), h('button', { type: 'button', className: 'link', onclick: () => { closeDialog(); tab = 'dvd'; $('nav-settings').click(); } }, 'Change')),
+      rule('sound', 'Audio', langs(rules.audioLangs)), rule('text', 'Subtitles', langs(rules.subLangs)),
+      rule(rules.otherLangs === 'keep' ? 'check' : 'trash', 'Other languages', rules.otherLangs === 'keep' ? 'Kept' : 'Removed'),
+      rule('play', 'Subtitles turned on', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }[rules.subsOn])),
+    h('section', { className: 'choices' }, h('label', { className: 'toggle' }, h('span', { className: 'big blue', icon: 'upload' }), h('span', { className: 'grow' }, h('strong', {}, 'Upload movies by itself'), h('span', { className: 'soft block' }, 'Only when all of this fits')), upload), more),
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, icon('close'), 'Cancel'),
+      h('button', { type: 'button', className: 'primary', id: 'auto-go', onclick: () => act(async () => { await api('PUT', 'auto', { rip: true, upload: upload.checked, rules }); closeDialog(); }) }, icon('check'), auto.rip ? 'Yes, save' : 'Yes, start')));
+}
+// Discs to clean and insert again, and those that were skipped.
+let againLook = '';
+function renderAgain() {
+  const look = JSON.stringify(state.discs);
+  if (look === againLook) return;
+  againLook = look;
+  $('again-section').hidden = !state.discs.length;
+  const bad = state.discs.filter((d) => d.state !== 'skipped');
+  $('again-section').querySelector('h2').textContent = bad.length ? `Try ${bad.length === 1 ? 'this disc' : `these ${bad.length} discs`} again` : 'Skipped discs';
+  const row = (d) => {
+    const skipped = d.state === 'skipped';
+    const which = d.missing.map((m) => (m.episode ? `S${String(m.season).padStart(2, '0')}E${String(m.episode).padStart(2, '0')}` : `title ${m.title + 1}`)).join(', ');
+    const what = skipped ? `Skipped: ${d.reason.toLowerCase()}` : !d.missing.length ? 'The disc could not be read' : `${d.missing.length} of ${d.total} ${d.total === 1 ? 'title' : 'titles'} missing or damaged: ${which}`;
+    const when = new Date(d.time).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return h('li', { className: 'disc' }, h('span', { className: `big ${skipped ? 'green' : 'red'}`, icon: skipped ? 'check' : 'scratched' }),
+      h('div', { className: 'grow' }, h('p', { className: 'name' }, d.title ? `${d.title} · ${d.label}` : d.label || 'Disc without a name'), h('p', { className: skipped ? 'soft' : 'warn' }, what),
+        h('p', { className: 'soft' }, [d.drive, when, !skipped && d.missing.length > 0 && d.reason].filter(Boolean).join(' · ')),
+        !skipped && h('p', { className: 'soft' }, d.missing.length ? 'Clean the disc and insert it again. Only what is missing is ripped.' : 'Clean the disc and insert it again, or try another drive.')),
+      h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Remove from the list', 'aria-label': `Remove ${d.label || 'the disc'} from the list`, onclick: () => act(() => api('DELETE', `discs/${d.id}`)) }));
+  };
+  $('again').replaceChildren(...bad.map(row), ...state.discs.filter((d) => d.state === 'skipped').map(row));
+}
+
 let lastTransfers = '';
 const OFF = 'The machine has been turned off. Press its power button to use it again.';
 function renderPower({ off, left }) {
@@ -766,6 +853,8 @@ function renderPower({ off, left }) {
 function render() {
   renderPower(state.power);
   renderDrives();
+  renderAuto();
+  renderAgain();
   const waiting = waitingGroups();
   for (const [id, { el }] of cards) if (!waiting.some((g) => g.id === id)) { el.remove(); cards.delete(id); }
   for (const g of waiting) renderCard(g);

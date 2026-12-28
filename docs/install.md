@@ -78,7 +78,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
 
 Start with a movie; it is easier than a TV show.
 
-1. Go to **Upload** and insert the disc. After a little while it appears under **Ready for review**. The drive goes quiet when everything has been read, and starts again when you rip.
+1. Go to **Rip & Upload** and insert the disc. After a little while it appears under **Ready for review**. The drive goes quiet when everything has been read, and starts again when you rip.
 2. Check the title. If it is wrong, press **Change title** and search.
 3. If something on the disc is already on your server, it says so. Press **Skip it** to leave it out, or rip it anyway.
 4. Untick the audio and subtitles you do not want to keep. What is ticked from the start follows your languages under **Settings, DVD**.
@@ -88,6 +88,8 @@ Start with a movie; it is easier than a TV show.
 **TV shows:** check the season and the first episode, and press **Number all**. **Show disc menu** shows the menu of the disc and which title each button plays, which often tells which episode is which. Let the menu play for a moment if the names are not there at once. Leave **Upload when ripped** off the first time, as it sends each episode as soon as it is ripped. When an episode has been ripped, press its play button to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
 
 **Extra material:** tick the title and choose its **Type**. *Special* is for the ones TMDB knows. The others, such as *Behind the scenes*, only need a name, and Jellyfin shows them on the page of the movie or show. Clips under 10 minutes appear when you press **Show short titles**.
+
+**Many discs?** When you have tried a few, turn on **Full auto**. Then you only insert discs, and look through them later.
 
 The [user guide](guide.md) explains everything else.
 

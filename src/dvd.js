@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { cellsOf, jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { Speed } from './speed.js';
+import { discPrint, lengthFits, mayUpload, whyWait } from './auto.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
 const WASTE = 300e6; // ripping this much for nothing takes about as long as opening the disc again
@@ -181,7 +182,7 @@ export class MakeMkv {
         }
       });
       let stopped = null; // the drive is not free until the program has ended
-      child.on('error', (e) => { if (e.name === 'AbortError') { stopped = e; setTimeout(() => reject(e), 10000).unref(); } else reject(e.code === 'ENOENT' ? new Error('MakeMKV is not installed. Run the install line from the README again') : e); });
+      child.on('error', (e) => { if (e.name === 'AbortError') { stopped = e; setTimeout(() => reject(e), 10000).unref(); } else reject(e.code === 'ENOENT' ? Object.assign(new Error('MakeMKV is not installed. Run the install line from the README again'), { fatal: true }) : e); });
       child.on('close', (code) => { if (stopped) reject(stopped); else resolve({ code, message }); });
     });
   }
@@ -212,6 +213,8 @@ export class MakeMkv {
       found.set(index, title);
     } });
     if (!found.size) console.log(`MakeMKV could not read ${source}:\n  ${said.slice(-20).join('\n  ')}`);
+    // Not the fault of the disc.
+    if (!found.size && said.some((m) => /too old|has expired|(key|registration).*(invalid|expired)/i.test(m ?? ''))) throw Object.assign(new Error('MakeMKV needs a new key or a new version. See Settings, DVD'), { fatal: true });
     if (!found.size) throw new Error(message ? `MakeMKV: ${message}` : 'No movies found on the disc');
     const all = [...found.values()].sort((a, b) => a.index - b.index);
     if (added.length === all.length && all.every((t, i) => t.seconds === added[i].seconds)) for (const [i, t] of all.entries()) t.part = added[i].part;
@@ -306,7 +309,7 @@ export class Drives {
   async poll() {
     this.looking ??= this.look().catch((e) => console.log(`Could not look for drives: ${e.message}`)).finally(() => { this.looking = null; });
     await this.looking;
-    await Promise.all([...this.all.values()].map((d) => d.poll()));
+    await Promise.all([...this.all.values()].map(async (d) => { await d.poll(); await d.step().catch((e) => console.log(`${d.name}: ${e.message}`)); }));
   }
   async look() {
     const found = await this.candidates();
@@ -323,7 +326,7 @@ export class Drives {
   }
   get ripping() { return [...this.all.values()].some((d) => d.state.status === 'ripping'); }
   get working() { return [...this.all.values()].some((d) => ['scanning', 'ripping'].includes(d.state.status) || d.readingMenu || d.starting); }
-  state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, speed: d.speed?.value() ?? null, ...d.state })); }
+  state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, speed: d.speed?.value() ?? null, last: d.last ?? null, ...d.state })); }
   async list() {
     return Promise.all((await findDrives(this.options.hardware)).map(async (d) => {
       const used = this.all.get(d.device);
@@ -362,8 +365,8 @@ export class Drives {
 }
 
 class Drive {
-  constructor({ dataDir, settings, queue, command, hardware, motor, trayState, patience = 300000, watchMs = 3000, device }) {
-    Object.assign(this, { settings, queue, hardware, motor, trayState, patience, watchMs, device, id: basename(device), resting: false, mark: null, group: null, titles: [], sorting: new Map(), sorted: Promise.resolve() });
+  constructor({ dataDir, settings, queue, command, hardware, motor, trayState, patience = 300000, watchMs = 3000, stall = { ms: 600000, bytes: 100e6, open: 900000 }, device }) {
+    Object.assign(this, { settings, queue, hardware, motor, trayState, patience, watchMs, stall, device, id: basename(device), resting: false, mark: null, group: null, titles: [], sorting: new Map(), sorted: Promise.resolve() });
     this.makemkv = new MakeMkv({ dataDir: join(dataDir, 'drives', this.id), command }); // MakeMKV keeps files of its own, which two rips should not share
     this.state = { status: 'none' };
   }
@@ -373,7 +376,7 @@ class Drive {
 
   poll() {
     if (this.busy || this.closed) return this.busy;
-    const busy = this.busy = this.check().catch((e) => this.set('error', { error: e.message })).finally(() => { if (this.busy === busy) this.busy = null; });
+    const busy = this.busy = this.check().catch((e) => this.set('error', { error: e.message, fatal: e.fatal, quiet: e.quiet })).finally(() => { if (this.busy === busy) this.busy = null; });
     return this.busy;
   }
   // The motor is stopped when everything has been read, and started again before the disc is used.
@@ -403,6 +406,8 @@ class Drive {
     if (label === null || label === undefined) {
       this.dropDisc();
       this.label = null;
+      this.tries = 0;
+      this.handled = false;
       if (label === undefined) return this.set('none');
       return this.set('empty', { open: await this.trayState(this.device) === 'open' });
     }
@@ -416,21 +421,23 @@ class Drive {
   async scan() {
     this.menuAbort?.abort();
     await this.reading;
+    this.last = null;
     this.set('scanning');
     this.abort = new AbortController();
     const { abort } = this;
     const { signal } = abort;
     const stop = (reason) => { this.stopReason ??= reason; abort.abort(); };
     this.stopReason = null;
-    const stopped = () => { if (signal.aborted) throw new Error(this.stopReason ?? 'Reading was stopped'); };
+    let gone = 0;
+    const stopped = () => { if (signal.aborted) throw Object.assign(new Error(this.stopReason ?? 'Reading was stopped'), { quiet: !this.stopReason || gone >= 2 }); };
     if (this.ejecting) abort.abort();
     stopped();
     // MakeMKV can go on for a long time after the disc has been taken out, or say nothing at all.
-    let heard = performance.now();
-    let gone = 0;
+    const began = performance.now();
+    let heard = began;
     let asking = false;
     const watch = setInterval(async () => {
-      if (performance.now() - heard > this.patience) stop('The disc could not be read in time. It may be dirty or scratched. Clean it and press Read again');
+      if (performance.now() - heard > this.patience || (this.auto && performance.now() - began > this.patience * 4)) stop('The disc could not be read in time. It may be dirty or scratched. Clean it and press Read again');
       if (asking || signal.aborted) return;
       asking = true;
       gone = await this.trayState(this.device) ? gone + 1 : 0;
@@ -449,9 +456,13 @@ class Drive {
     } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
     stopped();
     this.titles = titles;
+    this.print = discPrint(this.label, titles);
+    this.queue.discs.drop((d) => !d.print && d.label && d.label === this.label); // it can be read now
+    const known = this.queue.discs.find(this.print);
+    const again = ['partial', 'failed'].includes(known?.state) && known.missing.length ? known : null;
     const parsed = parseLabel(this.label || name);
     this.label ||= '';
-    const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles });
+    const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles, print: this.print, again });
     this.group = group.id;
     this.reading = this.readMenu(group, titles);
     this.set('ready');
@@ -492,6 +503,7 @@ class Drive {
   }
   async rescan() {
     await this.idle();
+    this.handled = false;
     this.dropDisc();
     this.label = null;
     this.mark = null;
@@ -528,15 +540,120 @@ class Drive {
     this.set('ripping');
     await this.wake();
     await this.reading;
-    let alone = false;
+    const group = this.queue.groups.get(items[0].group);
+    const before = this.queue.discs.find(this.print);
+    const plan = (i) => ({ title: i.title, season: i.season, episode: i.episode, episodeEnd: i.episodeEnd, extra: i.extra, extraName: i.extraName });
+    const total = before?.missing.length ? before.total : items.length;
+    const others = (before?.missing ?? []).filter((m) => !items.some((i) => i.title === m.title));
+    const about = (more) => ({ print: this.print, label: this.label, title: group.match?.title ?? null, match: group.certain ? group.match : null, group: group.id, drive: this.name, total, ...more });
+    this.queue.discs.put(about({ state: 'ripping', missing: [...others, ...items.map(plan)] }));
+    const guard = group.self ? this.guard() : null;
+    await this.ripAll(items);
+    if (group.self && !this.closed) {
+      // Many errors are gone the second time.
+      const failed = items.filter((i) => i.rip === 'failed' && !i.stalled && i.error !== 'Cancelled');
+      for (const i of failed) Object.assign(i, { rip: 'waiting', error: null, ripped: 0 });
+      if (failed.length) await this.ripAll(items, true);
+    }
+    clearInterval(guard);
+    if (this.closed) return; // the disc is taken up again after the restart
+    await this.settle(items, group);
+    const bad = items.filter((i) => i.rip === 'failed' || (i.rip === 'done' && i.readError));
+    const missing = [...others, ...bad.map(plan)];
+    const removed = items.some((i) => i.rip === 'removed');
+    const saved = items.filter((i) => i.rip === 'done').length;
+    if (missing.length) {
+      const failed = items.filter((i) => i.rip === 'failed');
+      this.queue.discs.put(about({ state: saved ? 'partial' : 'failed', missing, reason: failed[0]?.error ?? 'The drive had trouble reading the disc' }));
+    } else if (group.self && !removed) this.queue.discs.put(about({ state: 'ok' }));
+    else this.queue.discs.drop((d) => d.print === this.print);
+    this.last = bad.length ? { tone: 'bad', label: this.label, count: bad.length, total: items.length } : removed ? null : { tone: 'good', label: this.label };
+    if (group.self && !removed) await this.maySend(items, group);
+    if (saved === items.length || (group.self && !removed)) await this.openTray();
+    this.set('finished', { ok: saved === items.length });
+  }
+  // A title that was ripped again without errors replaces the one with errors; otherwise the first one is kept.
+  async settle(items, group) {
+    for (const i of items) {
+      const old = this.queue.itemsOf(group, 'review').find((o) => o !== i && o.title === i.title && o.rip === 'done' && o.readError);
+      if (old && i.rip === 'done') await this.queue.remove(i.readError ? i.id : old.id);
+    }
+  }
+  // Uploads a movie when everything about it fits what the user has accepted. Otherwise it says why not.
+  async maySend(items, group) {
+    if (!mayUpload(this.settings.values)) return;
+    await this.queue.refresh(group);
+    const waits = whyWait(group, this.queue.itemsOf(group, 'review'), this.settings.values);
+    Object.assign(group, waits.length ? { waits } : { auto: true });
+    this.queue.save();
+  }
+  // A scratched disc can keep a drive busy for days. Gives up on a title when almost nothing has been read for a while.
+  guard() {
+    let mark = null;
+    const { ms, bytes, open } = this.stall;
+    const timer = setInterval(() => {
+      const item = this.current;
+      if (!item) { mark = null; return; }
+      const read = item.phase ? 0 : item.ripped * item.size;
+      if (mark?.item !== item || mark.phase !== item.phase || read - mark.read >= bytes) { mark = { item, phase: item.phase, read, at: performance.now() }; return; }
+      if (performance.now() - mark.at < (item.phase ? open : ms)) return;
+      item.stalled = true;
+      this.fail(item, 'The drive got stuck on this title');
+      this.abort.abort();
+      mark = null;
+    }, Math.min(5000, ms / 4));
+    return timer;
+  }
+  get auto() { return this.settings.values.autoRip === 'on'; }
+  // Full auto: takes care of the disc in the drive when it can.
+  async step() {
+    if (!this.auto || this.closed || this.busy || this.starting || this.ejecting || this.handled || this.stepping) return;
+    const { status, error, fatal, quiet } = this.state;
+    if (!(status === 'ready' || (status === 'error' && !fatal && !quiet && this.label !== null))) return;
+    this.stepping = true;
+    try {
+      if (status === 'error') {
+        this.tries = (this.tries ?? 0) + 1;
+        if (this.tries < 2) return await this.rescan();
+        this.queue.discs.put({ print: null, label: this.label, drive: this.name, state: 'failed', reason: error });
+        return await this.letGo({ tone: 'bad', label: this.label });
+      }
+      const group = this.queue.groups.get(this.group);
+      // The title and what is on the server come first.
+      if (!group || group.searching || (group.match && !group.nextCheck && !group.error) || this.nextStart > performance.now()) return;
+      const chosen = this.queue.itemsOf(group).filter((i) => i.rip === 'pending' && i.selected);
+      const known = this.queue.discs.find(this.print);
+      const skip = (reason) => {
+        if (known?.state !== 'ok') this.queue.discs.put({ print: this.print, label: this.label, title: group.match?.title ?? null, drive: this.name, state: 'skipped', reason });
+        return this.letGo({ tone: 'skip', label: this.label, reason });
+      };
+      if (known?.state === 'ok') return await skip('Already ripped');
+      if (!chosen.length) return await skip('No titles to rip');
+      if (!known?.missing.length && this.surelyThere(group, chosen)) return await skip('Already on the server');
+      try { await this.start(group.id, { auto: false, self: true }); } catch (e) {
+        this.nextStart = performance.now() + 10000;
+        if (this.state.status === 'ready') this.set('ready', { note: e.status === 507 ? 'Waiting for disk space. Upload or delete something' : e.message });
+      }
+    } finally { this.stepping = false; }
+  }
+  // Only when there is no doubt. A bonus disc also has the title of the movie, and only the first disc of a season tells its episodes.
+  surelyThere(group, chosen) {
+    if (!group.certain || !chosen.every((i) => i.there)) return false;
+    return group.type === 'movie' ? chosen.length === 1 && lengthFits(chosen[0].seconds, group.match.minutes) : group.disc.number === 1 && group.disc.season !== null;
+  }
+  async letGo(last) {
+    this.handled = true;
+    this.last = last;
+    this.menuAbort?.abort();
+    await this.reading;
+    await this.openTray();
+  }
+  async ripAll(items, alone = false) {
     for (let left; (left = items.filter((i) => i.rip === 'waiting')).length && !this.closed;) {
       if (alone || !this.together(left)) await this.ripOne(left[0]);
       else alone = !(await this.ripTogether(left));
     }
     await this.sorted;
-    const saved = items.filter((i) => i.rip === 'done').length;
-    if (saved === items.length) await this.openTray();
-    this.set('finished', { ok: saved === items.length });
   }
   // Titles are saved in the order of the disc, also those nobody asked for. That is only worth it when they are small.
   together(wanted) {
@@ -559,7 +676,7 @@ class Drive {
     this.speed ??= new Speed(item.ripped * item.size);
     this.speed.add(item.ripped * item.size);
   }
-  fail(item, message) { if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', phase: null, error: message }); }
+  fail(item, message) { if (!['removed', 'failed'].includes(item.rip)) Object.assign(item, { rip: 'failed', phase: null, error: message }); }
   async ripOne(item) {
     this.begin(item);
     this.abort = new AbortController();
@@ -642,6 +759,7 @@ class Drive {
       try {
         abort.signal.throwIfAborted();
         await this.queue.ripDone(item, await this.sortTracks(item, file, dir, abort.signal));
+        if (!item.readError) this.queue.discs.done(this.print, item.title);
       } catch (e) { this.fail(item, e.name === 'AbortError' ? 'Cancelled' : e.message); }
       this.sorting.delete(item);
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {});

@@ -9,6 +9,7 @@ import { createApp } from '../src/server.js';
 import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, looksLikeSeries, readLabel } from '../src/dvd.js';
 import { gunzipSync } from 'node:zlib';
 import { cellsOf, readLayout } from '../src/ifo.js';
+import { whyWait, signature } from '../src/auto.js';
 import { mockTmdb } from './mock-tmdb.js';
 
 test('disc labels', () => {
@@ -535,4 +536,134 @@ test('titles are ripped from one opening of the disc', async (t) => {
   process.env.FAKE_FAIL = '1';
   assert.deepEqual(await rip([0, 1, 2]), ['rip 0', 'failed', 'rip 2']);
   assert.deepEqual(await log(), ['all']);
+});
+
+test('when a movie may be uploaded without asking', () => {
+  const v = { audioLangs: 'da,en', subLangs: 'da', subsOn: 'auto' };
+  const track = (lang, on = false) => ({ lang, on });
+  const group = { type: 'movie', certain: true, match: { minutes: 110, originalLang: 'en' } };
+  const item = { seconds: 106 * 60, tracks: { audio: [track('en', true)], subs: [track('da')] } };
+  const why = (change = {}, g = {}, rules = {}) => whyWait({ ...group, ...g }, [{ ...item, ...change }], { ...v, ...rules });
+  assert.deepEqual(why(), []);
+  assert.match(why({}, { type: 'tv' })[0], /episode numbers/);
+  assert.match(why({}, { certain: false })[0], /title is right/);
+  assert.match(why({ seconds: 60 * 60 })[0], /110 min on TMDB, but 60/);
+  assert.match(why({ readError: true })[0], /trouble/);
+  assert.match(why({ there: 'x.mkv' })[0], /already/);
+  assert.match(why({}, { unchecked: true })[0], /server/);
+  assert.match(why({ tracks: null })[0], /not sorted/);
+  assert.match(why({ tracks: { audio: [track('en', true)], subs: [track('sv')] } })[0], /No subtitles/);
+  assert.deepEqual(why({ tracks: { audio: [track('en', true)], subs: [] } }, {}, { subsOn: 'never' }), []);
+  assert.deepEqual(why({ tracks: { audio: [track('da', true)], subs: [] } }), []);
+  assert.match(why({ tracks: { audio: [track('fr', true)], subs: [track('da')] } })[0], /No audio/);
+  assert.match(why({ tracks: { audio: [track('en', true), track(null)], subs: [track('da')] } })[0], /unknown/);
+});
+
+test('full auto', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-auto-'));
+  for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
+  const tmdb = mockTmdb().listen(0, '127.0.0.1');
+  await once(tmdb, 'listening');
+  const device = join(root, 'disc');
+  const open = () => createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 1e6, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  let app = open();
+  const env = ['FAKE_FAIL', 'FAKE_READ', 'FAKE_SCAN', 'FAKE_STUCK', 'FAKE_MOVIE'];
+  t.after(async () => { for (const k of env) delete process.env[k]; tmdb.close(); tmdb.closeAllConnections(); await app.drives.close(); await app.queue.close(); await fs.rm(root, { recursive: true }); });
+  app.settings.update(app.settings.merge({ storage: 'local', libraries: [{ type: 'movie', path: join(root, 'film') }, { type: 'tv', path: join(root, 'serier') }], tmdbKey: 'k', dvdDrive: device, trickplay: 'off' }));
+  app.queue.applySettings();
+  const drive = () => [...app.drives.all.values()][0];
+  let ejected = 0;
+  // Inserts a disc and polls until it comes out, as the program does by itself.
+  const feed = async (label, polls = 400) => {
+    await fs.writeFile(device, '');
+    await app.drives.poll();
+    drive().openTray = async () => { ejected++; await fs.writeFile(device, ''); };
+    const before = ejected;
+    await fs.writeFile(device, discImage(label));
+    for (let i = 0; i < polls && ejected === before; i++) { await app.drives.poll(); await new Promise((r) => setTimeout(r, 5)); }
+    await app.drives.poll();
+    return ejected > before;
+  };
+  const items = () => [...app.queue.items.values()].map((i) => [i.title, i.rip, i.status]);
+  const discs = () => app.queue.discs.state().map((d) => [d.label, d.state, d.missing.map((m) => m.title)]);
+
+  // Off from the start: nothing happens by itself.
+  assert.equal(await feed('THE_BEAR_S2_D1', 20), false);
+  assert.equal(app.queue.items.size, 4);
+  app.settings.update(app.settings.merge({ autoRip: 'on' }));
+
+  // A title that fails is tried again, then the disc is let go and remembered.
+  process.env.FAKE_FAIL = '1';
+  assert.equal(await feed('THE_BEAR_S2_D1'), true);
+  assert.deepEqual(items(), [[0, 'done', 'review'], [1, 'failed', 'review'], [2, 'done', 'review']]);
+  assert.deepEqual(discs(), [['THE_BEAR_S2_D1', 'partial', [1]]]);
+  assert.deepEqual([drive().state.status, drive().last.tone, drive().last.count], ['empty', 'bad', 1]);
+  // After a restart it is still remembered. When cleaned, only what is missing is ripped, into the same card and with its number.
+  delete process.env.FAKE_FAIL;
+  await app.drives.close(); await app.queue.close();
+  app = open();
+  assert.equal(await feed('THE_BEAR_S2_D1'), true);
+  assert.deepEqual(items().sort(), [[0, 'done', 'review'], [1, 'done', 'review'], [2, 'done', 'review']]);
+  assert.equal(app.queue.groups.size, 1);
+  assert.deepEqual([...app.queue.items.values()].map((i) => [i.title, i.episode]).sort(), [[0, 1], [1, 2], [2, 3]]);
+  assert.deepEqual(discs(), []);
+  // The same disc by mistake: skipped.
+  assert.equal(await feed('THE_BEAR_S2_D1'), true);
+  assert.equal(app.queue.items.size, 3);
+  assert.deepEqual([drive().last.tone, drive().last.reason], ['skip', 'Already ripped']);
+  // Deleted by the user: it can be ripped again. One title has read errors, and is replaced after cleaning.
+  await app.queue.removeGroup([...app.queue.groups.keys()][0]);
+  drive().together = () => false;
+  process.env.FAKE_READ = '2';
+  assert.equal(await feed('THE_BEAR_S2_D1'), true);
+  assert.deepEqual(discs(), [['THE_BEAR_S2_D1', 'partial', [2]]]);
+  delete process.env.FAKE_READ;
+  assert.equal(await feed('THE_BEAR_S2_D1'), true);
+  assert.deepEqual([...app.queue.items.values()].map((i) => [i.title, i.rip, Boolean(i.readError)]).sort(), [[0, 'done', false], [1, 'done', false], [2, 'done', false]]);
+  assert.deepEqual(discs(), []);
+
+  // The drive gets stuck on a title: it gives up and takes the next one.
+  drive().stall = { ms: 300, bytes: 900, open: 5000 };
+  process.env.FAKE_STUCK = '1';
+  assert.equal(await feed('THE_BEAR_S2_D3'), true);
+  delete process.env.FAKE_STUCK;
+  assert.deepEqual(discs(), [['THE_BEAR_S2_D3', 'partial', [1]]]);
+  assert.match(app.queue.discs.state()[0].reason, /stuck/);
+
+  // A disc that cannot be read at all comes out after two tries. A key that has expired is not the fault of the disc.
+  process.env.FAKE_SCAN = 'bad';
+  assert.equal(await feed('SCRATCHED'), true);
+  assert.deepEqual(discs()[0], ['SCRATCHED', 'failed', []]);
+  process.env.FAKE_SCAN = 'key';
+  assert.equal(await feed('FINE', 20), false);
+  assert.match(drive().state.error, /new key/);
+  assert.equal(discs().length, 2);
+  delete process.env.FAKE_SCAN;
+
+  process.env.FAKE_MOVIE = '1';
+  // Movies: uploaded only when that has been accepted and all fits.
+  app.settings.update(app.settings.merge({ autoUpload: 'on', autoRules: signature(app.settings.values) }));
+  assert.equal(await feed('HOME_ALONE_2_LOST_IN_NEW_YORK'), true);
+  const movie = [...app.queue.groups.values()].find((g) => g.type === 'movie');
+  assert.deepEqual([movie.waits, movie.auto], [['Audio and subtitles were not sorted'], false]);
+  await app.queue.removeGroup(movie.id);
+  drive().sortTracks = async (item, file) => { item.tracks = { audio: [{ lang: 'en', on: true }], subs: [] }; return file; };
+  assert.equal(await feed('HOME_ALONE_2_LOST_IN_NEW_YORK'), true);
+  const film = join(root, 'film');
+  for (let i = 0; i < 300 && (await fs.readdir(film)).filter((n) => !n.startsWith('.')).length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 300 && ![...app.queue.items.values()].some((i) => i.status === 'done'); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal([...app.queue.items.values()].filter((i) => i.status === 'done').length, 1);
+  // It is skipped when it is on the server, even when nothing else is remembered. New language rules must be accepted first.
+  app.queue.discs.drop(() => true);
+  app.queue.listings.clear();
+  assert.equal(await feed('HOME_ALONE_2_LOST_IN_NEW_YORK'), true);
+  assert.equal(drive().last.reason, 'Already on the server');
+  app.settings.update(app.settings.merge({ subLangs: 'da' }));
+  await fs.rm(film, { recursive: true });
+  await fs.mkdir(film);
+  app.queue.discs.drop(() => true);
+  app.queue.listings.clear();
+  assert.equal(await feed('HOME_ALONE_2_LOST_IN_NEW_YORK'), true);
+  assert.equal([...app.queue.groups.values()].filter((g) => g.type === 'movie' && g.auto === false).length, 1);
+  assert.deepEqual(await fs.readdir(film), []);
 });

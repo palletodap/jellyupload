@@ -18,6 +18,7 @@ const DEFAULTS = {
   dvdDrive: 'auto', makemkvKey: '',
   audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto',
   keepDays: '0', trickplay: 'on', idleOff: '0',
+  autoRip: 'off', autoUpload: 'off', autoRules: '',
 };
 const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
 // Folders on the server, each with movies or shows. There can be as many as Jellyfin has.
@@ -60,6 +61,7 @@ export class Settings {
     if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
     for (const key of ['trickplay', 'episodeTitles']) if (next[key] !== 'off') next[key] = 'on';
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
+    for (const key of ['autoRip', 'autoUpload']) if (next[key] !== 'on') next[key] = 'off';
     if (input.libraries) next.libraries = cleanLibraries(input.libraries);
     for (const key of input.clear ?? []) if (SECRETS.includes(key)) next[key] = '';
     if (input.forgetHostKey || next.host !== this.values.host || next.port !== this.values.port) next.hostKey = '';

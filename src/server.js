@@ -6,6 +6,7 @@ import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execFile, spawn } from 'node:child_process';
+import { mayUpload, rulesOf, signature } from './auto.js';
 import { Idle } from './idle.js';
 import { Updater } from './update.js';
 import { systemInfo } from './system.js';
@@ -145,7 +146,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     if (!WATCHING.includes(route)) idle.used();
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
-      case 'GET state': return { ...queue.state(), drives: drives.state(), power: idle.state() };
+      case 'GET state': return { ...queue.state(), drives: drives.state(), power: idle.state(), auto: { rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
@@ -181,6 +182,14 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'DELETE done': return queue.clearDone();
       case 'GET settings': return settings.visible();
       case 'PUT settings': settings.update(settings.merge(await json(req))); queue.applySettings(); return settings.visible();
+      case 'PUT auto': {
+        const { rip, upload, rules } = await json(req);
+        // What is accepted must be what was shown.
+        if (rip && signature(rules ?? {}) !== signature(settings.values)) throw new HttpError(409, 'The language settings have just been changed. Look at them again');
+        settings.update(settings.merge({ autoRip: rip ? 'on' : 'off', autoUpload: rip && upload ? 'on' : 'off', ...(rip && { autoRules: signature(settings.values) }) }));
+        return;
+      }
+      case 'DELETE discs/:id': return queue.discs.drop((d) => d.id === id);
       case 'POST password': {
         const { current, password } = await json(req);
         if (!settings.checkPassword(current)) throw new HttpError(403, 'The current password is wrong');

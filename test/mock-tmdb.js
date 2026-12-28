@@ -1,6 +1,6 @@
 import http from 'node:http';
 const movies = [
-  { id: 772, title: 'Alene hjemme 2: Glemt i New York', original_title: 'Home Alone 2: Lost in New York', original_language: 'en', release_date: '1992-11-19' },
+  { id: 772, title: 'Alene hjemme 2: Glemt i New York', original_title: 'Home Alone 2: Lost in New York', original_language: 'en', runtime: 33, release_date: '1992-11-19' },
   { id: 12230, title: '101 Dalmatinere: Hund og hund imellem', original_title: 'One Hundred and One Dalmatians', original_language: 'en', release_date: '1961-01-25' },
 ];
 const shows = [{ id: 136315, name: 'The Bear', original_name: 'The Bear', original_language: 'en', first_air_date: '2022-06-23' }];

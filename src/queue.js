@@ -8,6 +8,7 @@ import { kindOf, normalize, parse } from './parse.js';
 import { EXTRAS, clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
 import { findCopies, pickTitles } from './dvd.js';
 import { Speed } from './speed.js';
+import { Discs } from './auto.js';
 import { makeTrickplay, trickplayDir } from './trickplay.js';
 import { createTarget, sendFile } from './target.js';
 import { Tmdb } from './tmdb.js';
@@ -17,6 +18,7 @@ export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const RESERVE = 1024 ** 3; // always leave 1 GB free
+const DVD = 7e9; // what a typical disc takes, to tell how many there is room for
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
 
 export class Queue {
@@ -25,6 +27,7 @@ export class Queue {
     this.stage = join(dataDir, 'stage');
     this.menus = join(dataDir, 'menus');
     this.stateFile = join(dataDir, 'queue.json');
+    this.discs = new Discs(join(dataDir, 'discs.json'));
     mkdirSync(this.stage, { recursive: true });
     const saved = readJson(this.stateFile, { items: [], groups: [] });
     this.items = new Map(saved.items.map((i) => [i.id, { ...i, status: i.status === 'sending' ? 'queued' : i.status, nextTry: 0 }]));
@@ -35,6 +38,7 @@ export class Queue {
     this.receiving = new Set();
     this.applySettings();
     this.prune();
+    this.measure().catch(() => {});
     this.saver = setInterval(() => this.dirty && this.save(), 2000);
     this.timer = setInterval(() => { this.kick(); this.recheck(); }, Math.min(1000, retryMs));
     this.saver.unref(); this.timer.unref();
@@ -145,10 +149,37 @@ export class Queue {
   }
 
   // --- DVD ---
-  addDisc({ title, season, disc, label, type, titles }) {
-    const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc } };
+  // `again` is what is known about a disc that was not finished: only what is missing is suggested, with the numbers it had.
+  addDisc({ title, season, disc, label, type, titles, print = null, again = null }) {
+    const old = again && this.groups.get(again.group);
+    if (old) {
+      for (const i of this.itemsOf(old)) if (i.rip === 'failed' && again.missing.some((m) => m.title === i.title)) this.items.delete(i.id);
+      this.addTitles(old, titles.filter((t) => again.missing.some((m) => m.title === t.index)), titles, label);
+      this.restore(old, again);
+      Object.assign(old, { auto: false, waits: null });
+      this.identify(old, !old.match);
+      return old;
+    }
+    const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc, print } };
     this.groups.set(group.id, group);
-    const copies = findCopies(titles);
+    this.addTitles(group, titles, titles, label);
+    this.chooseTitles(group);
+    if (again?.missing.length) {
+      this.restore(group, again);
+      if (again.match) Object.assign(group, { type: again.match.type, match: again.match, certain: true });
+    }
+    this.identify(group, !group.match);
+    return group;
+  }
+  restore(group, { missing }) {
+    for (const i of this.itemsOf(group)) {
+      if (i.rip !== 'pending') continue;
+      const known = missing.find((m) => m.title === i.title);
+      Object.assign(i, { selected: Boolean(known) }, known);
+    }
+  }
+  addTitles(group, titles, all, label) {
+    const copies = findCopies(all);
     for (const t of titles) {
       const id = randomUUID().replaceAll('-', '').slice(0, 24);
       this.items.set(id, {
@@ -157,9 +188,6 @@ export class Queue {
         discTracks: t.tracks, season: null, episode: null, episodeEnd: null, added: Date.now(), attempts: 0, nextTry: 0,
       });
     }
-    this.chooseTitles(group);
-    this.identify(group, true);
-    return group;
   }
   chooseTitles(group) {
     const items = this.itemsOf(group).filter((i) => i.rip === 'pending');
@@ -205,7 +233,8 @@ export class Queue {
     for (const i of this.items.values()) if (i.group === groupId && i.rip === 'pending') this.items.delete(i.id);
     this.prune();
   }
-  async startRip(groupId, { auto }) {
+  // self: started by full auto.
+  async startRip(groupId, { auto, self }) {
     const group = this.group(groupId);
     const pending = this.itemsOf(group).filter((i) => i.rip === 'pending');
     const items = pending.filter((i) => i.selected);
@@ -213,7 +242,7 @@ export class Queue {
     const disk = await fs.statfs(this.stage);
     if (disk.bavail * disk.bsize - this.promised() - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
     for (const i of pending) if (i.selected) i.rip = 'waiting'; else this.items.delete(i.id);
-    group.auto = Boolean(auto);
+    Object.assign(group, { auto: Boolean(auto), self: Boolean(self), waits: null });
     this.save();
     return items;
   }
@@ -286,8 +315,16 @@ export class Queue {
     this.dirty = true;
   }
 
+  // Free space, less what is on its way, and about how many DVDs that is.
+  async measure() {
+    this.measured = Date.now();
+    const disk = await fs.statfs(this.stage);
+    const free = Math.max(0, disk.bavail * disk.bsize - this.promised());
+    this.space = { free, total: disk.blocks * disk.bsize, discs: Math.max(0, Math.floor((free - RESERVE) / DVD)) };
+  }
   // Looks again when the server could not be reached.
   recheck() {
+    if (!(Date.now() - this.measured < 5000)) this.measure().catch(() => {});
     for (const group of this.groups.values()) {
       if (!group.unchecked || group.nextCheck > Date.now()) continue;
       group.nextCheck = Date.now() + 30000;
@@ -409,7 +446,7 @@ export class Queue {
       : { type, title: clean(String(title ?? '').trim()), year: integer(year) || null, tmdb: null, imdb: null };
     if (!tmdb && !String(title ?? '').trim()) throw new HttpError(400, 'Enter a title');
     const changed = group.type !== type;
-    Object.assign(group, { type, match, certain: true, error: null });
+    Object.assign(group, { type, match, certain: true, error: null, waits: null });
     if (group.disc && changed) this.chooseTitles(group);
     await this.refresh(group);
     this.save();
@@ -482,6 +519,8 @@ export class Queue {
   async remove(id) {
     const item = this.item(id);
     this.items.delete(id);
+    // Someone who deletes a ripped title may want to rip the disc again.
+    if (item.status === 'review' && item.rip === 'done') this.discs.drop((d) => d.state === 'ok' && d.group === item.group);
     this.onRemove?.(item);
     if (this.active === item) { this.abort.abort(new Error('Cancelled')); await this.working; }
     if (this.drawing?.item === item) { this.drawing.abort.abort(); await this.drawing.done; }
@@ -635,7 +674,7 @@ export class Queue {
 
   state() {
     return {
-      ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
+      discs: this.discs.state(), space: this.space ?? null, ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
         : i.rip && !i.tracks ? { ...i, discTracks: planTracks(i.discTracks, this.trackRules(this.groups.get(i.group))) } : i)),
