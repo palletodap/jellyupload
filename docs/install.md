@@ -66,6 +66,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
    - [Create a user at TMDB](https://www.themoviedb.org/signup) and log in.
    - Open [Settings, API](https://www.themoviedb.org/settings/api) and ask for a key for personal use.
    - Copy the **API key** into JellyUpload and press **Test TMDB**.
+   - Below it you choose how folders and episode files are named. What is chosen from the start works well with Jellyfin.
 4. **DVD:** connect the drive to the upload machine. It appears in the list after a few seconds.
    - Follow the link next to **MakeMKV key**, and copy the key into the field.
    - Press **Test drive**.

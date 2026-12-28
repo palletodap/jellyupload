@@ -1011,7 +1011,7 @@ async function showSettings() {
     libraries.el, tester('storage', 'Test folders')),
   pane('titles', 'Titles', 'Titles and posters come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-tmdbKey' }, 'TMDB key', h('p', { className: 'soft' }, 'Free. Create it on ', h('a', { href: 'https://www.themoviedb.org/settings/api', target: '_blank', rel: 'noreferrer' }, 'TMDB'), ' after logging in.')), secret('tmdbKey')), row('Title language', choice('language', Object.fromEntries(Object.entries(LOCALES).map(([locale, code]) => [locale, langName(code)]))))),
-    group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders))), tester('tmdb', 'Test TMDB')),
+    group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders)), row('Episode files', choice('episodeTitles', { on: 'Show (year) S01E02 - Episode title', off: 'Show (year) S01E02' }))), tester('tmdb', 'Test TMDB')),
   pane('dvd', 'DVD', 'Drives are found automatically. Nothing is ripped until you press Rip.',
     h('div', { className: 'panel group' }, drivePicker(v.dvdDrive, changed)),
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-makemkvKey' }, 'MakeMKV key', h('p', { className: 'soft' }, 'Get the free beta key on the ', h('a', { href: 'https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053', target: '_blank', rel: 'noreferrer' }, 'MakeMKV forum'), '. It changes now and then.')), secret('makemkvKey'))),

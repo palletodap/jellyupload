@@ -344,7 +344,7 @@ export class Queue {
     return Promise.all(items.map(async (i) => {
       if (i.extra) return extras.get(i);
       if (i.season === null || i.episode === null) return null;
-      const title = match.tmdb && !(i.episodeEnd > i.episode) ? await this.tmdb.episodeTitle(match.tmdb, i.season, i.episode).catch(() => null) : null;
+      const title = this.settings.values.episodeTitles === 'on' && match.tmdb && !(i.episodeEnd > i.episode) ? await this.tmdb.episodeTitle(match.tmdb, i.season, i.episode).catch(() => null) : null;
       return posix.join(base, findSeason(seasons, i.season) ?? seasonFolder(i.season), episodeFile(match, i, title));
     }));
   }

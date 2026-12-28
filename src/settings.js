@@ -14,7 +14,7 @@ export const readJson = (file, fallback) => (existsSync(file) ? JSON.parse(readF
 
 const DEFAULTS = {
   storage: 'sftp', host: '', port: 22, username: '', password: '', privateKey: '', passphrase: '', hostKey: '',
-  libraries: [{ id: 'movies', name: 'Movies', type: 'movie', path: '' }, { id: 'shows', name: 'Shows', type: 'tv', path: '' }], tmdbKey: '', language: 'en-US', movieIds: 'none', showIds: 'tmdb', jellyfinUrl: '', jellyfinKey: '',
+  libraries: [{ id: 'movies', name: 'Movies', type: 'movie', path: '' }, { id: 'shows', name: 'Shows', type: 'tv', path: '' }], tmdbKey: '', language: 'en-US', movieIds: 'none', showIds: 'tmdb', episodeTitles: 'on', jellyfinUrl: '', jellyfinKey: '',
   dvdDrive: 'auto', makemkvKey: '',
   audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto',
   keepDays: '0', trickplay: 'on', idleOff: '0',
@@ -58,7 +58,7 @@ export class Settings {
     if (!/^\d{1,4}$/.test(next.idleOff)) next.idleOff = '0'; // minutes
     if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('The MakeMKV key contains invalid characters');
     if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
-    if (next.trickplay !== 'off') next.trickplay = 'on';
+    for (const key of ['trickplay', 'episodeTitles']) if (next[key] !== 'off') next[key] = 'on';
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
     if (input.libraries) next.libraries = cleanLibraries(input.libraries);
     for (const key of input.clear ?? []) if (SECRETS.includes(key)) next[key] = '';

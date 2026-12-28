@@ -462,6 +462,13 @@ test('what is already on the server is found before the rip', async (t) => {
   const group = [...queue.groups.values()][0];
   await queue.editGroup(group.id, { season: '2', firstEpisode: '2' });
   assert.deepEqual(items.map((i) => i.there), [old, null, null, null]);
+  const name = () => items[0].dest?.split('/').at(-1);
+  assert.equal(name(), 'The Bear (2022) S02E02 - Pasta.mkv');
+  for (const [on, wanted] of [['off', 'The Bear (2022) S02E02.mkv'], ['on', 'The Bear (2022) S02E02 - Pasta.mkv']]) {
+    settings.update(settings.merge({ episodeTitles: on }));
+    queue.applySettings();
+    await until(() => name() === wanted);
+  }
   await queue.editGroup(group.id, { skipThere: true });
   assert.deepEqual(items.map((i) => i.selected), [false, true, true, false]);
 
