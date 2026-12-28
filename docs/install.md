@@ -13,7 +13,7 @@ The ready-made USB stick installs both Debian and JellyUpload and asks only thre
 - **A USB stick** of 2 GB or more. It will be erased too.
 - **A screen and a keyboard** for the upload machine, only while installing.
 - **Your normal computer**, on the same home network.
-- **A DVD drive**, if you want to rip DVDs.
+- **A DVD drive**, if you want to rip DVDs. With several drives connected, they rip at the same time.
 
 ## 1. Make the USB stick
 
@@ -80,7 +80,7 @@ Start with a movie; it is easier than a TV show.
 1. Go to **Upload** and insert the disc. After a little while it appears under **Ready for review**. The drive goes quiet when everything has been read, and starts again when you rip.
 2. Check the title. If it is wrong, press **Change title** and search.
 3. Turn on **Upload when ripped** and press **Rip and upload**.
-4. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background.
+4. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background. With more drives you can start the next disc right away.
 
 **TV shows:** check the season and the first episode, and press **Number all**. **Show disc menu** shows the menu of the disc and which title each button plays, which often tells which episode is which. Let the menu play for a moment if the names are not there at once. Leave **Upload when ripped** off the first time. When an episode has been ripped, press its play button to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
 
@@ -196,5 +196,5 @@ Continue with [Set it up](#4-set-it-up).
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Normal if you have just reinstalled Debian. Run `ssh-keygen -R 192.168.1.50` on your normal computer with your own address, and try again |
 | `is not in the sudoers file` or `sudo: command not found` | A root password was set while installing Debian yourself. The easiest fix is to install again and leave it empty |
 | The page does not open | Use `http://` and the number address. Then run `sudo systemctl restart jellyupload` on the machine |
-| The DVD drive is not found | Try another USB port directly on the machine, not through a hub |
+| The DVD drive is not found | Try another USB port directly on the machine, not through a hub without its own power supply |
 | Something else | Run `sudo journalctl -u jellyupload -n 50`, and [open an issue](https://github.com/palletodap/jellyupload/issues) with what it says. Remove private details first |

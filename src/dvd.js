@@ -1,4 +1,5 @@
-// The DVD drive: detects discs, reads titles and rips with MakeMKV. The queue handles the upload.
+// The DVD drives: detects discs, reads titles and rips with MakeMKV. The queue handles the upload.
+// Each drive works on its own, so that several discs can be ripped at the same time.
 import { constants, promises as fs } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -52,14 +53,14 @@ const spin = (device, on) => new Promise((resolve) => {
 const BRANDS = { tsstcorp: 'Samsung', 'hl-dt-st': 'LG', matshita: 'Panasonic', slimtype: 'Lite-On', plds: 'Lite-On' }; // what drives call themselves
 // All DVD drives connected to the machine, USB first. `id` stays the same when drives are plugged in another order.
 export async function findDrives({ sys = '/sys/class/block', dev = '/dev' } = {}) {
-  const names = (await fs.readdir(sys).catch(() => [])).filter((n) => /^sr\d+$/.test(n));
+  const nodes = (await fs.readdir(sys).catch(() => [])).filter((n) => /^sr\d+$/.test(n));
   const ids = new Map();
   for (const n of (await fs.readdir(join(dev, 'disk/by-id')).catch(() => [])).sort()) {
     const link = join(dev, 'disk/by-id', n);
     const target = await fs.realpath(link).catch(() => null);
     if (target && !ids.has(target)) ids.set(target, link);
   }
-  const drives = await Promise.all(names.map(async (n) => {
+  const drives = await Promise.all(nodes.map(async (n) => {
     const read = async (file) => (await fs.readFile(join(sys, n, 'device', file), 'utf8').catch(() => '')).trim();
     const vendor = await read('vendor');
     const model = (await read('model')).replace(/^(cddvdw|dvdram|dvd-ram)\s+/i, '');
@@ -67,7 +68,11 @@ export async function findDrives({ sys = '/sys/class/block', dev = '/dev' } = {}
     const usb = /\/usb\d*\//.test(await fs.realpath(join(sys, n, 'device')).catch(() => ''));
     return { id: ids.get(await fs.realpath(device).catch(() => device)) ?? device, device, usb, name: [BRANDS[vendor.toLowerCase()] ?? vendor, model].filter(Boolean).join(' ') || 'DVD drive' };
   }));
-  return drives.sort((a, b) => Number(b.usb) - Number(a.usb) || a.device.localeCompare(b.device, undefined, { numeric: true }));
+  drives.sort((a, b) => Number(b.usb) - Number(a.usb) || a.device.localeCompare(b.device, undefined, { numeric: true }));
+  // Drives of the same model get a number.
+  const names = drives.map((d) => d.name);
+  for (const [i, d] of drives.entries()) if (names.filter((n) => n === d.name).length > 1) d.name += ` (${names.slice(0, i + 1).filter((n) => n === names[i]).length})`;
+  return drives;
 }
 const reason = (e) => (e.code === 'ENOENT' ? 'Not connected' : e.code === 'EACCES' || e.code === 'EPERM' ? 'JellyUpload has no access to the drive. Run the install line again' : e.message);
 
@@ -164,7 +169,7 @@ export class MakeMkv {
     const found = new Map();
     let name = '';
     const streams = new Map();
-    const { message } = await this.run(['info', source], { ...options, onLine: ({ kind, fields }) => {
+    const { message } = await this.run(['--noscan', 'info', source], { ...options, onLine: ({ kind, fields }) => {
       if (kind === 'SINFO') { // title, track, attribute, code, value. 1: type, 3: language, 14: channels
         const key = `${fields[0]}/${fields[1]}`;
         streams.set(key, { ...streams.get(key), title: Number(fields[0]), [fields[2]]: fields[4], [`code${fields[2]}`]: fields[3] });
@@ -213,25 +218,86 @@ export class MakeMkv {
   }
 }
 
-export class Drive {
-  constructor({ dataDir, settings, queue, command, pollMs = 3000, hardware, motor = spin }) {
-    Object.assign(this, { settings, queue, dataDir, hardware, motor, device: null, resting: null, mark: null });
-    this.makemkv = new MakeMkv({ dataDir, command });
-    this.state = { status: 'none' };
+// Finds the drives and keeps one Drive for each.
+export class Drives {
+  constructor({ pollMs = 3000, ...options }) {
+    this.options = { motor: spin, ...options };
+    this.all = new Map();
+    this.makemkv = new MakeMkv(options);
     this.timer = setInterval(() => this.poll(), pollMs);
     this.timer.unref();
-    queue.onRemove = (item) => this.removed(item);
+    options.queue.onRemove = (item) => { for (const d of this.all.values()) d.removed(item); };
   }
   // The drives to use: the chosen one, or all of them.
-  async candidates(choice = this.settings.values.dvdDrive) {
-    if (choice === 'auto') return (await findDrives(this.hardware)).map((d) => d.device);
-    return [await fs.realpath(choice).catch(() => choice)];
+  async candidates(choice = this.options.settings.values.dvdDrive) {
+    const found = await findDrives(this.options.hardware);
+    if (choice === 'auto') return found;
+    const device = await fs.realpath(choice).catch(() => choice);
+    return [found.find((d) => d.device === device) ?? { device, name: 'DVD drive' }];
   }
+  // Looking for drives is quick and done one at a time, but a drive that is busy must not hold up the others.
+  async poll() {
+    this.looking ??= this.look().catch((e) => console.log(`Could not look for drives: ${e.message}`)).finally(() => { this.looking = null; });
+    await this.looking;
+    await Promise.all([...this.all.values()].map((d) => d.poll()));
+  }
+  async look() {
+    const found = await this.candidates();
+    if (this.closed) return;
+    for (const [device, d] of this.all) {
+      if (d.busy || found.some((f) => f.device === device)) continue;
+      this.all.delete(device);
+      d.leave();
+    }
+    for (const { device, name } of found) {
+      if (!this.all.has(device)) this.all.set(device, new Drive({ ...this.options, device }));
+      this.all.get(device).name = name;
+    }
+  }
+  get ripping() { return [...this.all.values()].some((d) => d.state.status === 'ripping'); }
+  state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, ...d.state })); }
   async list() {
-    return Promise.all((await findDrives(this.hardware)).map(async (d) => {
-      if (d.device === this.device && (this.mark || ['scanning', 'ripping'].includes(this.state.status))) return { ...d, disc: this.label }; // do not disturb a drive at work or at rest
+    return Promise.all((await findDrives(this.options.hardware)).map(async (d) => {
+      const used = this.all.get(d.device);
+      if (used && (used.mark || ['scanning', 'ripping'].includes(used.state.status))) return { ...d, disc: used.label }; // do not disturb a drive at work or at rest
       try { return { ...d, disc: await readLabel(d.device) }; } catch (e) { return { ...d, disc: null, error: reason(e) }; }
     }));
+  }
+  get(id) {
+    const drive = [...this.all.values()].find((d) => d.id === id);
+    if (!drive) throw Object.assign(new Error('The drive is not connected'), { status: 404 });
+    return drive;
+  }
+  start(groupId, input) {
+    const drive = [...this.all.values()].find((d) => d.group === groupId);
+    if (!drive) throw Object.assign(new Error('The disc is no longer in the drive'), { status: 409 });
+    return drive.start(groupId, input);
+  }
+  async test(draft) {
+    const drives = await this.candidates(draft.dvdDrive);
+    if (!drives.length) throw new Error('No DVD drive found. Check that it is connected to the JellyUpload machine');
+    for (const { device, name } of drives) {
+      const used = this.all.get(device);
+      if (used?.state.status === 'ripping') continue; // it works
+      await used?.wake();
+      await readLabel(device).catch((e) => { throw new Error(`${name}: ${reason(e)}`); });
+    }
+    await this.makemkv.run([], { key: draft.makemkvKey, onLine() {} });
+    return drives.length > 1 ? `${drives.length} drives and MakeMKV are ready` : 'The drive and MakeMKV are ready';
+  }
+  async close() {
+    this.closed = true;
+    clearInterval(this.timer);
+    await this.looking;
+    await Promise.all([...this.all.values()].map((d) => d.close()));
+  }
+}
+
+class Drive {
+  constructor({ dataDir, settings, queue, command, hardware, motor, device }) {
+    Object.assign(this, { settings, queue, hardware, motor, device, id: basename(device), resting: false, mark: null, group: null });
+    this.makemkv = new MakeMkv({ dataDir: join(dataDir, 'drives', this.id), command }); // MakeMKV keeps files of its own, which two rips should not share
+    this.state = { status: 'none' };
   }
   get source() { return `${this.device.startsWith('/dev/') ? 'dev' : 'iso'}:${this.device}`; }
   get options() { return { key: this.settings.values.makemkvKey, signal: this.abort.signal }; }
@@ -244,47 +310,36 @@ export class Drive {
   }
   // The motor is stopped when everything has been read, and started again before the disc is used.
   async rest() {
-    if (this.resting === this.device) return;
-    this.resting = this.device;
+    if (this.resting) return;
+    this.resting = true;
     await this.motor(this.device, false);
   }
   async wake() {
     if (!this.resting) return;
-    const device = this.resting;
-    this.resting = null;
-    await this.motor(device, true);
+    this.resting = false;
+    await this.motor(this.device, true);
+  }
+  dropDisc() {
+    this.menuAbort?.abort();
+    if (this.group) this.queue.dropDisc(this.group);
+    this.group = null;
   }
   async check() {
-    const now = await this.candidates();
-    if (this.mark && now.includes(this.device) && this.mark === await discMark(this.device, this.hardware)) {
+    if (this.mark && this.mark === await discMark(this.device, this.hardware)) {
       if (!this.readingMenu) await this.rest();
       return;
     }
     this.mark = null;
     await this.wake();
-    // Stay with the current drive while it has a disc; otherwise use the first drive that has one.
-    const devices = now.sort((a, b) => Number(b === this.device) - Number(a === this.device));
-    let label;
-    let device = null;
-    let problem = null;
-    for (const d of devices) {
-      try {
-        const found = await readLabel(d);
-        if (label === undefined || found !== null) { label = found; device = d; }
-        if (found !== null) break;
-      } catch (e) { if (e.code !== 'ENOENT') problem ??= new Error(reason(e)); }
-    }
-    if (label === undefined && problem) throw problem;
-    const moved = device !== this.device;
-    this.device = device;
+    const label = await readLabel(this.device).catch((e) => { if (e.code !== 'ENOENT') throw new Error(reason(e)); });
     if (label === null || label === undefined) {
-      if (this.label !== null && this.label !== undefined) this.queue.dropDisc();
+      this.dropDisc();
       this.label = null;
       return this.set(label === undefined ? 'none' : 'empty');
     }
-    this.mark = await discMark(device, this.hardware);
-    if (label === this.label && !moved) return; // same disc as last time
-    this.queue.dropDisc();
+    this.mark = await discMark(this.device, this.hardware);
+    if (label === this.label) return; // same disc as last time
+    this.dropDisc();
     this.label = label;
     await this.scan();
   }
@@ -337,14 +392,26 @@ export class Drive {
     if (!this.queue.groups.has(group.id)) await fs.rm(dir, { recursive: true, force: true });
     this.queue.save();
   }
-  async rescan() {
+  async idle() {
     await (['scanning', 'ripping'].includes(this.state.status) ? null : this.busy); // a routine check is over quickly
-    if (this.busy) return;
-    this.menuAbort?.abort();
-    this.queue.dropDisc();
+    if (this.busy) throw Object.assign(new Error('The drive is busy. Try again in a moment'), { status: 409 });
+  }
+  async rescan() {
+    await this.idle();
+    this.dropDisc();
     this.label = null;
     this.mark = null;
     this.poll();
+  }
+  async eject() {
+    await this.idle();
+    this.menuAbort?.abort();
+    await this.reading;
+    await this.openTray();
+  }
+  openTray() {
+    if (!this.device.startsWith('/dev/')) return null;
+    return new Promise((resolve) => { spawn('eject', [this.device], { stdio: 'ignore' }).on('error', resolve).on('close', resolve); });
   }
 
   start(groupId, input) {
@@ -379,7 +446,7 @@ export class Drive {
         await fs.rm(dir, { recursive: true, force: true });
       }
     }
-    if (saved === items.length && this.device.startsWith('/dev/')) spawn('eject', [this.device], { stdio: 'ignore' }).on('error', () => {});
+    if (saved === items.length) await this.openTray();
     this.set('finished', { ok: saved === items.length });
   }
   // If choosing tracks fails, the full rip with all tracks is kept.
@@ -403,17 +470,13 @@ export class Drive {
     if (this.current === item) this.abort.abort();
   }
 
-  async test(draft) {
-    const devices = await this.candidates(draft.dvdDrive);
-    if (!devices.length) throw new Error('No DVD drive found. Check that it is connected to the JellyUpload machine');
-    await this.wake();
-    for (const d of devices) await readLabel(d).catch((e) => { throw new Error(reason(e)); });
-    await this.makemkv.run([], { key: draft.makemkvKey, onLine() {} });
-    return 'The drive and MakeMKV are ready';
+  // The drive has been unplugged, or another one has been chosen.
+  leave() {
+    this.dropDisc();
+    this.close();
   }
   async close() {
     this.closed = true;
-    clearInterval(this.timer);
     this.abort?.abort();
     this.menuAbort?.abort();
     await this.busy;

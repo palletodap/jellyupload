@@ -74,6 +74,18 @@ export class Queue {
     await fs.rm(this.tilesPath(item), { recursive: true, force: true });
   }
 
+  // The space needed by what is on its way in: from browsers, and from discs that are being ripped.
+  promised() {
+    let sum = 0;
+    const extra = new Map(); // sorting the tracks needs room for a title twice, for each disc
+    for (const i of this.items.values()) {
+      if (i.status === 'done' || ['pending', 'failed', 'done'].includes(i.rip)) continue;
+      sum += i.rip ? i.size * (1 - i.ripped) : i.size - i.received;
+      if (i.rip) extra.set(i.group, Math.max(i.size, extra.get(i.group) ?? 0));
+    }
+    return [...extra.values()].reduce((a, b) => a + b, sum);
+  }
+
   // --- Receiving from the browser ---
   async add({ path, size, modified }) {
     const rel = String(path ?? '').replaceAll('\\', '/').split('/').filter((p) => p && p !== '.' && p !== '..').join('/');
@@ -84,8 +96,7 @@ export class Queue {
     if (known && known.status !== 'done') return known;
 
     const disk = await fs.statfs(this.stage);
-    const promised = [...this.items.values()].reduce((sum, i) => sum + (i.status === 'done' || i.rip === 'pending' || i.rip === 'failed' ? 0 : i.size - i.received), 0);
-    if (disk.bavail * disk.bsize - promised - RESERVE < size) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
+    if (disk.bavail * disk.bsize - this.promised() - RESERVE < size) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
     await fs.writeFile(join(this.stage, id), '');
     if (this.items.has(id) && this.items.get(id).status !== 'done') return this.items.get(id);
 
@@ -163,8 +174,8 @@ export class Queue {
       i.episode = i.episodeEnd = on && next !== null ? next++ : null;
     }
   }
-  dropDisc() {
-    for (const i of this.items.values()) if (i.rip === 'pending') this.items.delete(i.id);
+  dropDisc(groupId) {
+    for (const i of this.items.values()) if (i.group === groupId && i.rip === 'pending') this.items.delete(i.id);
     this.prune();
   }
   async startRip(groupId, { auto }) {
@@ -173,8 +184,7 @@ export class Queue {
     const items = pending.filter((i) => i.selected);
     if (!items.length) throw new HttpError(400, 'Choose at least one title on the disc');
     const disk = await fs.statfs(this.stage);
-    const promised = [...this.items.values()].reduce((sum, i) => sum + (i.rip || i.status === 'done' ? 0 : i.size - i.received), 0);
-    if (disk.bavail * disk.bsize - promised - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
+    if (disk.bavail * disk.bsize - this.promised() - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
     for (const i of pending) if (i.selected) i.rip = 'waiting'; else this.items.delete(i.id);
     group.auto = Boolean(auto);
     this.save();

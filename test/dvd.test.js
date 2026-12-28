@@ -59,31 +59,81 @@ async function twoDrives(root) {
   await fs.symlink('../../sr1', join(hardware.dev, 'disk/by-id/usb-TSSTcorp'));
   return hardware;
 }
-test('drives are found with readable names, and the one with a disc is used', async (t) => {
-  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-drives-')));
-  const hardware = await twoDrives(root);
-  const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, hardware, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
-  t.after(async () => { await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
-  const [usb, internal] = [join(hardware.dev, 'sr1'), join(hardware.dev, 'sr0')];
+// The first drive, for tests that only have one.
+const single = (drives) => {
+  const first = () => [...drives.all.values()][0];
+  return { get state() { return first()?.state ?? { status: 'none' }; }, get busy() { return first()?.busy; }, get reading() { return first()?.reading; }, get label() { return first()?.label; }, poll: () => drives.poll(), list: () => drives.list(), start: (...a) => drives.start(...a) };
+};
+const discImage = (label) => {
   const image = Buffer.alloc(34816);
   image.write('\x01CD001', 32768, 'latin1');
-  image.write('MOVIE'.padEnd(32), 32768 + 40, 'latin1');
+  image.write(label.padEnd(32), 32768 + 40, 'latin1');
+  return image;
+};
+test('several drives read and rip at the same time', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-drives-')));
+  const hardware = await twoDrives(root);
+  const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, hardware, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  const [usb, internal] = [join(hardware.dev, 'sr1'), join(hardware.dev, 'sr0')];
+  const seen = () => drives.state().map((d) => [d.name, d.status, d.label]);
+  const groupIn = (id) => drives.get(id).group;
+  const wait = async (check) => { for (let i = 0; i < 500 && !check(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(check()); };
 
   assert.deepEqual((await findDrives(hardware)).map((d) => [d.name, d.usb, d.id]), [['Samsung SE-208GB', true, join(hardware.dev, 'disk/by-id/usb-TSSTcorp')], ['LG GT80N', false, internal]]);
-  await drive.poll();
-  assert.deepEqual([drive.state.status, drive.device], ['empty', usb]);
-  await fs.writeFile(internal, image);
-  await drive.poll();
-  assert.deepEqual([drive.state.status, drive.device], ['ready', internal]);
-  await fs.writeFile(usb, image);
-  await drive.poll();
-  assert.equal(drive.device, internal); // stays while its disc is in
-  assert.deepEqual((await drive.list()).map((d) => d.disc), ['MOVIE', 'MOVIE']);
-  settings.update(settings.merge({ dvdDrive: join(hardware.dev, 'disk/by-id/usb-TSSTcorp') }));
-  await drive.poll();
-  assert.deepEqual([drive.state.status, drive.device], ['ready', usb]);
+  await drives.poll();
+  assert.deepEqual(seen(), [['Samsung SE-208GB', 'empty', null], ['LG GT80N', 'empty', null]]);
+  await fs.writeFile(internal, discImage('FIRST'));
+  await fs.writeFile(usb, discImage('SECOND'));
+  await drives.poll();
+  assert.deepEqual(seen(), [['Samsung SE-208GB', 'ready', 'SECOND'], ['LG GT80N', 'ready', 'FIRST']]);
+  assert.deepEqual((await drives.list()).map((d) => d.disc), ['SECOND', 'FIRST']);
+
+  // Both rip at the same time, and stopping one leaves the other alone.
+  const [first, second] = [groupIn('sr0'), groupIn('sr1')];
+  await Promise.all([drives.start(first, { auto: false }), drives.start(second, { auto: false })]);
+  const rips = (id) => queue.itemsOf({ id }).map((i) => i.rip);
+  await wait(() => rips(first).includes('ripping') && rips(second).includes('ripping'));
+  assert.ok(queue.promised() > 0);
+  assert.throws(() => drives.start(first, {}), /busy/);
+  await assert.rejects(drives.get('sr0').eject(), /busy/);
+  await queue.stopRip(second);
+  await wait(() => drives.get('sr1').state.status === 'finished');
+  assert.equal(drives.get('sr0').state.status, 'ripping');
+  await wait(() => drives.get('sr0').state.status === 'finished');
+  assert.deepEqual(rips(first), ['done', 'done', 'done']);
+  assert.equal(queue.promised(), 0);
+  while (drives.get('sr0').busy || drives.get('sr1').busy) await Promise.all([drives.get('sr0').busy, drives.get('sr1').busy]);
+
+  // A disc taken out of one drive does not touch what is in the other.
+  await fs.writeFile(internal, discImage('THIRD'));
+  await fs.writeFile(usb, discImage('FOURTH'));
+  await drives.poll();
+  const stays = groupIn('sr1');
+  await fs.writeFile(internal, '');
+  await drives.poll();
+  assert.deepEqual(seen(), [['Samsung SE-208GB', 'ready', 'FOURTH'], ['LG GT80N', 'empty', null]]);
+  assert.equal(queue.itemsOf({ id: stays }).length, 4);
+
+  // Only the chosen drive, and then one that is unplugged.
+  settings.update(settings.merge({ dvdDrive: internal }));
+  await drives.poll();
+  assert.deepEqual(seen(), [['LG GT80N', 'empty', null]]);
+  assert.equal(queue.itemsOf({ id: stays }).length, 0);
+  settings.update(settings.merge({ dvdDrive: 'auto' }));
+  await fs.rm(join(hardware.sys, 'sr0'), { recursive: true });
+  await drives.poll();
+  assert.deepEqual(seen(), [['Samsung SE-208GB', 'ready', 'FOURTH']]);
   await fs.rm(hardware.sys, { recursive: true });
-  await assert.rejects(drive.test({ dvdDrive: 'auto' }), /No DVD drive found/);
+  await assert.rejects(drives.test({ dvdDrive: 'auto' }), /No DVD drive found/);
+});
+
+test('drives of the same model get a number', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-same-')));
+  t.after(() => fs.rm(root, { recursive: true }));
+  const hardware = await twoDrives(root);
+  for (const [file, text] of [['vendor', 'TSSTcorp'], ['model', 'CDDVDW SE-208GB']]) await fs.writeFile(join(hardware.sys, 'sr0/device', file), text);
+  assert.deepEqual((await findDrives(hardware)).map((d) => d.name), ['Samsung SE-208GB (1)', 'Samsung SE-208GB (2)']);
 });
 
 test('disc to finished episodes, edited while ripping', async (t) => {
@@ -92,10 +142,11 @@ test('disc to finished episodes, edited while ripping', async (t) => {
   const device = join(root, 'disc');
   const tmdb = mockTmdb().listen(0, '127.0.0.1');
   await once(tmdb, 'listening');
-  const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 20, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
-  t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 20, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
   settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', path: join(root, 'film') }, { type: 'tv', path: join(root, 'serier') }], tmdbKey: 'k', dvdDrive: device }));
   queue.applySettings();
+  const drive = single(drives);
   const until = async (check) => { for (let i = 0; i < 400; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`Timed out: ${JSON.stringify([drive.state, queue.state()])}`); };
   const insert = async (label) => {
     const image = Buffer.alloc(34816);
@@ -170,11 +221,12 @@ test('the drive rests when the disc has been read, and starts again for a rip', 
     await fs.writeFile(join(hardware.udev, 'b11:0'), `I:123\nE:ID_CDROM=1\nE:ID_CDROM_MEDIA=1\nE:ID_FS_LABEL=${label}\n`);
   };
   await insert('BIG_BUCK_BUNNY');
-  const { queue, drive, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, hardware, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
-  t.after(async () => { await drive.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, hardware, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
   settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', path: join(root, 'film') }], dvdDrive: 'auto' }));
   const motor = [];
-  drive.motor = async (d, on) => { assert.equal(d, device); motor.push(on ? 'start' : 'stop'); };
+  const drive = single(drives);
+  drives.options.motor = async (d, on) => { assert.equal(d, device); motor.push(on ? 'start' : 'stop'); };
   await drive.poll();
   assert.equal(drive.state.status, 'ready');
   await drive.reading;

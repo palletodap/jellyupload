@@ -10,7 +10,7 @@ import { Updater } from './update.js';
 import { systemInfo } from './system.js';
 import { Settings } from './settings.js';
 import { HttpError, Queue, jellyfin } from './queue.js';
-import { Drive } from './dvd.js';
+import { Drives } from './dvd.js';
 import { createTarget } from './target.js';
 import { Tmdb } from './tmdb.js';
 
@@ -33,8 +33,8 @@ async function json(req) {
 export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardware, update }) {
   const settings = new Settings(join(dataDir, 'settings.json'));
   const queue = new Queue({ dataDir, settings, tmdbBase, retryMs });
-  const drive = new Drive({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
-  const updater = new Updater({ dataDir, ...update, busy: () => (drive.state.status === 'ripping' ? 'Wait until the disc has been ripped'
+  const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
+  const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
     : queue.receiving.size ? 'Wait until the files from your browser have been received' : null) });
 
   async function withTarget(draft, work) {
@@ -57,7 +57,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       await new Tmdb({ key: draft.tmdbKey, language: draft.language, ...(tmdbBase && { base: tmdbBase }) }).get('/configuration');
       return 'The TMDB key works';
     },
-    async dvd(draft) { return drive.test(draft); },
+    async dvd(draft) { return drives.test(draft); },
     async jellyfin(draft) {
       const info = await (await jellyfin(draft, '/System/Info')).json();
       return `Connected to ${info.ServerName ?? 'Jellyfin'} ${info.Version ?? ''}`.trim();
@@ -138,7 +138,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
 
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
-      case 'GET state': return { ...queue.state(), drive: drive.state };
+      case 'GET state': return { ...queue.state(), drives: drives.state() };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
@@ -154,7 +154,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'POST items/:id/overwrite': return queue.retry(id, true);
       case 'PUT groups/:id/match': return queue.setMatch(id, await json(req));
       case 'PATCH groups/:id': return queue.editGroup(id, await json(req));
-      case 'POST groups/:id/rip': return drive.start(id, await json(req));
+      case 'POST groups/:id/rip': return drives.start(id, await json(req));
       case 'GET groups/:id/menus': return JSON.parse(await readFile(join(queue.menus, queue.group(id).id, 'menus.json'), 'utf8').catch(() => '[]'));
       case 'GET groups/:id/menu': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.jpg`), res);
       case 'GET groups/:id/menu-button': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}-${Math.trunc(Number(url.searchParams.get('b'))) || 0}.png`), res, 'image/png');
@@ -164,8 +164,9 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');
       case 'POST restart': return updater.request('restart');
-      case 'GET drives': return drive.list();
-      case 'POST rescan': return drive.rescan();
+      case 'GET drives': return drives.list();
+      case 'POST drives/:id/rescan': return drives.get(id).rescan();
+      case 'POST drives/:id/eject': return drives.get(id).eject();
       case 'POST groups/:id/approve': return queue.approve(id);
       case 'DELETE groups/:id': return queue.removeGroup(id);
       case 'DELETE done': return queue.clearDone();
@@ -217,7 +218,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     }
   });
   server.requestTimeout = 0; // large chunks over slow wifi
-  return { server, queue, settings, drive };
+  return { server, queue, settings, drives };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -228,7 +229,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.once(signal, async () => {
       app.server.close();
       app.server.closeAllConnections();
-      await app.drive.close();
+      await app.drives.close();
       await app.queue.close();
       process.exit(0);
     });

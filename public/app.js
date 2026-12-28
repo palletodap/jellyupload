@@ -178,7 +178,7 @@ for (const id of ['pick-files', 'pick-folder']) {
 }
 
 // --- Review ---
-let state = { groups: [], items: [], libraries: [], drive: { status: 'none' } };
+let state = { groups: [], items: [], libraries: [], drives: [] };
 const cards = new Map();
 const doubles = new Set(); // rows where the "To" episode field is shown
 const base = (path) => path.split('/').at(-1);
@@ -501,13 +501,13 @@ function footer(group, items) {
         const ripped = items.filter((i) => i.rip === 'done').length;
         if (!ripped || confirm(`Delete ${titles(ripped)} already ripped? You will need the disc to rip again.`)) act(() => api('DELETE', `groups/${group.id}`));
       } }, items.length === 1 ? 'Remove' : 'Remove all'),
-    pending ? h('button', { className: 'primary', disabled: state.drive.status !== 'ready' || !items.some((i) => i.selected), onclick: () => act(() => api('POST', `groups/${group.id}/rip`, { auto: group.auto })) }, group.auto ? 'Rip and upload' : 'Rip')
+    pending ? h('button', { className: 'primary', disabled: driveOf(group)?.status !== 'ready' || !items.some((i) => i.selected), onclick: () => act(() => api('POST', `groups/${group.id}/rip`, { auto: group.auto })) }, group.auto ? 'Rip and upload' : 'Rip')
       : ripping ? h('button', { className: 'danger', onclick: () => stopRipping(group.id) }, 'Stop ripping')
         : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, 'Upload'));
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (old && !force) {
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; $(`rip-text-${i.id}`).textContent = percentOf(i); }
@@ -523,7 +523,7 @@ function renderCard(group, force) {
       poster(m?.poster, m?.title),
       h('div', { className: 'grow' },
         h('h3', {}, m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title'),
-        h('p', { className: 'soft' }, group.searching ? 'Looking up the title ...' : [group.type === 'tv' ? 'Show' : 'Movie', group.disc && `DVD: ${group.disc.label}`].filter(Boolean).join(' · ')),
+        h('p', { className: 'soft' }, group.searching ? 'Looking up the title ...' : [group.type === 'tv' ? 'Show' : 'Movie', group.disc && `DVD: ${group.disc.label}`, state.drives.length > 1 && driveOf(group)?.name].filter(Boolean).join(' · ')),
         (m?.tmdb || m?.imdb || group.menus > 0) && h('div', { className: 'links' },
           m?.tmdb && external(`TMDB ${m.tmdb}`, `https://www.themoviedb.org/${group.type}/${m.tmdb}`, `Open ${m.title} on TMDB`),
           m?.imdb && external(`IMDb ${m.imdb}`, `https://www.imdb.com/title/${m.imdb}/`, `Open ${m.title} on IMDb`),
@@ -578,25 +578,45 @@ $('transfers').addEventListener('click', (e) => {
   else if (action === 'remove') act(() => api('DELETE', `items/${id}`));
   else if (action) act(() => api('POST', `items/${id}/${action}`));
 });
-function renderDrive({ status, label, error, ok }) {
-  $('drive').hidden = status === 'none';
-  const text = {
-    empty: 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: `${label || 'The disc'} is ready to rip`,
-    ripping: `Ripping ${label || 'the disc'}`, finished: ok ? 'Done. Insert the next disc' : 'Some titles were not ripped', error,
-  }[status] ?? '';
-  if ($('drive-text').textContent !== text) $('drive-text').textContent = text;
-  $('drive-text').className = status === 'error' ? 'bad' : 'soft';
-  const menus = state.groups.find((g) => g.id === state.drive.group)?.menus;
-  $('show-menu').hidden = !menus || !['ready', 'ripping', 'finished'].includes(status);
-  $('show-menu').disabled = menus === 'reading';
-  $('show-menu').textContent = menus === 'reading' ? 'Reading menu ...' : 'Show disc menu';
-  $('rescan').hidden = !['ready', 'finished', 'error'].includes(status);
+const driveOf = (group) => state.drives.find((d) => d.group === group.id);
+const drivePanels = new Map();
+function drivePanel(id) {
+  const button = (text, onclick) => h('button', { type: 'button', onclick }, text);
+  const p = {
+    name: h('h2'), text: h('p', { role: 'status' }),
+    menu: button('Show disc menu', () => openMenu(state.drives.find((d) => d.id === id)?.group)),
+    rescan: button('Read again', () => act(() => api('POST', `drives/${id}/rescan`))),
+    eject: button('Eject', () => act(() => api('POST', `drives/${id}/eject`))),
+  };
+  p.el = h('section', { className: 'panel' }, h('span', { className: 'badge', icon: 'disc' }), h('div', { className: 'grow' }, p.name, p.text), h('div', { className: 'buttons' }, p.menu, p.rescan, p.eject));
+  return p;
 }
-$('show-menu').onclick = () => openMenu(state.drive.group);
-$('rescan').onclick = () => act(() => api('POST', 'rescan'));
+function renderDrives() {
+  for (const [id, p] of drivePanels) if (!state.drives.some((d) => d.id === id)) { p.el.remove(); drivePanels.delete(id); }
+  for (const { id, name, status, label, group, error, ok } of state.drives) {
+    if (!drivePanels.has(id)) { drivePanels.set(id, drivePanel(id)); $('sources').append(drivePanels.get(id).el); }
+    const p = drivePanels.get(id);
+    const titles = state.items.filter((i) => i.group === group && i.rip);
+    const at = titles.findIndex((i) => i.rip === 'ripping') + 1;
+    const text = {
+      empty: 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: `${label || 'The disc'} is ready to rip`,
+      ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at} of ${titles.length}` : ''}`, finished: ok ? 'Done. Insert the next disc' : 'Some titles were not ripped', error,
+    }[status] ?? '';
+    p.name.textContent = name;
+    if (p.text.textContent !== text) p.text.textContent = text;
+    p.text.className = status === 'error' ? 'bad' : 'soft';
+    const menus = state.groups.find((g) => g.id === group)?.menus;
+    p.menu.hidden = !menus || !['ready', 'ripping', 'finished'].includes(status);
+    p.menu.disabled = menus === 'reading';
+    p.menu.textContent = menus === 'reading' ? 'Reading menu ...' : 'Show disc menu';
+    p.rescan.hidden = !['ready', 'finished', 'error'].includes(status);
+    p.eject.hidden = ['scanning', 'ripping'].includes(status);
+  }
+  $('sources').classList.toggle('many', state.drives.length > 1);
+}
 let lastTransfers = '';
 function render() {
-  renderDrive(state.drive);
+  renderDrives();
   const waiting = state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
   for (const [id, { el }] of cards) if (!waiting.some((g) => g.id === id)) { el.remove(); cards.delete(id); }
   for (const g of waiting) renderCard(g);
@@ -676,7 +696,7 @@ function drivePicker(value, changed) {
       h('span', { className: 'badge', icon: 'disc' }),
       h('span', { className: 'grow' }, h('span', { className: 'name' }, name), h('span', { className: tone }, text)));
     box.replaceChildren(...[
-      choose && row('auto', 'Automatic', 'Uses the drive that has a disc in it'),
+      choose && row('auto', 'Automatic', 'Uses all drives, and they can rip at the same time'),
       ...drives.map((d) => row(d.id, d.name, d.error ?? [d.usb ? 'USB' : 'Built-in', d.disc === null ? 'No disc' : `Disc: ${d.disc || 'no name'}`].join(' · '), d.error ? 'bad' : 'good')),
       missing && row(input.value, 'Chosen drive', 'Not connected', 'warn'),
       !drives.length && !missing && h('div', { className: 'drive' }, h('span', { className: 'badge', icon: 'disc' }),

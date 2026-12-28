@@ -2,7 +2,7 @@
 
 **Turn a spare computer into a dedicated upload machine for your [Jellyfin](https://jellyfin.org) library.**
 
-JellyUpload is made for working through a whole shelf of DVDs. Put a small PC in a corner, connect a DVD drive, and control it all from a web page on your computer or phone: insert a disc, check the title, press **Rip**, and move on to the next one. Movies and shows end up on your server with the right names and in the right folders. Video files you already have can be added the same way.
+JellyUpload is made for working through a whole shelf of DVDs. Put a small PC in a corner, connect one or more DVD drives, and control it all from a web page on your computer or phone: insert a disc, check the title, press **Rip**, and move on to the next one. Movies and shows end up on your server with the right names and in the right folders. Video files you already have can be added the same way.
 
 ![JellyUpload showing a DVD being ripped, with episode names filled in](docs/ripping.png)
 
@@ -65,7 +65,9 @@ The line also installs [MakeMKV](https://www.makemkv.com) for DVDs and accepts i
 
 ## DVDs
 
-Connect a DVD drive to the JellyUpload machine. It is found by itself and shown by name under **Settings, DVD**. Enter your MakeMKV key there and press **Test drive**. With more than one drive, the one with a disc in it is used, or you can pick one.
+Connect a DVD drive to the JellyUpload machine. It is found by itself and shown by name under **Settings, DVD**. Enter your MakeMKV key there and press **Test drive**. 
+
+**Several drives at once:** a stack of discs goes faster with two or three cheap USB drives. Each drive has its own box under **Upload** and rips on its own, so you change the disc in one while the others keep working. Connect the drives directly to the machine, or through a hub with its own power supply, and expect up to 9 GB of disk space for each disc until it has been uploaded. **Eject** shows which box belongs to which drive. If you only want one of them used, pick it under **Settings, DVD**.
 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have it uploaded without waiting for you.
 - **The drive rests.** When the disc has been read, the motor stops. It starts again when you press **Rip** or **Read again**, so a disc can stay in the drive without noise.
