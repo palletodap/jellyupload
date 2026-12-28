@@ -170,7 +170,7 @@ export class MakeMkv {
     let name = '';
     const streams = new Map();
     const { message } = await this.run(['--noscan', 'info', source], { ...options, onLine: ({ kind, fields }) => {
-      if (kind === 'SINFO') { // title, track, attribute, code, value. 1: type, 3: language, 14: channels
+      if (kind === 'SINFO') { // title, track, attribute, code, value. 1: type, 3: language, 14: channels, 22: flags
         const key = `${fields[0]}/${fields[1]}`;
         streams.set(key, { ...streams.get(key), title: Number(fields[0]), [fields[2]]: fields[4], [`code${fields[2]}`]: fields[3] });
       }
@@ -184,7 +184,7 @@ export class MakeMkv {
       found.set(index, title);
     } });
     if (!found.size) throw new Error(message ? `MakeMKV: ${message}` : 'No movies found on the disc');
-    const list = (title, code) => [...streams.values()].filter((s) => s.title === title && s.code1 === code).map((s) => ({ lang: language(s[3]), channels: Number(s[14]) || null }));
+    const list = (title, code) => [...streams.values()].filter((s) => s.title === title && s.code1 === code).map((s) => ({ lang: language(s[3]), channels: Number(s[14]) || null, forced: Boolean(s[22] & 4096), commentary: Boolean(s[22] & 3) }));
     return { name, titles: [...found.values()].map((t) => ({ ...t, tracks: { audio: list(t.index, '6202'), subs: list(t.index, '6203') } })) };
   }
 
@@ -451,12 +451,10 @@ class Drive {
   }
   // If choosing tracks fails, the full rip with all tracks is kept.
   async sortTracks(item, file, dir) {
-    const v = this.settings.values;
     item.phase = 'tracks';
     const output = join(dir, 'sorted.mkv');
     try {
-      const original = this.queue.groups.get(item.group)?.match?.originalLang ?? null;
-      item.tracks = await applyTracks(file, output, { audioLangs: languageList(v.audioLangs), subLangs: languageList(v.subLangs), others: v.otherLangs, subsOn: v.subsOn, original, disc: item.discTracks }, this.abort.signal);
+      item.tracks = await applyTracks(file, output, { ...this.queue.trackRules(this.queue.groups.get(item.group)), disc: item.discTracks }, this.abort.signal);
       return output;
     } catch (e) {
       if (e.name === 'AbortError') throw e;

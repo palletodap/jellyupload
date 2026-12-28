@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTracks, correctLanguages, language, languageList } from '../src/tracks.js';
+import { chooseTracks, discTracks, language, languageList, matchDisc, planTracks } from '../src/tracks.js';
 
 const rules = { audioLangs: ['da', 'en'], subLangs: ['da', 'en'], others: 'drop', subsOn: 'auto', original: 'en' };
 const disc = (audio, subs) => [{ id: 0, type: 'video' }, ...audio.map((lang, i) => ({ id: i + 1, type: 'audio', lang })), ...subs.map((lang, i) => ({ id: i + 11, type: 'subtitles', lang: lang?.replace('!', '') ?? null, forced: Boolean(lang?.endsWith('!')) }))];
@@ -22,10 +22,27 @@ test('forced subtitles for understood audio, and always/never', () => {
 });
 test('a missing language on the disc does not become English', () => {
   const tracks = () => [{ type: 'audio', lang: 'en' }, { type: 'audio', lang: 'en' }];
-  assert.deepEqual(correctLanguages(tracks(), { audio: [{ lang: null }, { lang: 'en' }], subs: [] }).map((t) => t.lang), [null, 'en']);
-  assert.deepEqual(correctLanguages(tracks(), { audio: [{ lang: null }], subs: [] }).map((t) => t.lang), ['en', 'en']);
+  assert.deepEqual(matchDisc(tracks(), { audio: [{ lang: null }, { lang: 'en' }], subs: [] }).map((t) => t.lang), [null, 'en']);
+  assert.deepEqual(matchDisc(tracks(), { audio: [{ lang: null }], subs: [] }).map((t) => t.lang), ['en', 'en']);
 });
 test('language codes', () => {
   assert.deepEqual([language('dan'), language('eng'), language('und'), language('')], ['da', 'en', null, null]);
   assert.deepEqual(languageList('da, EN,da,x"'), ['da', 'en']);
+});
+
+test('tracks ticked before the rip win over the settings', () => {
+  const onDisc = { audio: [{ lang: 'en', channels: 6 }, { lang: 'da', channels: 2 }, { lang: 'en', channels: 2, commentary: true }], subs: [{ lang: 'da' }, { lang: 'en' }, { lang: 'sv' }, { lang: 'da' }] };
+  assert.deepEqual(discTracks(onDisc).map((t) => t.key), ['audio/en/1', 'audio/da/1', 'audio/en/2', 'subtitles/da/1', 'subtitles/en/1', 'subtitles/sv/1', 'subtitles/da/2']);
+  assert.deepEqual(planTracks(onDisc, rules).keys, ['audio/da/1', 'audio/en/1', 'audio/en/2', 'subtitles/da/1', 'subtitles/da/2', 'subtitles/en/1']);
+  const picked = { 'audio/da/1': false, 'audio/en/2': false, 'subtitles/sv/1': true, 'subtitles/da/2': false };
+  assert.deepEqual(planTracks(onDisc, { ...rules, picked }).keys, ['audio/en/1', 'subtitles/da/1', 'subtitles/en/1', 'subtitles/sv/1']);
+  // A title with only what was turned off still gets sound.
+  assert.deepEqual(planTracks({ audio: [{ lang: 'da' }], subs: [] }, { ...rules, picked }).keys, ['audio/da/1']);
+
+  // The same choice on the file. An empty subtitle has been left out, so the two Danish ones cannot be told apart: keep it.
+  const file = () => [...['en', 'da', 'en'].map((lang, i) => ({ id: i + 1, type: 'audio', lang })), ...['en', 'sv', 'da'].map((lang, i) => ({ id: i + 11, type: 'subtitles', lang, forced: false }))];
+  const kept = (p) => { const r = chooseTracks(matchDisc(file(), onDisc), { ...rules, picked: p }); return [r.audio.map((t) => t.id), r.subs.map((t) => t.id)]; };
+  assert.deepEqual(kept(picked), [[1], [13, 11, 12]]);
+  assert.deepEqual(kept({ ...picked, 'subtitles/da/1': false }), [[1], [11, 12]]);
+  assert.equal(matchDisc(file(), onDisc)[2].commentary, true);
 });

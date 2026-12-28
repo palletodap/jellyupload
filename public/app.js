@@ -405,8 +405,9 @@ function renderPlots(box, groupId, itemId) {
 const names = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'code' });
 const langName = (code) => { try { return code ? names.of(code) : 'unknown language'; } catch { return code; } };
 const channels = (n) => ({ 1: ' mono', 2: ' stereo', 6: ' 5.1', 8: ' 7.1' }[n] ?? '');
+const trackName = (t) => `${langName(t.lang)}${channels(t.channels)}${t.commentary ? ' commentary' : ''}${t.forced ? ' forced' : ''}`;
 function trackText({ audio, subs }) {
-  const line = (list) => list.map((t) => `${langName(t.lang)}${channels(t.channels)}${t.on ? ' (default)' : ''}`).join(', ') || 'none';
+  const line = (list) => list.map((t) => `${trackName(t)}${t.on ? ' (default)' : ''}`).join(', ') || 'none';
   return `Audio: ${line(audio)}. Subtitles: ${line(subs)}.`;
 }
 const external = (text, href, label) => h('a', { className: 'button external', href, target: '_blank', rel: 'noreferrer', title: label, 'aria-label': label }, text, icon('link'));
@@ -469,6 +470,20 @@ function numbering(group, items) {
     h('label', {}, 'starts with episode', h('input', { name: 'firstEpisode', id: `f-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.episode ?? '' })),
     h('button', {}, 'Number all'));
 }
+// Choose which audio and subtitles to keep from the disc.
+function trackRows(group, items) {
+  if (!items.some((i) => i.rip === 'pending')) return null;
+  const save = (tracks) => act(() => api('PATCH', `groups/${group.id}`, { tracks }));
+  return [['audio', 'Keep audio'], ['subtitles', 'Keep subtitles']].map(([type, title]) => {
+    const list = group.tracks.filter((t) => t.type === type);
+    if (list.length < (type === 'audio' ? 2 : 1)) return null;
+    const on = list.some((t) => t.on);
+    return h('fieldset', { className: 'numbering tracks' }, h('legend', {}, title), list.map((t, i) => {
+      const nth = list.slice(0, i + 1).filter((o) => trackName(o) === trackName(t)).length;
+      return h('label', { className: 'chip' }, h('input', { type: 'checkbox', id: `${t.key}-${group.id}`, checked: t.on, onchange: (e) => act(() => api('PATCH', `groups/${group.id}`, { tracks: { [t.key]: e.target.checked } }).catch((error) => { e.target.checked = t.on; throw error; })) }), `${trackName(t)}${nth > 1 ? ` ${nth}` : ''}`);
+    }), type === 'subtitles' && list.length > 1 && h('button', { type: 'button', className: 'link', id: `subs-${group.id}`, onclick: () => save(Object.fromEntries(list.map((t) => [t.key, !on]))) }, on ? 'None' : 'All'));
+  });
+}
 function libraryRow(group) {
   const options = state.libraries.filter((l) => l.type === group.type);
   if (options.length < 2) return null;
@@ -507,7 +522,7 @@ function footer(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (old && !force) {
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; $(`rip-text-${i.id}`).textContent = percentOf(i); }
@@ -537,6 +552,7 @@ function renderCard(group, force) {
       h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Change title' : 'Find title')),
     libraryRow(group),
     numbering(group, items),
+    trackRows(group, items),
     h('ul', {}, items.map((i) => fileRow(group, i, items.length === 1))),
     footer(group, items));
   const focus = old?.el.contains(document.activeElement) ? document.activeElement.id : null;

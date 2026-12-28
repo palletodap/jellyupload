@@ -1,4 +1,5 @@
 // The queue: receive files to staging -> find title -> approve -> send -> rename into place -> scan Jellyfin.
+import { discTracks, languageList, planTracks } from './tracks.js';
 import * as fs from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -179,6 +180,30 @@ export class Queue {
     for (const i of items) i.selected = picked.includes(i.title);
     this.numberEpisodes(group, group.disc.season ?? 1, group.disc.number > 1 ? null : 1);
   }
+  // Which audio and subtitles to keep: what is ticked for the disc, and otherwise the settings.
+  trackRules(group) {
+    const v = this.settings.values;
+    return { audioLangs: languageList(v.audioLangs), subLangs: languageList(v.subLangs), others: v.otherLangs, subsOn: v.subsOn, original: group?.match?.originalLang ?? null, picked: group?.picked };
+  }
+  // The tracks on the chosen titles, and whether they will be kept.
+  trackChoices(group) {
+    const found = new Map();
+    const rules = this.trackRules(group);
+    for (const i of this.itemsOf(group)) {
+      if (i.rip !== 'pending' || !i.selected) continue;
+      const { keys } = planTracks(i.discTracks, rules);
+      for (const { id, ...t } of discTracks(i.discTracks)) found.set(t.key, { ...t, on: keys.includes(t.key) || Boolean(found.get(t.key)?.on) });
+    }
+    return [...found.values()].sort((a, b) => a.type.localeCompare(b.type));
+  }
+  pickTracks(group, input) {
+    const known = this.trackChoices(group);
+    const picked = { ...group.picked };
+    for (const { key } of known) if (typeof input?.[key] === 'boolean') picked[key] = input[key];
+    const audio = known.filter((t) => t.type === 'audio');
+    if (audio.length && audio.every((t) => !(picked[t.key] ?? t.on))) throw new HttpError(400, 'Keep at least one audio track');
+    group.picked = picked;
+  }
   // Consecutive episodes. If the first is unknown (disc 2 onwards) it must be filled in, so nothing gets a wrong number.
   numberEpisodes(group, season, first) {
     let next = first;
@@ -231,6 +256,7 @@ export class Queue {
     const group = this.group(id);
     if ('library' in input) group.library = this.settings.libraries(group.type).find((l) => l.id === input.library)?.id ?? null;
     if ('auto' in input) group.auto = Boolean(input.auto);
+    if ('tracks' in input) this.pickTracks(group, input.tracks);
     if ('firstEpisode' in input) this.numberEpisodes(group, integer(input.season) ?? 1, integer(input.firstEpisode));
     await this.refresh(group);
     this.save();
@@ -525,8 +551,9 @@ export class Queue {
   state() {
     return {
       ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
-      groups: [...this.groups.values()].map(({ turn, key, nextAuto, ...g }) => g),
-      items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) } : i)),
+      groups: [...this.groups.values()].map(({ turn, key, nextAuto, picked, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
+      items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
+        : i.rip && !i.tracks ? { ...i, discTracks: planTracks(i.discTracks, this.trackRules(this.groups.get(i.group))) } : i)),
     };
   }
 }
