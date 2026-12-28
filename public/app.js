@@ -1009,7 +1009,7 @@ async function showSettings() {
     group(row('Location', storage)), sftp, tester('storage', 'Test connection')),
   pane('libraries', 'Libraries', 'The folders your Jellyfin libraries use, as seen on the server. Add as many as you like. A title goes to the library that already has it, or else to the first of its kind, and you can always choose another.',
     libraries.el, tester('storage', 'Test folders')),
-  pane('titles', 'Titles', 'Titles and posters come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.',
+  pane('titles', 'Titles', 'Titles and posters are looked up on TMDB. Here you also choose what folders and files are called.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-tmdbKey' }, 'TMDB key', h('p', { className: 'soft' }, 'Free. Create it on ', h('a', { href: 'https://www.themoviedb.org/settings/api', target: '_blank', rel: 'noreferrer' }, 'TMDB'), ' after logging in.')), secret('tmdbKey')), row('Title language', choice('language', Object.fromEntries(Object.entries(LOCALES).map(([locale, code]) => [locale, langName(code)]))))),
     group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders)), row('Episode files', choice('episodeTitles', { on: 'Show (year) S01E02 - Episode title', off: 'Show (year) S01E02' }))), tester('tmdb', 'Test TMDB')),
   pane('dvd', 'DVD', 'Drives are found automatically. Nothing is ripped until you press Rip.',
@@ -1048,7 +1048,10 @@ async function showSettings() {
     h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyUpload and the updates for Debian. Your settings and the queue are kept.'), updates,
     h('h3', {}, 'Power'), h('p', { className: 'soft' }, 'When the machine is off, press its power button to use it again. Everything in the queue is kept.'),
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'idle-off' }, 'Turn off when idle', h('p', { className: 'soft' }, 'Only when nothing is being ripped or uploaded, and nobody is using JellyUpload.')), idle)),
-    h('div', { className: 'buttons' }, h('button', { type: 'button', onclick: turnOff }, 'Shut down')));
+    h('div', { className: 'buttons' }, h('button', { type: 'button', onclick: turnOff }, 'Shut down')),
+    h('h3', {}, 'Credits'),
+    h('p', { className: 'credit soft' }, h('img', { src: 'tmdb.svg', alt: 'TMDB' }), 'Titles, episodes and posters come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+    h('p', { className: 'soft' }, 'DVDs are read with ', h('a', { href: 'https://www.makemkv.com', target: '_blank', rel: 'noreferrer' }, 'MakeMKV'), '. FFmpeg and MKVToolNix take care of the video files.'));
   const tabs = h('nav', { id: 'tabs', 'aria-label': 'Settings' });
   const pick = (id) => {
     tab = id;

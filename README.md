@@ -92,8 +92,18 @@ npm test
 
 </details>
 
+## Credits
+
+JellyUpload stands on the work of others:
+
+- [MakeMKV](https://www.makemkv.com) reads the DVDs.
+- [TMDB](https://www.themoviedb.org) provides titles, episodes and posters, and owns its logo. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- [FFmpeg](https://ffmpeg.org) makes the timeline images and lets you watch videos in the browser.
+- [MKVToolNix](https://mkvtoolnix.download) sorts audio and subtitles.
+- [Jellyfin](https://jellyfin.org) is what it is all for. JellyUpload is not affiliated with the Jellyfin project.
+
 ## License
 
-[MIT](LICENSE). MakeMKV is separate software with its own license. This product uses the TMDB API but is not endorsed or certified by TMDB.
+[MIT](LICENSE). The programs above have their own licenses.
 
 <sub>Film in the player picture: Big Buck Bunny, (c) Blender Foundation, [peach.blender.org](https://peach.blender.org), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).</sub>

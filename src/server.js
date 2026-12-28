@@ -16,7 +16,7 @@ import { createTarget } from './target.js';
 import { Tmdb } from './tmdb.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
-const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/tmdb.svg': ['tmdb.svg', 'image/svg+xml'] };
 const HEADERS = {
   'content-security-policy': "default-src 'self'; img-src 'self' https://image.tmdb.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-cache',
