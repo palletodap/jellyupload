@@ -220,3 +220,29 @@ test('upload speed', () => {
   assert.equal(speed.value(20000), 50000); // only the last seconds count
   assert.ok(speed.value(80000) < 5000); // stalled
 });
+
+test('copy protected menus', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-locked-'));
+  const plain = gunzipSync(readFileSync(new URL('menu.iso.gz', import.meta.url)));
+  writeFileSync(join(dir, 'plain.iso'), plain);
+  const locked = Buffer.from(plain);
+  for (let at = 0; at < locked.length; at += 2048) if (locked.readUInt32BE(at) === 0x1ba && locked[at + 0x11] === 0xe0) { locked[at + 0x14] |= 0x30; locked.fill(0x55, at + 0x80, at + 2048); }
+  writeFileSync(join(dir, 'locked.iso'), locked);
+  // Imitates jellyupload-dvdcss by reading the disc that is not protected, a few sectors at a time.
+  const program = join(dir, 'dvdcss');
+  writeFileSync(program, `#!/usr/bin/env node
+    const disc = require('fs').readFileSync(process.argv[2].replace('locked.iso', 'plain.iso'));
+    require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+      const [, sector, count] = line.split(' ').map(Number);
+      const size = Buffer.alloc(4); size.writeUInt32LE(Math.min(5, count));
+      process.stdout.write(Buffer.concat([size, disc.subarray(sector * 2048, (sector + Math.min(5, count)) * 2048)]));
+    });`, { mode: 0o755 });
+  const broken = join(dir, 'broken');
+  writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const expected = await readMenus(join(dir, 'plain.iso'));
+  const read = (p) => readMenus(join(dir, 'locked.iso'), { program: p });
+  assert.ok((await read(join(dir, 'none'))).every((m) => m.protected && !m.tried && !m.video));
+  assert.ok((await read(broken)).every((m) => m.protected && m.tried && !m.video));
+  const menus = await read(program);
+  assert.ok(menus.every((m, i) => !m.protected && m.video.equals(expected[i].video)));
+});

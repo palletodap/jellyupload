@@ -4,6 +4,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { rm } from 'node:fs/promises';
 import { withDisc } from './ifo.js';
+import { unlock } from './unlock.js';
 import { drawSelected } from './subpicture.js';
 
 const SECTOR = 2048;
@@ -168,7 +169,7 @@ function readButtons(pack) {
 }
 
 // --- The player ---
-export async function readMenus(path, { languages = ['en'], signal, limit = 60000, onMenu } = {}) {
+export async function readMenus(path, { languages = ['en'], signal, limit = 60000, onMenu, program, cache } = {}) {
   const until = Date.now() + limit;
   return withDisc(path, async (disc) => {
     const tables = await readTables(disc, languages);
@@ -343,6 +344,7 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
       return [m, result];
     })).then(async (list) => {
       const began = Date.now();
+      let key; // for copy protected menus, when that has been installed
       for (const [index, [m, result]] of list.entries()) {
         const spent = Date.now() - began;
         if (spent > limit * 2) break;
@@ -350,7 +352,7 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
         // The whole menu, since names and numbers can fade in late. Only the beginning when time is running out.
         const most = spent < limit ? MAX_VIDEO : 2048;
         const { sector } = file(m.place.set);
-        try {
+        const collect = async (read) => {
           const parts = [];
           let size = 0;
           for (const [first, last] of m.ranges) {
@@ -358,21 +360,30 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
               const { next } = readButtons(await disc.read(sector + at, SECTOR)) ?? {};
               if (!next || next > 4096) break;
               signal?.throwIfAborted();
-              parts.push(await disc.read(sector + at, Math.min(next, last - at + 1) * SECTOR));
+              parts.push(await read(sector + at, Math.min(next, last - at + 1)));
               at += next; size += next;
             }
           }
-          result.video = Buffer.concat(parts);
-          for (let at = 0; at < result.video.length; at += SECTOR) if (result.video[at + 0x11] === 0xe0 && result.video[at + 0x14] & 0x30) result.protected = true;
-        } catch (e) { if (signal?.aborted) throw e; result.protected = true; }
-        if (result.protected) result.video = null;
-        else {
+          const video = Buffer.concat(parts);
+          for (let at = 0; at < video.length; at += SECTOR) if (video[at + 0x11] === 0xe0 && video[at + 0x14] & 0x30) return null;
+          return video;
+        };
+        const attempt = (read) => collect(read).catch((e) => { if (signal?.aborted) throw e; return null; });
+        result.video = await attempt((at, count) => disc.read(at, count * SECTOR));
+        if (!result.video) {
+          key ??= await unlock(path, { program, cache, signal });
+          if (key) result.video = await attempt((at, count) => key.read(sector, at, count));
+          result.protected = !result.video;
+          result.tried = Boolean(key);
+        }
+        if (result.video) {
           const used = m.streams.find((s) => s >>> 31) ?? 0;
           const stream = (used >>> (tables.sets.get(m.place.set).wide ? 16 : 24)) & 31;
           drawSelected(result.video, m.buttons, { stream, rgb: m.palette.map(toRgb) }).forEach((look, i) => { result.buttons[i].look = look; });
         }
         if (onMenu) { await onMenu(result, index); result.video = null; } // one at a time, to save memory
       }
+      key?.close();
       return list.map(([, result]) => result);
     });
   });

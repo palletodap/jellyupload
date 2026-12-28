@@ -366,7 +366,8 @@ async function openMenu(groupId) {
       picture,
       screen && h('div', { className: 'menu-tools' }, video && menuTimeline(video),
         h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: marks, onchange: (e) => { marks = e.target.checked; picture.classList.toggle('plain', !marks); } }), 'Show titles')),
-      !screen && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`),
+      !screen && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`,
+        menu.protected && !menu.tried && [' ', h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-disc-menus', target: '_blank', rel: 'noreferrer' }, 'How to show it')]),
       here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => h('li', {}, h('span', {}, `Title ${t + 1}`), episodeField(t)))),
     ].filter(Boolean));
   };
