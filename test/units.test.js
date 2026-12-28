@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import { execute, readMenus } from '../src/menu.js';
+import { decode, drawSelected } from '../src/subpicture.js';
 import { titleOf } from '../src/dvd.js';
 import { Updater } from '../src/update.js';
 import { tmpdir } from 'node:os';
@@ -162,4 +163,25 @@ test('a menu button is matched with a title in the list', () => {
   assert.deepEqual(titleOf({ set: 1, number: 1, sector: 40 }, titles), { title: 0, inside: true });
   assert.deepEqual(titleOf({ set: 1, number: 9, sector: 100 }, titles), { title: 2, inside: false }); // second half of "play all"
   assert.equal(titleOf({ set: 4, number: 7, sector: 0 }, titles), null);
+});
+
+test('text that is only shown on the selected button', () => {
+  // 4 x 2 pixels at 10, 20: two of color 1, two of color 2, and a line of color 3.
+  const drawing = Buffer.from('001a00079a0003000000070500a00d01401506000400050' + '1ff00', 'hex');
+  const { pixels, ...area } = decode(drawing);
+  assert.deepEqual(area, { x: 10, y: 20, width: 4, height: 2 });
+  assert.deepEqual([...pixels], [1, 1, 2, 2, 3, 3, 3, 3]);
+
+  const sector = Buffer.alloc(2048);
+  sector.writeUInt32BE(0x1ba);
+  sector.writeUInt32BE(0x1bd, 14);
+  sector.writeUInt16BE(4 + drawing.length, 18);
+  sector.set([0x80, 0x80, 0, 0x20], 20);
+  drawing.copy(sector, 24);
+  const rgb = Array.from({ length: 16 }, (_, i) => [i, i, i]);
+  const colors = Buffer.from([0x00, 0x50, 0x00, 0xf0]); // only color 1 is visible when selected
+  const [first, second, third] = drawSelected(sector, [{ x: [8, 11], y: [20, 21], colors }, { x: [12, 13], y: [20, 21], colors }, { x: [8, 11], y: [20, 21], colors: null }], { stream: 0, rgb });
+  assert.deepEqual([first.readUInt32BE(16), first.readUInt32BE(20)], [4, 2]);
+  assert.equal(second, null);
+  assert.equal(third, null);
 });

@@ -4,6 +4,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { rm } from 'node:fs/promises';
 import { withDisc } from './ifo.js';
+import { drawSelected } from './subpicture.js';
 
 const SECTOR = 2048;
 const MAX_MENUS = 40;
@@ -116,6 +117,7 @@ function chain(data) {
     next: data.readUInt16BE(0x9c), previous: data.readUInt16BE(0x9e), up: data.readUInt16BE(0xa0),
     programs: Array.from({ length: data[2] }, (_, i) => map[i]), // the first cell of each
     cells: Array.from({ length: data[3] }, (_, i) => ({ still: cells[i * 24 + 2], command: cells[i * 24 + 3], first: cells.readUInt32BE(i * 24 + 8), last: cells.readUInt32BE(i * 24 + 20) })),
+    streams: Array.from({ length: 32 }, (_, i) => data.readUInt32BE(0x1c + i * 4)), // drawings laid over the video
     palette: Array.from({ length: 16 }, (_, i) => data.subarray(0xa4 + i * 4 + 1, 0xa4 + i * 4 + 4)),
   };
 }
@@ -135,7 +137,7 @@ async function readTables({ open, files }, languages) {
   const list = main.subarray(main.readUInt32BE(0xc4) * SECTOR);
   const titles = Array.from({ length: list.readUInt16BE(0) }, (_, i) => ({ number: i + 1, set: list[14 + i * 12], inSet: list[15 + i * 12] }));
   const first = main.readUInt32BE(0x84);
-  const describe = (ifo) => ({ menus: menuChains(ifo, languages), height: (ifo[0x100] >> 4) & 3 ? 576 : 480 });
+  const describe = (ifo) => ({ menus: menuChains(ifo, languages), height: (ifo[0x100] >> 4) & 3 ? 576 : 480, wide: ((ifo[0x100] >> 2) & 3) === 3 });
   const sets = new Map([[0, { ...describe(main), titles: [], chains: [], chapters: [] }]]);
   for (let n = 1; n <= main.readUInt16BE(0x3e); n++) {
     if (!files.has(`${setName(n)}.IFO`)) continue;
@@ -159,7 +161,8 @@ function readButtons(pack) {
   const buttons = Array.from({ length: count }, (_, i) => {
     const b = info.subarray(46 + i * 18, 64 + i * 18);
     const pair = (at) => [((b[at] & 63) << 4) | (b[at + 1] >> 4), ((b[at + 1] & 3) << 8) | b[at + 2]];
-    return { x: pair(0), y: pair(3), command: Buffer.from(b.subarray(10, 18)) };
+    const group = b[0] >> 6;
+    return { x: pair(0), y: pair(3), colors: group ? Buffer.from(info.subarray(14 + group * 8, 18 + group * 8)) : null, command: Buffer.from(b.subarray(10, 18)) };
   });
   return { buttons, next: pack.readUInt32BE(0x407 + 8) + 1 };
 }
@@ -255,7 +258,7 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
             if (c.seconds >= 60) return { title: { set: place.set, inSet: place.title, chain: place.chain, sector: cell.first } };
           } else {
             const found = await buttonsIn(place.set, cell);
-            if (found) return { menu: { place: { ...place }, cell: how.n, ...found, palette: c.palette } };
+            if (found) return { menu: { place: { ...place }, cell: how.n, ...found, palette: c.palette, streams: c.streams } };
           }
           how = { from: 'after', n: how.n };
           continue;
@@ -363,6 +366,11 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
           for (let at = 0; at < result.video.length; at += SECTOR) if (result.video[at + 0x11] === 0xe0 && result.video[at + 0x14] & 0x30) result.protected = true;
         } catch (e) { if (signal?.aborted) throw e; result.protected = true; }
         if (result.protected) result.video = null;
+        else {
+          const used = m.streams.find((s) => s >>> 31) ?? 0;
+          const stream = (used >>> (tables.sets.get(m.place.set).wide ? 16 : 24)) & 31;
+          drawSelected(result.video, m.buttons, { stream, rgb: m.palette.map(toRgb) }).forEach((look, i) => { result.buttons[i].look = look; });
+        }
         if (onMenu) { await onMenu(result, index); result.video = null; } // one at a time, to save memory
       }
       return list.map(([, result]) => result);
@@ -373,13 +381,14 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
 const lengthOf = (path) => new Promise((resolve) => {
   execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path], (e, out) => resolve(Number(out) || 0));
 });
+const toRgb = ([y, cr, cb]) => {
+  const l = 1.164 * (y - 16);
+  return [l + 1.596 * (cr - 128), l - 0.813 * (cr - 128) - 0.391 * (cb - 128), l + 2.018 * (cb - 128)].map((v) => Math.max(0, Math.min(255, Math.round(v))));
+};
 // Makes `${to}.jpg` and, when the menu moves, `${to}.mp4`. Returns { picture, video }.
 // The text is sometimes drawn as subtitles, so those are included when they can be read.
 export async function drawMenu({ video, palette }, to, signal) {
-  const color = ([y, cr, cb]) => {
-    const l = 1.164 * (y - 16);
-    return [l + 1.596 * (cr - 128), l - 0.813 * (cr - 128) - 0.391 * (cb - 128), l + 2.018 * (cb - 128)].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
-  };
+  const color = (c) => toRgb(c).map((v) => v.toString(16).padStart(2, '0')).join('');
   const run = (args, input) => new Promise((resolve) => {
     const child = spawn('ffmpeg', ['-v', 'error', '-y', ...args], { stdio: ['pipe', 'ignore', 'ignore'], signal, killSignal: 'SIGKILL' });
     child.on('error', () => resolve(false));

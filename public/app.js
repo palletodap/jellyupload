@@ -346,6 +346,13 @@ async function openMenu(groupId) {
     const video = menu.video && h('video', { src: `${address}-video?n=${n}`, poster: `${address}?n=${n}`, muted: true, loop: true, autoplay: true, playsInline: true });
     const screen = video || (menu.picture && h('img', { src: `${address}?n=${n}`, alt: `Menu ${n + 1}` }));
     const picture = h('div', { className: `menu${screen ? '' : ' blank'}${marks ? '' : ' plain'}` }, screen,
+      // What a DVD player only shows on the button that is selected. Here all of it is shown at once.
+      screen && menu.buttons.map((b, i) => {
+        if (!b.look) return null;
+        const el = h('img', { className: 'look', src: `${address}-button?n=${n}&b=${i}`, alt: '' });
+        Object.assign(el.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.width * 100}%`, height: `${b.height * 100}%` });
+        return el;
+      }),
       menu.buttons.map((b) => {
         const el = h('button', { type: 'button', className: b.height > 0.12 ? 'tall' : b.x + b.width > 0.75 ? 'left' : '', title: label(b), 'aria-label': label(b), onclick: () => (b.menu !== null ? draw(b.menu) : $(`menu-title-${b.title}`)?.focus()) }, h('span', {}, label(b)));
         Object.assign(el.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.width * 100}%`, height: `${b.height * 100}%` });

@@ -305,7 +305,10 @@ export class Drive {
       const { audioLangs } = this.settings.values;
       await fs.mkdir(dir, { recursive: true });
       const shown = [];
-      const onMenu = async (m, i) => { if (m.video) shown[i] = await drawMenu(m, join(dir, String(i)), abort.signal); };
+      const onMenu = async (m, i) => { 
+        if (m.video) shown[i] = await drawMenu(m, join(dir, String(i)), abort.signal);
+        for (const [n, b] of m.buttons.entries()) { if (b.look) await fs.writeFile(join(dir, `${i}-${n}.png`), b.look); b.look = Boolean(b.look); }
+      };
       const menus = await readMenus(this.device, { languages: [...languageList(audioLangs), 'en'], signal: abort.signal, onMenu });
       const list = [];
       for (const [i, m] of menus.entries()) {
