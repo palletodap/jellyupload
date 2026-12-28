@@ -486,3 +486,46 @@ test('what is already on the server is found before the rip', async (t) => {
   group.nextCheck = 0;
   await until(() => group.unchecked === false && items.find((i) => i.selected).there === 'film.mkv');
 });
+
+test('titles are ripped from one opening of the disc', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-once-'));
+  const device = join(root, 'disc');
+  const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), retryMs: 1e6, pollMs: 1e6, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { delete process.env.FAKE_FAIL; await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  settings.update(settings.merge({ dvdDrive: device }));
+  const log = async () => { const text = await fs.readFile(`${device}.log`, 'utf8'); await fs.rm(`${device}.log`); return text.trim().split('\n'); };
+  const rip = async (pick, during = () => {}, change = () => {}) => {
+    await fs.writeFile(device, '');
+    await drives.poll();
+    await fs.writeFile(device, discImage('THE_BEAR_S2_D1'));
+    await drives.poll();
+    const drive = [...drives.all.values()][0];
+    const items = [...queue.items.values()].filter((i) => i.rip === 'pending');
+    for (const [n, i] of items.entries()) i.selected = pick.includes(n);
+    change(drive);
+    await drive.start(items[0].group, {});
+    await during(items);
+    await drive.busy;
+    const out = [];
+    for (const i of items.filter((i) => i.selected)) out.push(i.rip === 'done' ? await fs.readFile(queue.stagePath(i), 'utf8') : i.rip);
+    assert.deepEqual((await fs.readdir(queue.stage)).filter((n) => n.startsWith('rip-')), []);
+    return out;
+  };
+  const until = async (check) => { for (let i = 0; i < 400 && !check(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(check()); };
+
+  assert.deepEqual(await rip([0, 1, 2]), ['rip 0', 'rip 1', 'rip 2']);
+  assert.deepEqual(await log(), ['all']);
+  // A small title nobody asked for is passed over. A large one is not worth it, so the titles are opened one by one.
+  assert.deepEqual(await rip([0, 2]), ['rip 0', 'rip 2']);
+  assert.deepEqual(await log(), ['all']);
+  assert.deepEqual(await rip([1, 2], undefined, (drive) => { drive.titles[0].bytes = 1e9; }), ['rip 1', 'rip 2']);
+  assert.deepEqual(await log(), ['1', '2']);
+  assert.deepEqual(await rip([0, 1, 3], undefined, (drive) => { drive.titles[2].bytes = 1e9; }), ['rip 0', 'rip 1', 'rip 3']);
+  assert.deepEqual(await log(), ['all', '3']);
+  // Cancelling one, and one that cannot be saved, do not touch the others.
+  assert.deepEqual(await rip([0, 1, 2], async (items) => { await until(() => items[1].rip === 'ripping' && items[1].ripped > 0); await queue.remove(items[1].id); }), ['rip 0', 'removed', 'rip 2']);
+  assert.equal((await log())[0], 'all');
+  process.env.FAKE_FAIL = '1';
+  assert.deepEqual(await rip([0, 1, 2]), ['rip 0', 'failed', 'rip 2']);
+  assert.deepEqual(await log(), ['all']);
+});

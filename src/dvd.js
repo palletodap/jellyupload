@@ -3,12 +3,13 @@
 import { constants, promises as fs } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { cellsOf, jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { Speed } from './speed.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
+const WASTE = 300e6; // ripping this much for nothing takes about as long as opening the disc again
 const MIN_SECONDS = 30; // shorter titles are logos and parts of menus
 const isShort = (t) => t.seconds < 600; // extra material at most, so never chosen by itself
 const NO_MEDIA = new Set(['ENOMEDIUM', 'EIO', 'EMEDIUMTYPE', 'ENXIO', 'EBUSY', 'EAGAIN']);
@@ -246,6 +247,42 @@ export class MakeMkv {
     if (failed || files.length !== 1) throw new Error(message ? `MakeMKV: ${message}` : 'The rip failed');
     return join(dir, files[0]);
   }
+  // Opens the disc once and saves the titles in order, instead of opening it again for each of them, which takes long on a real drive.
+  // onTitle: a title is about to be saved; false stops here. onSaved: it is done, with its file or null if it failed.
+  async ripAll(source, count, dir, { onTitle, onSaved, onProgress, onReadError, signal, ...rest }) {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.mkdir(dir, { recursive: true });
+    const stop = new AbortController();
+    let now = null;
+    let start = 0;
+    let total = 0;
+    let failed = false;
+    let work = Promise.resolve();
+    const next = (n) => {
+      if (stop.signal.aborted || signal.aborted) return;
+      if (now !== null) {
+        const [index, bad] = [now, failed];
+        // The file of a title is complete when the next one begins.
+        work = work.then(async () => onSaved(index, bad ? null : (await fs.readdir(dir)).filter((f) => Number(/_t(\d+)\.mkv$/.exec(f)?.[1] ?? -1) === index).map((f) => join(dir, f))[0] ?? null));
+      }
+      [now, start, failed] = [n, total, false];
+      if (n !== null && onTitle(n) === false) stop.abort();
+    };
+    try {
+      await this.run(['--noscan', 'mkv', source, 'all', dir], { ...rest, signal: AbortSignal.any([signal, stop.signal]), onLine: ({ kind, fields }) => {
+        const [code] = fields;
+        if (kind === 'MSG' && code === '5014' && Number(fields[5]) !== count) stop.abort(); // not the titles that were listed
+        if (kind === 'PRGC' && (code === '5057' || code === '5017') && Number(fields[1]) !== now) next(Number(fields[1]));
+        if (kind === 'PRGV' && now !== null) { total = Number(fields[1]) / Number(fields[2]); onProgress(total - start); }
+        if (kind !== 'MSG') return;
+        if (code === '2003') onReadError();
+        if (code === '5003') failed = true;
+        if (code === '5004' || code === '5005') next(null);
+        if (!/^(1005|5074|5042|3007|3028|3027|3025)$/.test(code)) console.log(`Title ${(now ?? 0) + 1}: MakeMKV ${code}: ${fields[3]}`);
+      } });
+    } catch (e) { if (!stop.signal.aborted || signal.aborted) { await work; throw e; } }
+    await work;
+  }
 }
 
 // Finds the drives and keeps one Drive for each.
@@ -326,7 +363,7 @@ export class Drives {
 
 class Drive {
   constructor({ dataDir, settings, queue, command, hardware, motor, trayState, patience = 300000, watchMs = 3000, device }) {
-    Object.assign(this, { settings, queue, hardware, motor, trayState, patience, watchMs, device, id: basename(device), resting: false, mark: null, group: null });
+    Object.assign(this, { settings, queue, hardware, motor, trayState, patience, watchMs, device, id: basename(device), resting: false, mark: null, group: null, titles: [], sorting: new Map(), sorted: Promise.resolve() });
     this.makemkv = new MakeMkv({ dataDir: join(dataDir, 'drives', this.id), command }); // MakeMKV keeps files of its own, which two rips should not share
     this.state = { status: 'none' };
   }
@@ -411,6 +448,7 @@ class Drive {
       console.log(`Disc ${this.label || name}: ${titles.map((t) => `${t.index + 1}=${(t.cells ?? []).map((c) => `${c.set}:${c.first}-${c.last}`).join(',')}`).join(' ')}`);
     } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
     stopped();
+    this.titles = titles;
     const parsed = parseLabel(this.label || name);
     this.label ||= '';
     const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles });
@@ -490,43 +528,131 @@ class Drive {
     this.set('ripping');
     await this.wake();
     await this.reading;
-    let saved = 0;
-    for (const item of items) {
-      if (item.rip !== 'waiting') continue; // removed meanwhile
-      this.current = item;
-      this.abort = new AbortController();
-      item.rip = 'ripping';
-      const dir = join(this.queue.stage, `rip-${item.id}`);
-      try {
-        let from = null; // when saving began, without the time it takes to open the disc
-        const onProgress = (p) => {
-          item.ripped = p;
-          from ??= performance.now();
-          this.speed ??= new Speed(p * item.size);
-          this.speed.add(p * item.size);
-        };
-        const onPhase = (p) => { item.phase = p; this.speed = from = null; };
-        const file = await this.makemkv.rip(this.source, item.title, dir, { ...this.options, onProgress, onPhase, onReadError: () => { item.readError = true; } });
-        const seconds = (performance.now() - from) / 1000;
-        if (from !== null && seconds > 1) console.log(`Ripped title ${item.title + 1} of ${this.label || 'the disc'} in ${this.name}: ${(item.size / 1e9).toFixed(1)} GB in ${Math.round(seconds / 60)} min, ${(item.size / 1e6 / seconds).toFixed(1)} MB/s${item.readError ? ', with read errors' : ''}`);
-        await this.queue.ripDone(item, await this.sortTracks(item, file, dir));
-        saved++;
-      } catch (e) {
-        if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', phase: null, error: e.name === 'AbortError' ? 'Cancelled' : e.message });
-      } finally {
-        this.current = this.speed = null;
-        await fs.rm(dir, { recursive: true, force: true });
-      }
+    let alone = false;
+    for (let left; (left = items.filter((i) => i.rip === 'waiting')).length && !this.closed;) {
+      if (alone || !this.together(left)) await this.ripOne(left[0]);
+      else alone = !(await this.ripTogether(left));
     }
+    await this.sorted;
+    const saved = items.filter((i) => i.rip === 'done').length;
     if (saved === items.length) await this.openTray();
     this.set('finished', { ok: saved === items.length });
   }
+  // Titles are saved in the order of the disc, also those nobody asked for. That is only worth it when they are small.
+  together(wanted) {
+    let count = 0;
+    let waste = 0;
+    for (const t of this.titles) {
+      if (wanted.some((i) => i.title === t.index)) count++; else waste += t.bytes;
+      if (count > 1) return true;
+      if (waste > WASTE) return false;
+    }
+    return false;
+  }
+  begin(item) {
+    this.current = item;
+    this.speed = null;
+    if (item) Object.assign(item, { rip: 'ripping', phase: null });
+  }
+  onProgress(item, part) {
+    item.ripped = Math.min(1, Math.max(0, part));
+    this.speed ??= new Speed(item.ripped * item.size);
+    this.speed.add(item.ripped * item.size);
+  }
+  fail(item, message) { if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', phase: null, error: message }); }
+  async ripOne(item) {
+    this.begin(item);
+    this.abort = new AbortController();
+    const dir = join(this.queue.stage, `rip-${item.id}`);
+    let from = null; // when saving began, without the time it takes to open the disc
+    try {
+      const file = await this.makemkv.rip(this.source, item.title, dir, {
+        ...this.options,
+        onProgress: (p) => { from ??= performance.now(); this.onProgress(item, p); },
+        onPhase: (p) => { item.phase = p; this.speed = from = null; },
+        onReadError: () => { item.readError = true; },
+      });
+      this.finish(item, file, from);
+    } catch (e) {
+      this.fail(item, e.name === 'AbortError' ? 'Cancelled' : e.message);
+      await fs.rm(dir, { recursive: true, force: true });
+    } finally { this.begin(null); }
+  }
+  // Returns false if the rest must be ripped one by one.
+  async ripTogether(items) {
+    const [first] = items;
+    const dir = join(this.queue.stage, `rip-all-${first.id}`);
+    const wanted = (i) => i.rip === 'waiting' || (i === first && i.rip === 'ripping' && i.phase === 'opening');
+    const { signal } = this.abort = new AbortController();
+    let waste = 0;
+    const began = new Map();
+    let done = 0;
+    let enough = false;
+    let share = 1;
+    const size = this.titles.reduce((sum, t) => sum + t.bytes, 0);
+    this.begin(first);
+    first.phase = 'opening';
+    try {
+      await this.makemkv.ripAll(this.source, this.titles.length, dir, {
+        ...this.options, signal,
+        onTitle: (n) => {
+          const item = items.find((i) => i.title === n && wanted(i));
+          const title = this.titles.find((t) => t.index === n);
+          if (!item) {
+            waste += title?.bytes ?? Infinity;
+            enough = !items.some((i) => i.title > n && wanted(i)) || waste > WASTE;
+            if (this.current !== first || first.phase !== 'opening') this.begin(null);
+            return !enough;
+          }
+          this.begin(item);
+          share = title.bytes / size || 1;
+          began.set(n, performance.now());
+          return true;
+        },
+        onProgress: (p) => { if (this.current && !this.current.phase) this.onProgress(this.current, p / share); },
+        onReadError: () => { if (this.current) this.current.readError = true; },
+        onSaved: async (n, file) => {
+          const item = items.find((i) => i.title === n && i.rip === 'ripping' && !i.phase);
+          if (!item) { if (file) await fs.rm(file, { force: true }); return; }
+          done++;
+          if (!file) return this.fail(item, 'MakeMKV could not save the title');
+          const own = join(this.queue.stage, `rip-${item.id}`);
+          item.phase = 'tracks'; // from here on it no longer needs the drive
+          await fs.mkdir(own, { recursive: true });
+          await fs.rename(file, join(own, 'title.mkv'));
+          this.finish(item, join(own, 'title.mkv'), began.get(n));
+        },
+      });
+    } catch (e) { if (e.name !== 'AbortError') console.log(`The titles are ripped one by one: ${e.message}`); }
+    // What was not finished is tried again on its own.
+    for (const i of items) if (i.rip === 'ripping' && i.phase !== 'tracks') Object.assign(i, { rip: 'waiting', phase: null, ripped: 0 });
+    this.begin(null);
+    await fs.rm(dir, { recursive: true, force: true });
+    return signal.aborted || (enough && done > 0);
+  }
+  // Sorting the tracks does not need the drive, so the next title can be ripped meanwhile.
+  finish(item, file, from) {
+    const seconds = (performance.now() - from) / 1000;
+    if (from && seconds > 1) console.log(`Ripped title ${item.title + 1} of ${this.label || 'the disc'} in ${this.name}: ${(item.size / 1e9).toFixed(1)} GB in ${Math.round(seconds / 60)} min, ${(item.size / 1e6 / seconds).toFixed(1)} MB/s${item.readError ? ', with read errors' : ''}`);
+    Object.assign(item, { phase: 'tracks', ripped: 1 });
+    const dir = dirname(file);
+    const abort = new AbortController();
+    this.sorting.set(item, abort);
+    this.sorted = this.sorted.then(async () => {
+      try {
+        abort.signal.throwIfAborted();
+        await this.queue.ripDone(item, await this.sortTracks(item, file, dir, abort.signal));
+      } catch (e) { this.fail(item, e.name === 'AbortError' ? 'Cancelled' : e.message); }
+      this.sorting.delete(item);
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    });
+  }
   // If choosing tracks fails, the full rip with all tracks is kept.
-  async sortTracks(item, file, dir) {
+  async sortTracks(item, file, dir, signal) {
     item.phase = 'tracks';
     const output = join(dir, 'sorted.mkv');
     try {
-      item.tracks = await applyTracks(file, output, { ...this.queue.trackRules(this.queue.groups.get(item.group)), disc: item.discTracks }, this.abort.signal);
+      item.tracks = await applyTracks(file, output, { ...this.queue.trackRules(this.queue.groups.get(item.group)), disc: item.discTracks }, signal);
       return output;
     } catch (e) {
       if (e.name === 'AbortError') throw e;
@@ -538,6 +664,7 @@ class Drive {
     if (!item.rip || item.rip === 'done') return;
     item.rip = 'removed';
     if (this.current === item) this.abort.abort();
+    this.sorting.get(item)?.abort();
   }
 
   // The drive has been unplugged, or another one has been chosen.
@@ -548,6 +675,7 @@ class Drive {
   async close() {
     this.closed = true;
     this.abort?.abort();
+    for (const abort of this.sorting.values()) abort.abort();
     this.menuAbort?.abort();
     await this.busy;
     await this.reading;

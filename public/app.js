@@ -317,6 +317,8 @@ const atSpeed = (speed, left) => {
   const seconds = left / speed;
   return `${bytes(speed)}/s, ${seconds < 60 ? 'less than a minute' : `about ${seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`}`} left`;
 };
+// The title in the drive. The one before it may still be having its tracks sorted.
+const nowRipping = (items) => { const at = items.findIndex((i) => i.rip === 'ripping' && i.phase !== 'tracks'); return at < 0 ? items.findIndex((i) => i.rip === 'ripping') : at; };
 const percentOf = (item) => {
   if (item.rip !== 'ripping' || item.phase) return '';
   const speed = atSpeed(state.drives.find((d) => d.group === item.group)?.speed, item.size * (1 - item.ripped));
@@ -594,13 +596,13 @@ function summary(group, items) {
   if (items.some((i) => i.rip === 'pending')) return { text: chosen.length ? `Ready to rip ${count(chosen.length, 'title')}` : 'No titles chosen', warnings, part: null };
   // Titles that have been sent on already are part of the whole.
   const all = state.items.filter((i) => i.group === group.id && i.rip);
-  const at = all.findIndex((i) => i.rip === 'ripping') + 1;
+  const at = nowRipping(all) + 1;
   const sent = all.filter((i) => i.status === 'done').length;
   const uploaded = sent > 0 && `${sent} uploaded`;
   if (!all.some((i) => ['waiting', 'ripping'].includes(i.rip))) return { text: [`${count(all.filter((i) => i.rip === 'done').length, 'title')} ripped`, uploaded, !group.auto && 'waiting for you to press Upload'].filter(Boolean).join(' · '), warnings, part: null };
   const size = all.reduce((sum, i) => sum + i.size, 0);
   const part = size ? all.reduce((sum, i) => sum + i.size * (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped : 0), 0) / size : 0;
-  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, !all.some((i) => i.rip === 'ripping' && i.phase) && atSpeed(driveOf(group)?.speed, size * (1 - part)), uploaded].filter(Boolean).join(' · '), warnings, part };
+  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, all[at - 1] && !all[at - 1].phase && atSpeed(driveOf(group)?.speed, size * (1 - part)), uploaded].filter(Boolean).join(' · '), warnings, part };
 }
 function foldedCard(group, items) {
   const m = group.match;
@@ -732,7 +734,7 @@ function renderDrives() {
     if (!drivePanels.has(id)) { drivePanels.set(id, drivePanel(id)); $('sources').append(drivePanels.get(id).el); }
     const p = drivePanels.get(id);
     const titles = state.items.filter((i) => i.group === group && i.rip);
-    const at = titles.findIndex((i) => i.rip === 'ripping') + 1;
+    const at = nowRipping(titles) + 1;
     const text = {
       empty: 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: `${label || 'The disc'} is ready to rip`,
       ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at} of ${titles.length}` : ''}`, finished: ok ? 'Done. Insert the next disc' : 'Some titles were not ripped', error,
