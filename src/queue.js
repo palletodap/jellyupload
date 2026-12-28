@@ -36,7 +36,7 @@ export class Queue {
     this.applySettings();
     this.prune();
     this.saver = setInterval(() => this.dirty && this.save(), 2000);
-    this.timer = setInterval(() => this.kick(), Math.min(1000, retryMs));
+    this.timer = setInterval(() => { this.kick(); this.recheck(); }, Math.min(1000, retryMs));
     this.saver.unref(); this.timer.unref();
   }
 
@@ -249,6 +249,7 @@ export class Queue {
     if ('library' in input) group.library = this.settings.libraries(group.type).find((l) => l.id === input.library)?.id ?? null;
     if ('auto' in input) group.auto = Boolean(input.auto);
     if ('tracks' in input) this.pickTracks(group, input.tracks);
+    if (input.skipThere) for (const i of this.itemsOf(group)) if (i.rip === 'pending' && i.there) i.selected = false;
     if ('firstEpisode' in input) this.numberEpisodes(group, integer(input.season) ?? 1, integer(input.firstEpisode));
     await this.refresh(group);
     this.save();
@@ -276,9 +277,22 @@ export class Queue {
     if (!group.match || !items.length) { this.dirty = true; return; }
     try {
       const paths = await this.plan(group, items, false);
-      if (turn === group.turn) items.forEach((i, n) => { if (i.status === 'review') i.dest = paths[n]; });
+      const { names, failed } = await this.onServer(group, items);
+      if (turn === group.turn) {
+        items.forEach((i, n) => { if (i.status === 'review') Object.assign(i, { dest: paths[n], there: names[n] }); });
+        Object.assign(group, { unchecked: failed, nextCheck: Date.now() + 30000 });
+      }
     } catch (e) { if (turn === group.turn) group.error = e.message; }
     this.dirty = true;
+  }
+
+  // Looks again when the server could not be reached.
+  recheck() {
+    for (const group of this.groups.values()) {
+      if (!group.unchecked || group.nextCheck > Date.now()) continue;
+      group.nextCheck = Date.now() + 30000;
+      this.refresh(group);
+    }
   }
 
   async list(dir, strict, files = false) {
@@ -333,6 +347,37 @@ export class Queue {
       const title = match.tmdb && !(i.episodeEnd > i.episode) ? await this.tmdb.episodeTitle(match.tmdb, i.season, i.episode).catch(() => null) : null;
       return posix.join(base, findSeason(seasons, i.season) ?? seasonFolder(i.season), episodeFile(match, i, title));
     }));
+  }
+
+  // The file on the server that already holds each title, whatever it is called, so nothing is ripped twice.
+  async onServer(group, items) {
+    const root = this.settings.libraries(group.type).find((l) => l.id === group.target)?.path;
+    if (!root) return { names: items.map(() => null), failed: false };
+    let failed = Boolean(this.listings.get(root)?.failed);
+    const videos = async (dir) => {
+      const names = await this.list(dir, false, true);
+      failed ||= Boolean(this.listings.get(`${dir}/*`)?.failed);
+      return names.filter((n) => kindOf(n) === 'video' && !/-(trailer|sample|behindthescenes|deleted|deletedscene|featurette|interview|scene|short|clip|other|extra)\.\w+$/i.test(n));
+    };
+    const base = group.existing && posix.join(root, group.existing);
+    if (group.type !== 'tv') {
+      const inFolder = base ? (await videos(base))[0] : null;
+      // A movie can also lie directly in the library, without a folder.
+      const loose = inFolder ? [] : await videos(root);
+      const stem = findExisting(loose.map((n) => posix.parse(n).name), group.match);
+      const name = inFolder ?? loose.find((n) => posix.parse(n).name === stem) ?? null;
+      return { names: items.map((i) => (i.kind === 'video' && !i.extra ? name : null)), failed };
+    }
+    const wanted = items.map((i) => i.kind === 'video' && !i.extra && i.season !== null && i.episode !== null);
+    if (!base || !wanted.includes(true)) return { names: items.map(() => null), failed };
+    const folders = await this.list(base);
+    failed ||= Boolean(this.listings.get(base)?.failed);
+    const found = [];
+    for (const folder of ['', ...new Set(items.filter((i, n) => wanted[n]).map((i) => findSeason(folders, i.season)).filter(Boolean))]) {
+      for (const name of await videos(posix.join(base, folder))) found.push({ name, ...parse(posix.join(folder, name)) });
+    }
+    const names = items.map((i, n) => (wanted[n] && found.find((f) => f.season === i.season && f.episode <= i.episodeEnd && f.episodeEnd >= i.episode)?.name) || null);
+    return { names, failed };
   }
 
   // Extra material goes in a folder of its own kind. Without a name it gets the first free number.
@@ -560,6 +605,7 @@ export class Queue {
         this.save();
         await target.rename(item.part, item.dest, item.overwrite);
       }
+      this.listings.clear(); // the server has something new
       Object.assign(item, { status: 'done', sent: item.size, finished: Date.now(), attempts: 0, local: true });
       this.needScan = true;
       this.listings.clear();
@@ -590,7 +636,7 @@ export class Queue {
   state() {
     return {
       ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
-      groups: [...this.groups.values()].map(({ turn, key, nextAuto, picked, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
+      groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
         : i.rip && !i.tracks ? { ...i, discTracks: planTracks(i.discTracks, this.trackRules(this.groups.get(i.group))) } : i)),
     };

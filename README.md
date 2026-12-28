@@ -28,7 +28,7 @@ Working through a pile of DVDs looks like this:
 2. Check the suggestion, turn on **Upload when ripped**, and press **Rip and upload**.
 3. The disc is ejected when it has been ripped. Insert the next one while the last is still uploading.
 
-One disc is ripped at a time. Files can go to as many movie and show libraries as you have. Your Jellyfin server can be another machine or a NAS you reach over SFTP, or the files can be saved in a folder on the same machine. There are no accounts and no cloud: everything runs on your own network and is set up in the browser.
+Each drive rips one disc at a time. Files can go to as many movie and show libraries as you have. Your Jellyfin server can be another machine or a NAS you reach over SFTP, or the files can be saved in a folder on the same machine. There are no accounts and no cloud: everything runs on your own network and is set up in the browser.
 
 ## How it works
 
@@ -73,6 +73,7 @@ Connect a DVD drive to the JellyUpload machine. It is found by itself and shown 
 
 - **Nothing is ripped until you say so.** The disc is read and everything is prepared; you press **Rip**. Turn on **Upload when ripped** to have each title uploaded as soon as it is ripped, while the rest of the disc is still being ripped. You can turn it on or off during the rip.
 - **The drive rests.** When the disc has been read, the motor stops. It starts again when you press **Rip** or **Read again**, so a disc can stay in the drive without noise. **Eject** also works while the disc is being read, and is hidden while the tray is open.
+- **Nothing is ripped twice.** Before you press **Rip**, JellyUpload looks on the server and marks the movies and episodes that are already there. Episodes are recognized by their season and episode number, whatever the files are called. Press **Skip them** to leave them out, or rip them anyway.
 - **Edit while it rips.** Title, season and episode can be changed at any time before the upload. With **Upload when ripped** on, that means before the title has been ripped.
 - **TV shows:** a disc does not say which episodes it holds. Enter the first one and number the rest in order. Look out for the warning when a length does not match TMDB.
 - **The disc's own menu:** press **Show disc menu** to see it, with every button marked with the title it plays. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. A menu that moves is played as a video, which you can pause and drag back and forth when the text fades in late. Text that a DVD player only shows on the selected button is shown on all of them. **Show titles** hides the marks if they cover something. On some discs the picture is copy protected and only the buttons can be shown, unless you [add support for it](docs/install.md#copy-protected-disc-menus).

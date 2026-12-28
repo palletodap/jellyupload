@@ -476,6 +476,7 @@ function fileRow(group, item, alone) {
     h('div', { className: 'grow' },
       h('p', { className: 'name', title: item.dest }, !on ? source : item.dest ? base(item.dest) : group.match ? 'Choose season and episode' : source),
       on && (item.dest || group.match) && h('p', { className: 'soft' }, status, item.rip === 'ripping' && h('span', { id: `rip-text-${item.id}` }, percentOf(item)), status && ' · ', source),
+      item.there && h('p', { className: on ? 'warn' : 'soft' }, !on ? `Already on the server: ${item.there}` : item.dest && base(item.dest) === item.there ? 'Already on the server. You will be asked before it is replaced.' : `Already on the server as ${item.there}. Both files would be kept.`),
       item.readError && h('p', { className: 'warn' }, 'The drive had trouble reading the disc, which may be dirty or scratched. Watch the video before you upload it.'),
       pending && item.copyOf && h('p', { className: 'soft' }, `${Math.round(item.copyOf.part * 100)}% repeats other titles, mostly title ${item.copyOf.title + 1}`),
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
@@ -502,6 +503,15 @@ function numbering(group, items) {
     h('label', {}, 'Season', h('input', { name: 'season', id: `s-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.season ?? group.disc.season ?? 1 })),
     h('label', {}, 'starts with episode', h('input', { name: 'firstEpisode', id: `f-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.episode ?? '' })),
     h('button', {}, 'Number all'));
+}
+// Offers to leave out what is already on the server.
+const alreadyThere = (items) => items.filter((i) => i.rip === 'pending' && i.selected && i.there);
+function skipRow(group, items) {
+  const there = alreadyThere(items).length;
+  if (!there) return null;
+  const chosen = items.filter((i) => i.selected).length;
+  const text = group.type === 'movie' ? 'This movie is already on the server.' : there < chosen ? `${there} of ${titles(chosen)} ${there === 1 ? 'is' : 'are'} already on the server.` : `${there === 1 ? 'This title is' : 'All the chosen titles are'} already on the server.`;
+  return h('div', { className: 'numbering there' }, h('span', { className: 'warn' }, text), h('button', { type: 'button', id: `skip-${group.id}`, onclick: () => act(() => api('PATCH', `groups/${group.id}`, { skipThere: true })) }, there === 1 ? 'Skip it' : 'Skip them'));
 }
 // Choose which audio and subtitles to keep from the disc.
 function trackRows(group, items) {
@@ -577,7 +587,8 @@ function summary(group, items) {
   const failed = items.filter((i) => i.rip === 'failed').length;
   const unread = items.filter((i) => i.readError).length;
   const unnumbered = group.type === 'tv' && group.match ? chosen.filter((i) => !i.extra && (i.season === null || i.episode === null)).length : 0;
-  const warnings = [group.error, !group.match && !group.searching && 'Title not found', group.match && !group.certain && 'Check that the title is right', failed > 0 && `${count(failed, 'title')} could not be ripped`,
+  const there = alreadyThere(items).length;
+  const warnings = [group.error, there > 0 && `${count(there, 'title')} already on the server`, !group.match && !group.searching && 'Title not found', group.match && !group.certain && 'Check that the title is right', failed > 0 && `${count(failed, 'title')} could not be ripped`,
     unnumbered > 0 && `Choose episode for ${count(unnumbered, 'title')}`, unread > 0 && `The drive had trouble reading ${count(unread, 'title')}`].filter(Boolean);
   if (!group.disc) return { text: `${count(items.length, 'file')} ready for review`, warnings, part: null };
   if (items.some((i) => i.rip === 'pending')) return { text: chosen.length ? `Ready to rip ${count(chosen.length, 'title')}` : 'No titles chosen', warnings, part: null };
@@ -606,7 +617,7 @@ function foldedCard(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (folded.has(group.id)) {
     const { text, warnings, part } = summary(group, items);
@@ -641,7 +652,8 @@ function renderCard(group, force) {
           group.menus > 0 && h('button', { type: 'button', className: 'external', onclick: () => openMenu(group.id) }, 'Show disc menu')),
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
-        group.existing && group.type === 'movie' && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
+        group.unchecked && h('p', { className: 'pill' }, 'The server could not be checked for titles it already has. Trying again'),
+        group.existing && group.type === 'movie' && !items.some((i) => i.there) && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
         !state.ready ? h('p', { className: 'pill' }, 'Set up the connection and libraries under Settings first')
           : !state.libraries.some((l) => l.type === group.type) && h('p', { className: 'pill' }, `Add a library for ${group.type === 'tv' ? 'shows' : 'movies'} under Settings first`),
         group.error && h('p', { className: 'bad' }, group.error)),
@@ -650,6 +662,7 @@ function renderCard(group, force) {
     libraryRow(group),
     numbering(group, items),
     trackRows(group, items),
+    skipRow(group, items),
     h('ul', {}, shown.map((i) => fileRow(group, i, shown.length === 1))),
     shortTitles(group, items),
     footer(group, items));

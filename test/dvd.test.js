@@ -437,3 +437,52 @@ test('ejecting while the disc is being read', async (t) => {
     assert.equal(drive.state.open, await drive.trayState() === 'open'); // Eject is hidden when the tray is out
   }
 });
+
+test('what is already on the server is found before the rip', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-there-'));
+  const season = join(root, 'serier/The Bear (2022)/Sæson 2');
+  await fs.mkdir(season, { recursive: true });
+  await fs.mkdir(join(root, 'film/Alene hjemme 2 (1992) [tmdbid-772]'), { recursive: true });
+  for (const name of ['the.bear.s02e01-e02.dvdrip.avi', 'The Bear S02E03.srt', 'The Bear S03E03.mkv']) await fs.writeFile(join(season, name), 'x');
+  const tmdb = mockTmdb().listen(0, '127.0.0.1');
+  await once(tmdb, 'listening');
+  const device = join(root, 'disc');
+  const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 1e6, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', path: join(root, 'film') }, { type: 'tv', path: join(root, 'serier') }], tmdbKey: 'k', dvdDrive: device }));
+  queue.applySettings();
+  await fs.writeFile(device, discImage('THE_BEAR_S2_D1'));
+  await drives.poll();
+  const items = [...queue.items.values()];
+  const until = async (check) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(check()); };
+  await until(() => items[0].dest);
+  // A double episode covers two titles. A subtitle or another season does not count.
+  const old = 'the.bear.s02e01-e02.dvdrip.avi';
+  assert.deepEqual(items.map((i) => i.there), [old, old, null, null]);
+  const group = [...queue.groups.values()][0];
+  await queue.editGroup(group.id, { season: '2', firstEpisode: '2' });
+  assert.deepEqual(items.map((i) => i.there), [old, null, null, null]);
+  await queue.editGroup(group.id, { skipThere: true });
+  assert.deepEqual(items.map((i) => i.selected), [false, true, true, false]);
+
+  // Movies: an empty folder does not count, nor does a trailer. A file directly in the library does.
+  const film = join(root, 'film');
+  const check = async () => { queue.listings.clear(); await queue.setMatch(group.id, { type: 'movie', tmdb: 772 }); return items.find((i) => i.selected).there; };
+  assert.equal(await check(), null);
+  await fs.writeFile(join(film, 'Alene hjemme 2 (1992) [tmdbid-772]/Alene hjemme 2-trailer.mp4'), 'x');
+  assert.equal(await check(), null);
+  await fs.writeFile(join(film, 'Home Alone 2 - Lost in New York (1992).avi'), 'x');
+  assert.equal(await check(), 'Home Alone 2 - Lost in New York (1992).avi');
+  await fs.writeFile(join(film, 'Alene hjemme 2 (1992) [tmdbid-772]/film.mkv'), 'x');
+  assert.equal(await check(), 'film.mkv');
+
+  // When the server does not answer, that is said, and it is tried again.
+  const { list } = queue.target;
+  queue.target.list = async () => { throw new Error('No connection'); };
+  assert.equal(await check(), null);
+  assert.equal(group.unchecked, true);
+  queue.target.list = list;
+  queue.listings.clear();
+  group.nextCheck = 0;
+  await until(() => group.unchecked === false && items.find((i) => i.selected).there === 'film.mkv');
+});
