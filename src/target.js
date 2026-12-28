@@ -9,8 +9,10 @@ const WINDOW = 64; // blocks in flight; keeps the speed up on high-latency conne
 
 class LocalTarget {
   rewind = 0;
-  async list(dir) {
+  // The folders in a folder, or its files.
+  async list(dir, files) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
+    if (files) return entries.filter((e) => e.isFile()).map((e) => e.name);
     return entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).map((e) => e.name);
   }
   async size(path) {
@@ -84,8 +86,9 @@ class SftpTarget {
       try { sftp[method](...args, (e, value) => (e ? done(reject, e) : done(resolve, value))); } catch (e) { done(reject, e); }
     });
   }
-  async list(dir) {
+  async list(dir, files) {
     const entries = await this.call('readdir', dir);
+    if (files) return entries.filter((e) => e.attrs.isFile()).map((e) => e.filename);
     return entries.filter((e) => e.attrs.isDirectory() || e.attrs.isSymbolicLink()).map((e) => e.filename).filter((n) => n !== '.' && n !== '..');
   }
   async size(path) {

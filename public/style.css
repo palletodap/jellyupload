@@ -144,3 +144,5 @@ html{caret-color:transparent}input,textarea,select{caret-color:auto}
 
 #update+h3{margin-top:28px}
 #power{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:12px 20px;margin-bottom:14px}#power[hidden]{display:none}
+.fields .kind,.fields input.long{font-size:15px}.fields .kind{width:164px}.fields input.long{width:230px}.more{padding:8px 20px;border-top:1px solid var(--line)}.menu-titles input.long{width:100%}
+@media(max-width:720px){.fields:has(.kind){flex-wrap:wrap;flex-basis:100%}.fields label:has(.kind){flex-basis:100%}.fields .kind,.fields input.long{width:100%;font-size:16px}}

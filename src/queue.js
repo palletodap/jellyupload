@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { kindOf, normalize, parse } from './parse.js';
-import { clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
+import { EXTRAS, clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
 import { findCopies, pickTitles } from './dvd.js';
 import { makeTrickplay, trickplayDir } from './trickplay.js';
 import { createTarget, sendFile } from './target.js';
@@ -177,7 +177,7 @@ export class Queue {
   chooseTitles(group) {
     const items = this.itemsOf(group).filter((i) => i.rip === 'pending');
     const picked = pickTitles(items.map((i) => ({ index: i.title, seconds: i.seconds, cells: i.cells })), group.type);
-    for (const i of items) i.selected = picked.includes(i.title);
+    for (const i of items) Object.assign(i, { selected: picked.includes(i.title), extra: null, season: null });
     this.numberEpisodes(group, group.disc.season ?? 1, group.disc.number > 1 ? null : 1);
   }
   // Which audio and subtitles to keep: what is ticked for the disc, and otherwise the settings.
@@ -208,6 +208,7 @@ export class Queue {
   numberEpisodes(group, season, first) {
     let next = first;
     for (const i of this.itemsOf(group, 'review')) {
+      if (i.extra || (i.season === 0 && season !== 0)) continue; // extra material and specials have their own place
       const on = group.type === 'tv' && (i.rip !== 'pending' || i.selected);
       i.season = on ? season : null;
       i.episode = i.episodeEnd = on && next !== null ? next++ : null;
@@ -246,7 +247,7 @@ export class Queue {
         const items = this.itemsOf(group, 'review');
         let ready = items.filter((i) => i.rip === 'done');
         // An episode without a number waits for one. When everything has been ripped, the user is told.
-        if (items.some((i) => ['waiting', 'ripping'].includes(i.rip)) && group.type === 'tv') ready = ready.filter((i) => i.season !== null && i.episode !== null);
+        if (items.some((i) => ['waiting', 'ripping'].includes(i.rip)) && group.type === 'tv') ready = ready.filter((i) => i.extra || (i.season !== null && i.episode !== null));
         if (!ready.length) continue;
         try { await this.approve(group.id, ready.map((i) => i.id)); group.error = null; } catch (e) {
           group.error = e.message;
@@ -293,18 +294,19 @@ export class Queue {
     this.dirty = true;
   }
 
-  async list(dir, strict) {
-    const hit = this.listings.get(dir);
+  async list(dir, strict, files = false) {
+    const key = files ? `${dir}/*` : dir;
+    const hit = this.listings.get(key);
     if (hit && hit.until > Date.now() && !(strict && hit.failed)) return hit.names;
     let names = [];
     let failed = false;
-    try { names = await this.target.list(dir); } catch (e) {
+    try { names = await this.target.list(dir, files); } catch (e) {
       if (e.code !== 2 && e.code !== 'ENOENT') {
         if (strict) throw new HttpError(502, `Cannot read ${dir}: ${e.message}`);
         failed = true;
       }
     }
-    this.listings.set(dir, { names, failed, until: Date.now() + (failed ? 10000 : 60000) });
+    this.listings.set(key, { names, failed, until: Date.now() + (failed ? 10000 : 60000) });
     return names;
   }
 
@@ -331,17 +333,41 @@ export class Queue {
     group.existing = existing;
     const folder = existing ?? folderName(match, this.settings.values[tv ? 'showIds' : 'movieIds']);
     const base = posix.join(root, folder);
+    const extras = await this.planExtras(group, base, strict);
     if (!tv) {
-      const videos = this.itemsOf(group).filter((i) => i.kind === 'video');
+      const videos = this.itemsOf(group).filter((i) => i.kind === 'video' && !i.extra);
       const versions = videos.length > 1 && new Set(videos.map((v) => v.resolution)).size === videos.length;
-      return items.map((i) => posix.join(base, movieFile(folder, i, versions ? i.resolution : null)));
+      return items.map((i) => extras.get(i) ?? posix.join(base, movieFile(folder, i, versions ? i.resolution : null)));
     }
     const seasons = await this.list(base, strict);
     return Promise.all(items.map(async (i) => {
+      if (i.extra) return extras.get(i);
       if (i.season === null || i.episode === null) return null;
       const title = match.tmdb && !(i.episodeEnd > i.episode) ? await this.tmdb.episodeTitle(match.tmdb, i.season, i.episode).catch(() => null) : null;
       return posix.join(base, findSeason(seasons, i.season) ?? seasonFolder(i.season), episodeFile(match, i, title));
     }));
+  }
+
+  // Extra material goes in a folder of its own kind. Without a name it gets the first free number.
+  async planExtras(group, base, strict) {
+    const paths = new Map();
+    const waiting = this.itemsOf(group, 'review').filter((i) => i.extra);
+    if (!waiting.length) return paths;
+    const folders = await this.list(base, strict);
+    const used = new Set([...this.items.values()].filter((i) => i.dest && i.status !== 'review').map((i) => i.dest.toLowerCase()));
+    for (const i of waiting) {
+      const dir = posix.join(base, folders.find((f) => f.toLowerCase() === i.extra) ?? i.extra);
+      const there = await this.list(dir, strict, true);
+      const path = (name) => posix.join(dir, clean(name) + posix.extname(i.name).toLowerCase());
+      let to = path(i.extraName || posix.parse(i.name).name);
+      if (!i.extraName && i.rip) {
+        const taken = (p) => used.has(p.toLowerCase()) || there.some((n) => n.toLowerCase() === posix.basename(p).toLowerCase());
+        for (let n = 1; taken(to = path(`${EXTRAS[i.extra]} ${n}`)); n++);
+      }
+      used.add(to.toLowerCase());
+      paths.set(i, to);
+    }
+    return paths;
   }
 
   async setMatch(id, { type, tmdb, title, year }) {
@@ -361,10 +387,31 @@ export class Queue {
     if (item.status !== 'review') throw new HttpError(409, 'The file has already been approved');
     for (const key of ['season', 'episode', 'episodeEnd']) if (key in input) item[key] = integer(input[key]);
     if (!(item.episodeEnd > item.episode)) item.episodeEnd = item.episode;
-    if ('selected' in input && item.rip === 'pending') item.selected = Boolean(input.selected);
+    const group = this.group(item.group);
+    if ('selected' in input && item.rip === 'pending') {
+      item.selected = Boolean(input.selected);
+      this.sortSelected(group, item);
+    }
+    if ('type' in input && item.kind === 'video') {
+      const extra = Object.hasOwn(EXTRAS, input.type) ? input.type : null;
+      if (!extra && group.type === 'tv') Object.assign(item, { season: input.type === 'special' ? 0 : this.usualSeason(group, item), episode: null, episodeEnd: null });
+      Object.assign(item, { extra, guessed: false });
+    }
+    if ('extraName' in input) item.extraName = String(input.extraName ?? '').trim().slice(0, 120);
     if ('lang' in input) item.lang = /^[a-z]{2,3}$/.test(input.lang) ? input.lang : null;
-    await this.refresh(this.group(item.group));
+    await this.refresh(group);
     this.save();
+  }
+  usualSeason(group, item) { return this.itemsOf(group).find((i) => i !== item && !i.extra && i.season)?.season ?? group.disc?.season ?? 1; }
+  // A disc has one movie, so what else is ticked must be extra material, until the user says otherwise.
+  sortSelected(group, item) {
+    if (group.type === 'tv') {
+      if (item.selected && !item.extra && item.season === null) item.season = this.usualSeason(group, item);
+      return;
+    }
+    const on = this.itemsOf(group, 'review').filter((i) => i.selected);
+    if (item.selected && !item.extra && on.some((i) => i !== item && !i.extra)) Object.assign(item, { extra: 'extras', guessed: true });
+    if (!item.selected && on.length === 1 && on[0].guessed) Object.assign(on[0], { extra: null, guessed: false });
   }
 
   // Approves the whole group, or only the items in `only`.

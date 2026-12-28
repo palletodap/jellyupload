@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createApp } from '../src/server.js';
-import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
+import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, looksLikeSeries, readLabel } from '../src/dvd.js';
 import { gunzipSync } from 'node:zlib';
 import { cellsOf, readLayout } from '../src/ifo.js';
 import { mockTmdb } from './mock-tmdb.js';
@@ -329,4 +329,69 @@ test('episodes that are parts of one "Play all" title', async (t) => {
   assert.deepEqual(pickTitles(titles, 'tv'), [0, 1]);
   // Nothing is claimed about a title whose length does not fit.
   assert.equal(cellsOf({ number: 1, part: 0, seconds: 1300 }, layout), undefined);
+});
+
+test('specials and extra material', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-extra-'));
+  const tmdb = mockTmdb().listen(0, '127.0.0.1');
+  await once(tmdb, 'listening');
+  const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 1e6 });
+  t.after(async () => { tmdb.close(); tmdb.closeAllConnections(); await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  settings.update(settings.merge({ storage: 'local', trickplay: 'off', tmdbKey: 'k', libraries: [{ type: 'movie', path: join(root, 'film') }, { type: 'tv', path: join(root, 'serier') }] }));
+  queue.applySettings();
+  const disc = (type, minutes) => queue.addDisc({ title: 'The Bear', season: type === 'tv' ? 2 : null, disc: 1, label: 'DISC', type, titles: minutes.map((m, index) => ({ index, seconds: m * 60, bytes: 1000, tracks: { audio: [], subs: [] } })) });
+  const wait = async (check) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(check()); };
+  const names = (list) => list.map((i) => i.dest && i.dest.split('/').slice(-2).join('/'));
+
+  // Show: short titles are listed but never chosen. Extras and specials keep their place when the rest is numbered.
+  const show = disc('tv', [30, 31, 3, 29, 12, 14]);
+  await wait(() => show.match);
+  const all = queue.itemsOf(show);
+  assert.deepEqual(all.map((i) => i.selected), [true, true, false, true, false, false]);
+  for (const n of [2, 4, 5]) await queue.editItem(all[n].id, { selected: true });
+  assert.deepEqual([all[4].season, all[4].episode], [2, null]);
+  await queue.editItem(all[2].id, { type: 'deleted scenes' });
+  await queue.editItem(all[4].id, { type: 'behind the scenes', extraName: 'In the kitchen: part 1/2' });
+  await queue.editItem(all[5].id, { type: 'special' });
+  await queue.editItem(all[5].id, { episode: 1 });
+  await queue.editGroup(show.id, { season: 2, firstEpisode: 1 });
+  assert.deepEqual(all.map((i) => i.episode), [1, 2, null, 3, null, 1]);
+  assert.deepEqual([names(all)[2], names(all)[4]], ['deleted scenes/Deleted scene 1.mkv', 'behind the scenes/In the kitchen - part 1-2.mkv']);
+  assert.match(all[5].dest, /\/Season 00\/The Bear \(2022\) S00E01/);
+
+  // A number already used on the server is skipped, whatever the case of the folder.
+  const base = all[2].dest.split('/').slice(0, -2).join('/');
+  await fs.mkdir(join(base, 'Deleted Scenes'), { recursive: true });
+  await fs.writeFile(join(base, 'Deleted Scenes/Deleted scene 1.mkv'), '');
+  queue.listings.clear();
+  await queue.editItem(all[2].id, {});
+  assert.equal(names(all)[2], 'Deleted Scenes/Deleted scene 2.mkv');
+  await queue.editItem(all[2].id, { type: 'episode' });
+  assert.deepEqual([all[2].extra, all[2].season, all[2].dest], [null, 2, null]);
+  await queue.editItem(all[2].id, { type: 'interviews' });
+
+  // All of it is uploaded, each to its own place.
+  for (const i of all) { await fs.writeFile(queue.stagePath(i), 'x'.repeat(1000)); Object.assign(i, { rip: 'done', received: 1000 }); }
+  await queue.approve(show.id);
+  await wait(() => all.every((i) => i.status === 'done'));
+  assert.deepEqual((await fs.readdir(base)).sort(), ['Deleted Scenes', 'Season 00', 'Season 02', 'behind the scenes', 'interviews']);
+
+  // Movie: a second title is extra material, unless it replaces the first.
+  const movie = disc('movie', [100, 20, 5]);
+  await queue.setMatch(movie.id, { type: 'movie', title: 'Some Movie', year: 2006 });
+  const [main, making, trailer] = queue.itemsOf(movie);
+  await queue.editItem(making.id, { selected: true });
+  await queue.editItem(trailer.id, { selected: true });
+  await queue.editItem(trailer.id, { type: 'trailers' });
+  assert.deepEqual(names([main, making, trailer]), ['Some Movie (2006)/Some Movie (2006).mkv', 'extras/Extra 1.mkv', 'trailers/Trailer 1.mkv']);
+  await queue.editItem(trailer.id, { selected: false });
+  await queue.editItem(main.id, { selected: false });
+  assert.deepEqual([making.extra, names([making])[0]], [null, 'Some Movie (2006)/Some Movie (2006).mkv']);
+});
+test('short titles do not affect the choice of the long ones', () => {
+  const cell = (first, last) => ({ set: 1, first, last });
+  const titles = [[5400, cell(0, 999)], ...Array.from({ length: 10 }, (_, i) => [540, cell(i * 100, i * 100 + 99)]), [120, cell(2000, 2050)]].map(([seconds, c], index) => ({ index, seconds, cells: [c] }));
+  assert.deepEqual(pickTitles(titles, 'movie'), [0]);
+  assert.equal(looksLikeSeries(titles, null), false);
+  assert.deepEqual([...findCopies(titles).keys()], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });

@@ -8,7 +8,8 @@ import { cellsOf, jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
-const MIN_SECONDS = 600; // shorter titles are menus and trailers
+const MIN_SECONDS = 30; // shorter titles are logos and parts of menus
+const isShort = (t) => t.seconds < 600; // extra material at most, so never chosen by itself
 const NO_MEDIA = new Set(['ENOMEDIUM', 'EIO', 'EMEDIUMTYPE', 'ENXIO', 'EBUSY', 'EAGAIN']);
 const GENERIC = /^(dvd ?(video|volume|rom)?( ?\d+)?|logical volume id|undefined|untitled|disc ?\d*|disk ?\d*|new|cdrom|video ts)$/i;
 
@@ -94,12 +95,13 @@ export function parseLabel(label) {
 
 // Finds titles that mostly repeat video from other titles of similar length (`cells` comes from readLayout).
 // Some discs have each episode both whole and without the intro; the whole one is kept.
+// Short titles say nothing about the long ones, but can be a scene from one of them.
 // Returns Map(index → { title, part }): the title it has most in common with, and how much of it is repeated.
 export function findCopies(titles) {
   const kept = [];
   const copies = new Map();
-  for (const t of titles.filter((x) => x.cells?.length).sort((a, b) => jumps(a.cells) - jumps(b.cells) || b.seconds - a.seconds || a.index - b.index)) {
-    const alike = kept.filter((k) => Math.abs(k.seconds - t.seconds) <= t.seconds * 0.5);
+  for (const t of titles.filter((x) => x.cells?.length).sort((a, b) => isShort(a) - isShort(b) || jumps(a.cells) - jumps(b.cells) || b.seconds - a.seconds || a.index - b.index)) {
+    const alike = kept.filter((k) => (isShort(t) && !isShort(k)) || Math.abs(k.seconds - t.seconds) <= t.seconds * 0.5);
     const part = shared(t.cells, alike.flatMap((k) => k.cells));
     if (part < 0.5) { kept.push(t); continue; }
     const most = alike.map((k) => [shared(t.cells, k.cells), k.index]).sort((a, b) => b[0] - a[0])[0][1];
@@ -123,7 +125,9 @@ export function titleOf({ number, set, sector }, titles) {
 // Episodes: the largest group of titles of similar length. Movie: the longest one.
 export function pickTitles(all, type) {
   const copies = findCopies(all);
-  const titles = all.filter((t) => !copies.has(t.index));
+  const kept = all.filter((t) => !copies.has(t.index));
+  const long = kept.filter((t) => !isShort(t));
+  const titles = long.length ? long : kept;
   if (!titles.length) return [];
   if (type === 'movie') return [titles.reduce((a, b) => (b.seconds > a.seconds ? b : a)).index];
   const groups = titles.map((t) => titles.filter((o) => Math.abs(o.seconds - t.seconds) <= t.seconds * 0.2));

@@ -85,6 +85,8 @@ Start with a movie; it is easier than a TV show.
 
 **TV shows:** check the season and the first episode, and press **Number all**. **Show disc menu** shows the menu of the disc and which title each button plays, which often tells which episode is which. Let the menu play for a moment if the names are not there at once. Leave **Upload when ripped** off the first time, as it sends each episode as soon as it is ripped. When an episode has been ripped, press its play button to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
 
+**Extra material:** tick the title and choose its **Type**. *Special* is for the ones TMDB knows. The others, such as *Behind the scenes*, only need a name, and Jellyfin shows them on the page of the movie or show. Clips under 10 minutes appear when you press **Show short titles**.
+
 ## Connect with SSH
 
 You only need this for troubleshooting. SSH lets you type commands on the upload machine from your normal computer, so you can copy and paste.

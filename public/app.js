@@ -329,6 +329,7 @@ async function openMenu(groupId) {
   const episodeField = (title) => {
     const group = state.groups.find((g) => g.id === groupId);
     const item = itemOf(title);
+    if (item?.extra && item.status === 'review' && (item.rip !== 'pending' || item.selected)) return extraName(item, `menu-title-${title}`);
     if (!item || group?.type !== 'tv') return h('span', { className: 'soft' }, item ? '' : 'Not in the list');
     if (item.status !== 'review') return h('span', { className: 'soft' }, item.dest ? base(item.dest) : '');
     if (item.rip === 'pending' && !item.selected) return h('span', { className: 'soft' }, 'Not chosen for ripping');
@@ -382,7 +383,7 @@ function renderPlots(box, groupId, itemId) {
   const item = items.find((i) => i.id === itemId);
   if (!group || !item) return;
   $('dialog-title').textContent = item.dest ? base(item.dest) : item.name;
-  const all = episodesOf(group, item.season);
+  const all = item.extra ? [] : episodesOf(group, item.season);
   const mine = (e) => e.number >= item.episode && e.number <= item.episodeEnd;
   const plot = (e, extra) => h('div', { className: 'about' }, e.still && h('img', { src: `https://image.tmdb.org/t/p/w300${e.still}`, alt: '' }),
     h('div', {}, h('p', { className: 'name' }, `${e.number}. ${e.name}`, tmdbEpisode(group, item.season, e.number)), h('p', { className: 'soft' }, e.overview || 'TMDB has no description of this episode.'), extra));
@@ -417,11 +418,31 @@ function tmdbEpisode(group, season, number, text) {
   if (!text) link.className = 'external small';
   return link;
 }
+const EXTRAS = { extras: 'Extra', 'behind the scenes': 'Behind the scenes', 'deleted scenes': 'Deleted scene', interviews: 'Interview', featurettes: 'Featurette', trailers: 'Trailer' };
+const extraName = (item, id = `extra-${item.id}`) => h('input', { id, className: 'long', 'aria-label': `Name of title ${(item.title ?? 0) + 1}`, defaultValue: item.extraName ?? '', maxLength: 120, placeholder: item.dest ? base(item.dest).replace(/\.\w+$/, '') : EXTRAS[item.extra], onchange: (e) => act(() => api('PATCH', `items/${item.id}`, { extraName: e.target.value })) });
+// What a video is. Specials are season 0 on TMDB and in Jellyfin.
+function typePicker(group, item) {
+  const own = group.type === 'tv' ? { episode: 'Episode', special: 'Special' } : { movie: 'Movie' };
+  const options = (list) => Object.entries(list).map(([value, text]) => h('option', { value }, text));
+  const select = h('select', { id: `type-${item.id}`, className: 'kind', onchange: (e) => act(() => api('PATCH', `items/${item.id}`, { type: e.target.value })) }, options(own), h('optgroup', { label: 'Extra material' }, options(EXTRAS)));
+  select.value = item.extra ?? (group.type !== 'tv' ? 'movie' : item.season === 0 ? 'special' : 'episode');
+  return h('label', {}, 'Type', select);
+}
+const shorts = new Set(); // discs where the short titles are shown
+const isShort = (i) => i.rip === 'pending' && !i.selected && i.seconds < 600;
+function shortTitles(group, items) {
+  const count = items.filter(isShort).length;
+  if (!count || count === items.length) return null;
+  const open = shorts.has(group.id);
+  return h('p', { className: 'more' }, h('button', { type: 'button', className: 'link', id: `short-${group.id}`, 'aria-expanded': String(open), onclick: () => { if (open) shorts.delete(group.id); else shorts.add(group.id); renderCard(group, true); } }, open ? 'Hide short titles' : `Show ${count} short title${count === 1 ? '' : 's'}`));
+}
 function fileRow(group, item, alone) {
   const patch = (body) => act(() => api('PATCH', `items/${item.id}`, body));
   const number = (text, key, value = item[key]) => h('label', {}, text, h('input', { id: `${key}-${item.id}`, inputMode: 'numeric', defaultValue: value ?? '', onchange: (e) => patch({ [key]: e.target.value }) }));
-  const tv = group.type === 'tv';
+  const tv = group.type === 'tv' && !item.extra;
+  const special = tv && item.season === 0;
   const pending = item.rip === 'pending';
+  const typed = item.kind === 'video' && (group.type === 'tv' || item.extra || group.disc || !alone);
   const on = !pending || item.selected;
   const episodes = tv ? episodesOf(group, item.season) : [];
   const known = episodes.filter((e) => e.number >= item.episode && e.number <= item.episodeEnd);
@@ -432,7 +453,7 @@ function fileRow(group, item, alone) {
   let episode = headed(h('input', { id: `episode-${item.id}`, inputMode: 'numeric', defaultValue: item.episode ?? '', onchange: (e) => patch({ episode: e.target.value }) }), '');
   if (episodes.length) {
     const select = h('select', { id: `episode-${item.id}`, onchange: (e) => patch({ episode: e.target.value, episodeEnd: e.target.value }) },
-      h('option', { value: '' }, 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}${e.minutes ? ` (${e.minutes} min)` : ''}`)),
+      h('option', { value: '' }, special ? 'Choose special' : 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}${e.minutes ? ` (${e.minutes} min)` : ''}`)),
       item.episode !== null && !episodes.some((e) => e.number === item.episode) && h('option', { value: item.episode }, `${item.episode}. Unknown episode`));
     select.value = item.episode ?? '';
     episode = headed(select, 'wide');
@@ -455,8 +476,10 @@ function fileRow(group, item, alone) {
       mismatch && h('p', { className: 'warn' }, `The episode is ${expected} min on TMDB, but ${minutes(item.seconds)} on the disc. `,
         !isDouble && !doubles.has(item.id) && h('button', { className: 'link', onclick: () => { doubles.add(item.id); renderCard(group, true); $(`episodeEnd-${item.id}`)?.focus(); } }, 'Is it a double episode?')),
       item.rip === 'ripping' && h('progress', { id: `rip-${item.id}`, max: 1, value: item.ripped, 'aria-label': 'Rip progress' })),
-    on && (tv || item.kind === 'subtitle') && h('div', { className: 'fields' },
-      tv && [number('Season', 'season'), episode],
+    on && (tv || typed || item.kind === 'subtitle') && h('div', { className: 'fields' },
+      typed && typePicker(group, item),
+      item.extra && h('label', { className: 'wide' }, 'Name', extraName(item)),
+      tv && [!special && number('Season', 'season'), episode],
       tv && (isDouble || doubles.has(item.id)) && number('To', 'episodeEnd', isDouble ? item.episodeEnd : null),
       item.kind === 'subtitle' && h('label', {}, 'Language', h('input', { id: `lang-${item.id}`, defaultValue: item.lang ?? '', maxLength: 3, placeholder: 'en', onchange: (e) => patch({ lang: e.target.value.toLowerCase() }) }))),
     !pending && h('div', { className: 'tools' },
@@ -465,7 +488,7 @@ function fileRow(group, item, alone) {
 }
 function numbering(group, items) {
   if (group.type !== 'tv' || !group.disc || items.length < 2) return null;
-  const first = items.find((i) => i.rip !== 'pending' || i.selected);
+  const first = items.find((i) => (i.rip !== 'pending' || i.selected) && !i.extra && i.season !== 0);
   return h('form', { className: 'numbering', onsubmit: (e) => { e.preventDefault(); document.activeElement.blur(); act(() => api('PATCH', `groups/${group.id}`, Object.fromEntries(new FormData(e.target)))); } },
     h('label', {}, 'Season', h('input', { name: 'season', id: `s-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.season ?? group.disc.season ?? 1 })),
     h('label', {}, 'starts with episode', h('input', { name: 'firstEpisode', id: `f-${group.id}`, inputMode: 'numeric', required: true, defaultValue: first?.episode ?? '' })),
@@ -525,7 +548,7 @@ function footer(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (old && !force) {
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; $(`rip-text-${i.id}`).textContent = percentOf(i); }
@@ -534,7 +557,9 @@ function renderCard(group, force) {
     if (old.el.contains(active) && active.matches('input:not([type=checkbox])') && active.value !== active.defaultValue) return; // do not disturb typing
   }
   const m = group.match;
-  const dirs = [...new Set(items.filter((i) => i.dest).map((i) => parent(i.dest).join('/')))];
+  const shown = shorts.has(group.id) || items.every(isShort) ? items : items.filter((i) => !isShort(i));
+  const main = items.some((i) => i.dest && !i.extra) ? items.filter((i) => !i.extra) : items;
+  const dirs = [...new Set(main.filter((i) => i.dest).map((i) => parent(i.dest).join('/')))];
   const folder = !dirs.length ? null : group.type === 'movie' ? tail(dirs[0].split('/'), 2) : dirs.length === 1 ? tail(dirs[0].split('/'), 3) : tail(parent(dirs[0]), 2);
   const el = h('article', { className: 'panel card' },
     h('div', { className: 'card-head' },
@@ -556,7 +581,8 @@ function renderCard(group, force) {
     libraryRow(group),
     numbering(group, items),
     trackRows(group, items),
-    h('ul', {}, items.map((i) => fileRow(group, i, items.length === 1))),
+    h('ul', {}, shown.map((i) => fileRow(group, i, shown.length === 1))),
+    shortTitles(group, items),
     footer(group, items));
   const focus = old?.el.contains(document.activeElement) ? document.activeElement.id : null;
   if (old) old.el.replaceWith(el); else $('review').append(el);

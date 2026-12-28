@@ -55,4 +55,6 @@ export function episodeFile(m, item, episodeTitle) {
   const name = episodeTitle ? ` - ${clean(episodeTitle)}` : '';
   return `${label(m)} S${pad(item.season)}E${range}${name}${suffix(item)}`;
 }
+// Extra material, by the folder names Jellyfin knows. The text names those the user has not named.
+export const EXTRAS = { extras: 'Extra', 'behind the scenes': 'Behind the scenes', 'deleted scenes': 'Deleted scene', interviews: 'Interview', featurettes: 'Featurette', trailers: 'Trailer' };
 export const seasonFolder = (n) => `Season ${pad(n)}`;
