@@ -236,6 +236,7 @@ export class Queue {
     Object.assign(item, { rip: 'done', ripped: 1, phase: null, size, received: size });
     this.save();
   }
+  // Uploads each title as soon as it has been ripped, while the rest of the disc is still being ripped.
   async autoApprove() {
     if (this.approving) return;
     this.approving = true;
@@ -243,8 +244,11 @@ export class Queue {
       for (const group of [...this.groups.values()]) {
         if (!group.disc || !group.auto || !group.match || group.nextAuto > Date.now()) continue;
         const items = this.itemsOf(group, 'review');
-        if (!items.length || items.some((i) => i.rip !== 'done')) continue;
-        try { await this.approve(group.id); group.error = null; } catch (e) {
+        let ready = items.filter((i) => i.rip === 'done');
+        // An episode without a number waits for one. When everything has been ripped, the user is told.
+        if (items.some((i) => ['waiting', 'ripping'].includes(i.rip)) && group.type === 'tv') ready = ready.filter((i) => i.season !== null && i.episode !== null);
+        if (!ready.length) continue;
+        try { await this.approve(group.id, ready.map((i) => i.id)); group.error = null; } catch (e) {
           group.error = e.message;
           if (e.status === 502) group.nextAuto = Date.now() + 30000; // the server is not responding right now
           else group.auto = false; // the user must fix something
@@ -363,18 +367,19 @@ export class Queue {
     this.save();
   }
 
-  async approve(id) {
+  // Approves the whole group, or only the items in `only`.
+  async approve(id, only) {
     const group = this.group(id);
     if (!this.settings.ready) throw new HttpError(400, 'Set up the connection and folders under Settings first');
     if (!group.match) throw new HttpError(400, 'Choose a title first');
-    const items = this.itemsOf(group, 'review');
+    const items = this.itemsOf(group, 'review').filter((i) => !only || only.includes(i.id));
     if (items.some((i) => i.rip && i.rip !== 'done')) throw new HttpError(409, 'Wait until the disc is ripped, or remove the titles that failed');
     const turn = group.turn;
     const paths = await this.plan(group, items, true);
     // If the title or an episode was changed meanwhile, the old path must not be used.
-    if (turn !== group.turn) return this.approve(id);
+    if (turn !== group.turn) return this.approve(id, only);
     if (paths.includes(null)) throw new HttpError(400, 'Fill in season and episode for all files');
-    const taken = new Set([...this.items.values()].filter((i) => !['review', 'done'].includes(i.status)).map((i) => i.dest));
+    const taken = new Set([...this.items.values()].filter((i) => !items.includes(i) && (i.group === id ? i.dest : !['review', 'done'].includes(i.status))).map((i) => i.dest));
     for (const p of paths) {
       if (taken.has(p)) throw new HttpError(409, `Two files get the same name: ${p.split('/').at(-1)}`);
       taken.add(p);

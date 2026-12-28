@@ -171,6 +171,10 @@ test('disc to finished episodes, edited while ripping', async (t) => {
   assert.equal(items().length, 3);
   await assert.rejects(queue.approve(group.id), /Wait/);
   await queue.editGroup(group.id, { season: '2', firstEpisode: '2' });
+  // Each episode is uploaded while the next ones are still being ripped.
+  await until(() => items()[0].status === 'done');
+  assert.notEqual(items()[2].rip, 'done');
+  assert.equal(items()[2].status, 'review');
   await until(() => items().every((i) => i.status === 'done'));
   const season = join(root, 'serier/The Bear (2022) [tmdbid-136315]/Season 02');
   assert.deepEqual((await fs.readdir(season)).sort(), ['The Bear (2022) S02E02 - Pasta.mkv', 'The Bear (2022) S02E03 - Sundae.mkv', 'The Bear (2022) S02E04 - Honeydew.mkv']);
@@ -182,6 +186,27 @@ test('disc to finished episodes, edited while ripping', async (t) => {
   assert.equal(items().find((i) => i.selected && i.rip === 'pending').episode, null);
   await fs.rm(device);
   await until(() => !items().some((i) => i.rip === 'pending') && drive.state.status === 'none');
+
+  // Without a number the first episode waits, and two with the same number are not both sent.
+  await insert('THE_BEAR_S2_D2');
+  await until(() => drive.state.status === 'ready' && items().filter((i) => i.selected && i.rip === 'pending').length === 3);
+  const unsure = [...queue.groups.values()].find((g) => g.id === drive.state.group);
+  await drive.start(unsure.id, { auto: true });
+  const [one, two, three] = queue.itemsOf(unsure);
+  await until(() => one.rip === 'done' && two.rip === 'ripping');
+  await queue.editItem(two.id, { episode: 6 });
+  await until(() => two.status === 'done');
+  assert.deepEqual([one.status, unsure.auto], ['review', true]);
+  await queue.editItem(one.id, { episode: 6 });
+  await until(() => unsure.error);
+  assert.match(unsure.error, /same name/);
+  await queue.editItem(one.id, { episode: 5 });
+  await queue.editItem(three.id, { episode: 7 });
+  await queue.editGroup(unsure.id, { auto: true });
+  await until(() => [one, two, three].every((i) => i.status === 'done'));
+  await until(() => drive.state.status === 'finished');
+  await fs.rm(device);
+  await until(() => drive.state.status === 'none');
 
   // Cancel in the middle of a rip.
   await insert('THE_BEAR_S2_D1');

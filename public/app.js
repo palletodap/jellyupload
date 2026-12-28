@@ -497,10 +497,12 @@ function stopRipping(id) {
   const items = state.items.filter((i) => i.group === id && i.status === 'review');
   const ripped = items.filter((i) => i.rip === 'done').length;
   const left = items.filter((i) => ['waiting', 'ripping'].includes(i.rip)).length;
+  const sent = state.items.some((i) => i.group === id && i.status !== 'review');
   const run = (work) => { closeDialog(); act(work); };
   const stop = () => run(() => api('POST', `groups/${id}/stop`));
   openDialog('Stop ripping?',
-    h('p', {}, ripped ? `${titles(ripped)} ripped, ${left} not finished. Do you want to keep what has been ripped?` : 'No title is finished yet, so there is nothing to keep.'),
+    h('p', {}, ripped ? `${titles(ripped)} ripped, ${left} not finished. Do you want to keep what has been ripped?` : sent ? 'The title being ripped is not finished, and will not be kept.' : 'No title is finished yet, so there is nothing to keep.'),
+    sent && h('p', { className: 'soft' }, 'Titles already under Transfers are not affected.'),
     h('div', { className: 'buttons' },
       ripped ? h('button', { className: 'primary', onclick: stop }, `Stop and keep ${titles(ripped)}`) : h('button', { className: 'danger', onclick: stop }, 'Stop'),
       ripped > 0 && h('button', { className: 'danger', onclick: () => run(() => api('DELETE', `groups/${id}`)) }, 'Stop and delete all'),
