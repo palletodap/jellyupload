@@ -76,6 +76,7 @@ Connect a DVD drive to the JellyUpload machine. It is found by itself and shown 
 - **Still not sure which episode it is?** Press the play button when it has been ripped. Jump around with the timeline and the images, read what TMDB says about each episode, and press **It is this one** at the right one.
 - **Discs that list an episode twice:** many discs also hold one long title with everything, or the same episodes again. Those are left unticked.
 - **Audio and subtitles:** choose your languages in order of preference. The first one on the disc becomes the default. Other languages can be kept or removed.
+- **Scratched discs:** a warning is shown when the drive had trouble reading a title, so you can watch it before the upload.
 - **Stop at any time.** You are asked whether to keep the titles that are already ripped.
 
 <img src="docs/player.jpg" alt="The player with timeline, images and buttons" width="510">

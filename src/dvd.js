@@ -186,9 +186,22 @@ export class MakeMkv {
   async rip(source, index, dir, options) {
     await fs.rm(dir, { recursive: true, force: true });
     await fs.mkdir(dir, { recursive: true });
-    const { onProgress, ...rest } = options;
+    const { onProgress, onPhase = () => {}, onReadError = () => {}, ...rest } = options;
+    // MakeMKV looks for drives and opens the disc first, each with its own progress from 0 to 100%. Only the last part is the video.
+    let saving = true;
+    let reached = 0;
+    const phase = (now) => { if (now !== saving) { saving = now; reached = 0; onProgress(0); onPhase(saving ? null : 'opening'); } };
     const { message } = await this.run(['--noscan', 'mkv', source, String(index), dir], { ...rest, onLine: ({ kind, fields }) => {
-      if (kind === 'PRGV') onProgress(Number(fields[1]) / Number(fields[2]));
+      if (kind === 'PRGT') phase(fields[0] === '5024');
+      if (kind === 'MSG' && fields[0] === '5014') phase(true);
+      if (kind === 'PRGV' && saving) {
+        const done = Number(fields[1]) / Number(fields[2]);
+        if (done < reached - 0.05) console.log(`Title ${index + 1}: MakeMKV went back from ${Math.round(reached * 100)}% to ${Math.round(done * 100)}%`);
+        reached = done;
+        onProgress(done);
+      }
+      if (kind === 'MSG' && fields[0] === '2003') onReadError();
+      if (kind === 'MSG' && !/^(1005|5074|5042|3007|3028|3027|3025)$/.test(fields[0])) console.log(`Title ${index + 1}: MakeMKV ${fields[0]}: ${fields[3]}`);
       // 5004: "N titles saved, M failed". MakeMKV can exit with code 0 even if something failed.
       if (kind === 'MSG' && fields[0] === '5004' && Number(fields[6]) > 0) this.failed = true;
     } });
@@ -356,11 +369,11 @@ export class Drive {
       item.rip = 'ripping';
       const dir = join(this.queue.stage, `rip-${item.id}`);
       try {
-        const file = await this.makemkv.rip(this.source, item.title, dir, { ...this.options, onProgress: (p) => { item.ripped = p; } });
+        const file = await this.makemkv.rip(this.source, item.title, dir, { ...this.options, onProgress: (p) => { item.ripped = p; }, onPhase: (p) => { item.phase = p; }, onReadError: () => { item.readError = true; } });
         await this.queue.ripDone(item, await this.sortTracks(item, file, dir));
         saved++;
       } catch (e) {
-        if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', error: e.name === 'AbortError' ? 'Cancelled' : e.message });
+        if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', phase: null, error: e.name === 'AbortError' ? 'Cancelled' : e.message });
       } finally {
         this.current = null;
         await fs.rm(dir, { recursive: true, force: true });

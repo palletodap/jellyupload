@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createApp } from '../src/server.js';
-import { findCopies, findDrives, parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
+import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, readLabel } from '../src/dvd.js';
 import { mockTmdb } from './mock-tmdb.js';
 
 test('disc labels', () => {
@@ -205,4 +205,19 @@ test('the drive rests when the disc has been read, and starts again for a rip', 
   await fs.rm(device);
   await drive.poll();
   assert.equal(drive.state.status, 'none');
+});
+
+test('rip progress is only for the video itself', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-progress-'));
+  t.after(() => fs.rm(root, { recursive: true }));
+  // What MakeMKV 2.1.0 really prints, shortened, with a read error added.
+  const lines = ['PRGT:5018,0,"Scanning CD-ROM devices"', 'PRGV:65536,65536,65536', 'PRGT:3100,0,"Opening DVD disc"', 'PRGV:65536,4000,65536', 'PRGT:5024,0,"Saving all titles to MKV files"',
+    'MSG:5014,131072,2,"Saving 1 titles into directory x","Saving %1 titles into directory %2","1","x"', 'PRGV:0,16384,65536', "MSG:2003,0,3,\"Error 'Scsi error' occurred while reading\",\"\"", 'PRGV:0,65536,65536'];
+  const command = join(root, 'makemkvcon');
+  await fs.writeFile(command, `#!/bin/sh\ncat <<'END'\n${lines.join('\n')}\nEND\nfor last; do :; done; echo x > "$last/t.mkv"\n`, { mode: 0o755 });
+  const seen = [];
+  let errors = 0;
+  await new MakeMkv({ dataDir: root, command }).rip('iso:x', 0, join(root, 'out'), { onProgress: (p) => seen.push(p), onPhase: (p) => seen.push(p), onReadError: () => { errors++; } });
+  assert.deepEqual(seen, [0, 'opening', 0, null, 0.25, 1]);
+  assert.equal(errors, 1);
 });

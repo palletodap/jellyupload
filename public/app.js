@@ -312,6 +312,7 @@ function menuTimeline(video) {
   show();
   return h('div', { className: 'timeline' }, button, line);
 }
+const percentOf = (item) => (item.rip === 'ripping' && !item.phase ? ` ${Math.floor(item.ripped * 100)}%` : '');
 // The menus of a disc. Every button is marked with the title it plays, to compare with what the menu says.
 async function openMenu(groupId) {
   let menus;
@@ -436,13 +437,14 @@ function fileRow(group, item, alone) {
   }
   const isDouble = item.episodeEnd > item.episode;
   const source = item.seconds ? `Title ${item.title + 1}, ${minutes(item.seconds)}, ${bytes(item.size)}` : `${base(item.rel)}, ${bytes(item.size)}`;
-  const status = item.phase === 'tracks' ? 'Sorting audio and subtitles' : { waiting: 'Waiting for the drive', ripping: 'Ripping', done: 'Ripped' }[item.rip];
+  const status = item.phase === 'tracks' ? 'Sorting audio and subtitles' : item.phase === 'opening' ? 'Opening the disc' : { waiting: 'Waiting for the drive', ripping: 'Ripping', done: 'Ripped' }[item.rip];
   const tracks = item.tracks ?? item.discTracks;
   return h('li', { className: `file${on ? '' : ' off'}` },
     pending && h('input', { type: 'checkbox', id: `pick-${item.id}`, 'aria-label': `Rip title ${item.title + 1}`, checked: item.selected, onchange: (e) => patch({ selected: e.target.checked }) }),
     h('div', { className: 'grow' },
       h('p', { className: 'name', title: item.dest }, !on ? source : item.dest ? base(item.dest) : group.match ? 'Choose season and episode' : source),
-      on && (item.dest || group.match) && h('p', { className: 'soft' }, [status, source].filter(Boolean).join(' · ')),
+      on && (item.dest || group.match) && h('p', { className: 'soft' }, status, item.rip === 'ripping' && h('span', { id: `rip-text-${item.id}` }, percentOf(item)), status && ' · ', source),
+      item.readError && h('p', { className: 'warn' }, 'The drive had trouble reading the disc, which may be dirty or scratched. Watch the video before you upload it.'),
       pending && item.copyOf && h('p', { className: 'soft' }, `${Math.round(item.copyOf.part * 100)}% repeats other titles, mostly title ${item.copyOf.title + 1}`),
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
       item.rip === 'failed' && h('p', { className: 'bad' }, `Rip failed: ${item.error}`),
@@ -505,10 +507,10 @@ function footer(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drive.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.lang, i.selected, i.rip, i.phase, i.tracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (old && !force) {
-    for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) $(`rip-${i.id}`).value = i.ripped;
+    for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; $(`rip-text-${i.id}`).textContent = percentOf(i); }
     if (old.signature === signature) return;
     const active = document.activeElement;
     if (old.el.contains(active) && active.matches('input:not([type=checkbox])') && active.value !== active.defaultValue) return; // do not disturb typing
