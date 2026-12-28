@@ -546,6 +546,11 @@ function renderCard(group, force) {
 }
 
 // --- Transfers ---
+const speedText = (item) => {
+  if (state.speed === null) return '';
+  const left = state.speed && (item.size - item.sent) / state.speed;
+  return ` at ${bytes(state.speed)}/s${!left ? '' : left < 60 ? ', less than a minute left' : `, about ${left < 5400 ? minutes(left) : `${Math.round(left / 3600)} hours`} left`}`;
+};
 function transferRow(item) {
   const receiving = item.received < item.size;
   const percent = Math.floor((receiving ? item.received : item.sent) / item.size * 100);
@@ -553,7 +558,7 @@ function transferRow(item) {
   const until = item.deleteAt && new Date(item.deleteAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const status = {
     queued: receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : 'Waiting',
-    sending: `Uploading, ${percent}% of ${bytes(item.size)}`,
+    sending: `Uploading, ${percent}% of ${bytes(item.size)}${speedText(item)}`,
     conflict: 'The file already exists on the server',
     done: `Done${item.tilesSent ? ', with timeline images' : ''}${!item.local ? '' : until ? `. Local copy is deleted on ${until}` : '. Local copy is kept'}`,
   }[item.status];
@@ -624,7 +629,7 @@ function render() {
 
   const order = { sending: 0, conflict: 1, queued: 2, done: 3 };
   const moving = state.items.filter((i) => i.status !== 'review').sort((a, b) => order[a.status] - order[b.status] || (b.finished ?? 0) - (a.finished ?? 0));
-  const signature = JSON.stringify([moving, state.drawing]);
+  const signature = JSON.stringify([moving, state.drawing, state.speed]);
   if (signature !== lastTransfers) {
     const focused = document.activeElement.dataset;
     const { act: action, id } = focused ?? {};

@@ -17,6 +17,20 @@ export class HttpError extends Error {
 const RESERVE = 1024 ** 3; // always leave 1 GB free
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
 
+// Bytes per second over the last few seconds. Falls towards zero when nothing gets through.
+export class Speed {
+  constructor(start, now = Date.now()) { this.marks = [[now, start]]; this.latest = start; }
+  add(bytes, now = Date.now()) {
+    this.latest = bytes;
+    if (now - this.marks.at(-1)[0] >= 500) this.marks.push([now, bytes]);
+    while (this.marks.length > 2 && now - this.marks[1][0] >= 5000) this.marks.shift();
+  }
+  value(now = Date.now()) {
+    const [time, bytes] = this.marks[0];
+    return now - time < 1000 ? null : Math.round((this.latest - bytes) / (now - time) * 1000);
+  }
+}
+
 export class Queue {
   constructor({ dataDir, settings, tmdbBase, retryMs = 5000 }) {
     Object.assign(this, { dataDir, settings, tmdbBase, retryMs });
@@ -462,9 +476,11 @@ export class Queue {
         await target.mkdirp(posix.dirname(item.part));
         const offset = partSize === null ? 0 : Math.max(0, Math.min(partSize, item.size) - target.rewind);
         item.sent = offset;
+        this.speed = new Speed(offset);
         await sendFile(target, this.stagePath(item), item.part, {
-          offset, exists: partSize !== null, signal, onProgress: (n) => { item.sent = n; },
+          offset, exists: partSize !== null, signal, onProgress: (n) => { item.sent = n; this.speed.add(n); },
         });
+        this.speed = null;
         if ((await target.size(item.part)) !== item.size) throw new Error('The file on the server has the wrong size');
         signal.throwIfAborted();
         await target.mkdirp(posix.dirname(item.dest));
@@ -490,6 +506,7 @@ export class Queue {
       item.nextTry = Date.now() + Math.min(300000, this.retryMs * 2 ** Math.min(item.attempts++, 10));
     } finally {
       this.active = null;
+      this.speed = null;
       this.save();
     }
   }
@@ -507,7 +524,7 @@ export class Queue {
 
   state() {
     return {
-      ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null,
+      ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, ...g }) => g),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) } : i)),
     };

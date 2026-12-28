@@ -1,3 +1,4 @@
+import { Speed } from '../src/queue.js';
 import { Tmdb } from '../src/tmdb.js';
 import { mockTmdb } from './mock-tmdb.js';
 import test from 'node:test';
@@ -208,4 +209,14 @@ test('information about the machine', async () => {
   assert.deepEqual(info.memory, { total: 8192000, free: 6144000 });
   assert.ok(info.disk.copies >= 300000 && info.disk.copies < 400000 && info.disk.waiting >= 900000 && info.disk.waiting < 1000000);
   assert.equal(info.disk.free + info.disk.copies + info.disk.waiting + info.disk.other, info.disk.total);
+});
+
+test('upload speed', () => {
+  const speed = new Speed(1000, 0); // continues a file that was partly sent
+  assert.equal(speed.value(500), null);
+  for (let t = 100; t <= 10000; t += 100) speed.add(1000 + t * 10, t);
+  assert.equal(speed.value(10000), 10000);
+  for (let t = 10100; t <= 20000; t += 100) speed.add(101000 + (t - 10000) * 50, t);
+  assert.equal(speed.value(20000), 50000); // only the last seconds count
+  assert.ok(speed.value(80000) < 5000); // stalled
 });
