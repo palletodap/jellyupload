@@ -207,5 +207,6 @@ Continue with [Set it up](#4-set-it-up).
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Normal if you have just reinstalled Debian. Run `ssh-keygen -R 192.168.1.50` on your normal computer with your own address, and try again |
 | `is not in the sudoers file` or `sudo: command not found` | A root password was set while installing Debian yourself. The easiest fix is to install again and leave it empty |
 | The page does not open | Use `http://` and the number address. Then run `sudo systemctl restart jellyupload` on the machine |
+| The drive keeps saying *Reading* | Press **Eject** or open the tray. Wipe the disc from the middle outwards, put it back, or try it in another drive |
 | The DVD drive is not found | Try another USB port directly on the machine, not through a hub without its own power supply |
 | Something else | Run `sudo journalctl -u jellyupload -n 50`, and [open an issue](https://github.com/palletodap/jellyupload/issues) with what it says. Remove private details first |

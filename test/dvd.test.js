@@ -419,11 +419,20 @@ test('ejecting while the disc is being read', async (t) => {
   await drives.poll();
   assert.equal(drive.state.status, 'empty');
 
-  // The same disc is read again when it is put back.
-  await fs.writeFile(device, discImage('SLOW'));
-  const again = drives.poll();
-  for (let i = 0; i < 300 && (await started()).length < 2; i++) await new Promise((r) => setTimeout(r, 10));
-  assert.equal(drive.state.status, 'scanning');
-  await drive.eject();
-  await again;
+  // The same disc is read again when it is put back. This time it is taken out by hand, and then MakeMKV says nothing.
+  drive.watchMs = 10;
+  for (const [change, error] of [[() => { drive.isEmpty = async () => true; }, /taken out/], [() => { drive.isEmpty = async () => false; drive.patience = 50; }, /in time/]]) {
+    const before = (await started()).length;
+    drive.isEmpty = async () => false;
+    await fs.writeFile(device, discImage('SLOW'));
+    const again = drives.poll();
+    for (let i = 0; i < 300 && (await started()).length === before; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(drive.state.status, 'scanning');
+    change();
+    await again;
+    assert.match(drive.state.error, error);
+    await fs.writeFile(device, '');
+    await drives.poll();
+    assert.equal(drive.state.status, 'empty');
+  }
 });

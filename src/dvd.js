@@ -52,6 +52,18 @@ const spin = (device, on) => new Promise((resolve) => {
   });
 });
 
+// Asks the drive itself whether there is a disc, without reading from it. Only a clear no counts: 1 = no disc, 2 = the tray is open.
+const isEmpty = (device) => new Promise((resolve) => {
+  const code = 'sysopen(my $d, $ARGV[0], 2048) or die; print int(ioctl($d, 0x5326, 0x7fffffff) || 0)';
+  execFile('perl', ['-e', code, device], { timeout: 20000, killSignal: 'SIGKILL' }, (e, out) => resolve(!e && ['1', '2'].includes(out.trim())));
+});
+// Gives up waiting when the signal says so, even if the drive never answers.
+const unless = (signal, promise) => new Promise((resolve, reject) => {
+  const stop = () => reject(signal.reason);
+  if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+  promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+});
+
 const BRANDS = { tsstcorp: 'Samsung', 'hl-dt-st': 'LG', matshita: 'Panasonic', slimtype: 'Lite-On', plds: 'Lite-On' }; // what drives call themselves
 // All DVD drives connected to the machine, USB first. `id` stays the same when drives are plugged in another order.
 export async function findDrives({ sys = '/sys/class/block', dev = '/dev' } = {}) {
@@ -147,7 +159,7 @@ const seconds = (text) => text.split(':').reduce((sum, n) => sum * 60 + Number(n
 export class MakeMkv {
   constructor({ dataDir, command = 'makemkvcon' }) { this.command = command; this.home = join(dataDir, 'makemkv'); }
 
-  run(args, { onLine, signal, key }) {
+  run(args, { onLine, onOutput, signal, key }) {
     const dir = join(this.home, '.MakeMKV');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'settings.conf'), [key && `app_Key = "${key}"`, 'app_DefaultSelectionString = "+sel:all"', ''].filter((l) => l !== '').join('\n') + '\n', { mode: 0o600 });
@@ -157,6 +169,7 @@ export class MakeMkv {
       let rest = '';
       let message = '';
       child.stdout.setEncoding('utf8').on('data', (data) => {
+        onOutput?.();
         const lines = (rest + data).split(/\r?\n/);
         rest = lines.pop();
         for (const text of lines) {
@@ -166,7 +179,7 @@ export class MakeMkv {
         }
       });
       let stopped = null; // the drive is not free until the program has ended
-      child.on('error', (e) => { if (e.name === 'AbortError') stopped = e; else reject(e.code === 'ENOENT' ? new Error('MakeMKV is not installed. Run the install line from the README again') : e); });
+      child.on('error', (e) => { if (e.name === 'AbortError') { stopped = e; setTimeout(() => reject(e), 10000).unref(); } else reject(e.code === 'ENOENT' ? new Error('MakeMKV is not installed. Run the install line from the README again') : e); });
       child.on('close', (code) => { if (stopped) reject(stopped); else resolve({ code, message }); });
     });
   }
@@ -234,7 +247,7 @@ export class MakeMkv {
 // Finds the drives and keeps one Drive for each.
 export class Drives {
   constructor({ pollMs = 3000, ...options }) {
-    this.options = { motor: spin, ...options };
+    this.options = { motor: spin, isEmpty, ...options };
     this.all = new Map();
     this.makemkv = new MakeMkv(options);
     this.timer = setInterval(() => this.poll(), pollMs);
@@ -308,8 +321,8 @@ export class Drives {
 }
 
 class Drive {
-  constructor({ dataDir, settings, queue, command, hardware, motor, device }) {
-    Object.assign(this, { settings, queue, hardware, motor, device, id: basename(device), resting: false, mark: null, group: null });
+  constructor({ dataDir, settings, queue, command, hardware, motor, isEmpty, patience = 300000, watchMs = 3000, device }) {
+    Object.assign(this, { settings, queue, hardware, motor, isEmpty, patience, watchMs, device, id: basename(device), resting: false, mark: null, group: null });
     this.makemkv = new MakeMkv({ dataDir: join(dataDir, 'drives', this.id), command }); // MakeMKV keeps files of its own, which two rips should not share
     this.state = { status: 'none' };
   }
@@ -363,13 +376,32 @@ class Drive {
     await this.reading;
     this.set('scanning');
     this.abort = new AbortController();
-    const { signal } = this.abort;
-    const stopped = () => { if (signal.aborted) throw new Error('Reading was stopped'); };
-    if (this.ejecting) this.abort.abort();
+    const { abort } = this;
+    const { signal } = abort;
+    const stop = (reason) => { this.stopReason ??= reason; abort.abort(); };
+    this.stopReason = null;
+    const stopped = () => { if (signal.aborted) throw new Error(this.stopReason ?? 'Reading was stopped'); };
+    if (this.ejecting) abort.abort();
     stopped();
-    const { name, titles } = await this.makemkv.titles(this.source, this.options).catch((e) => { stopped(); throw e; });
+    // MakeMKV can go on for a long time after the disc has been taken out, or say nothing at all.
+    let heard = performance.now();
+    let gone = 0;
+    let asking = false;
+    const watch = setInterval(async () => {
+      if (performance.now() - heard > this.patience) stop('The disc could not be read in time. It may be dirty or scratched. Clean it and press Read again');
+      if (asking || signal.aborted) return;
+      asking = true;
+      gone = await this.isEmpty(this.device) ? gone + 1 : 0;
+      asking = false;
+      if (gone >= 2) stop('The disc was taken out');
+    }, this.watchMs);
+    try { await this.readDisc(signal, stopped, () => { heard = performance.now(); }); } finally { clearInterval(watch); }
+  }
+  async readDisc(signal, stopped, onOutput) {
+    const { name, titles } = await this.makemkv.titles(this.source, { ...this.options, onOutput }).catch((e) => { stopped(); throw e; });
+    onOutput();
     try {
-      const layout = await readLayout(this.device);
+      const layout = await unless(signal, readLayout(this.device));
       for (const t of titles) t.cells = cellsOf(t, layout);
       console.log(`Disc ${this.label || name}: ${titles.map((t) => `${t.index + 1}=${(t.cells ?? []).map((c) => `${c.set}:${c.first}-${c.last}`).join(',')}`).join(' ')}`);
     } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
@@ -436,7 +468,7 @@ class Drive {
   }
   openTray() {
     if (!this.device.startsWith('/dev/')) return null;
-    return new Promise((resolve) => { spawn('eject', [this.device], { stdio: 'ignore' }).on('error', resolve).on('close', resolve); });
+    return new Promise((resolve) => { spawn('eject', [this.device], { stdio: 'ignore', timeout: 30000 }).on('error', resolve).on('close', resolve); });
   }
 
   start(groupId, input) {
