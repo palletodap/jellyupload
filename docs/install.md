@@ -107,7 +107,7 @@ When the line starts with something like `jelly@jellyupload:~$`, you are connect
 
 JellyUpload starts by itself whenever the machine is turned on.
 
-**Update:** open **Settings**, **Update** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**.
+**Update:** open **Settings**, **System** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**.
 
 If the page does not open, [connect with SSH](#connect-with-ssh) and run this instead:
 

@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import { execute, readMenus } from '../src/menu.js';
+import { modelName, systemInfo } from '../src/system.js';
 import { decode, drawSelected } from '../src/subpicture.js';
 import { titleOf } from '../src/dvd.js';
 import { Updater } from '../src/update.js';
@@ -184,4 +185,27 @@ test('text that is only shown on the selected button', () => {
   assert.deepEqual([first.readUInt32BE(16), first.readUInt32BE(20)], [4, 2]);
   assert.equal(second, null);
   assert.equal(third, null);
+});
+
+test('information about the machine', async () => {
+  assert.equal(modelName('LENOVO', '10MRS0AB00', 'ThinkCentre M710q'), 'Lenovo ThinkCentre M710q');
+  assert.equal(modelName('Dell Inc.', 'OptiPlex 3050', ''), 'Dell OptiPlex 3050');
+  assert.equal(modelName('HP', 'HP EliteDesk 800', ''), 'HP EliteDesk 800');
+  assert.equal(modelName('To Be Filled By O.E.M.', 'To Be Filled By O.E.M.', ''), null);
+
+  const root = mkdtempSync(join(tmpdir(), 'jellyupload-system-'));
+  const put = (path, content) => { mkdirSync(join(root, path, '..'), { recursive: true }); writeFileSync(join(root, path), content); return join(root, path); };
+  put('sys/class/hwmon/hwmon0/name', 'acpitz\n');
+  put('sys/class/hwmon/hwmon1/name', 'coretemp\n');
+  put('sys/class/hwmon/hwmon1/temp1_input', '47600\n');
+  put('etc/os-release', 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\n');
+  put('etc/debian_version', '13.2\n');
+  put('proc/meminfo', 'MemTotal:  8000 kB\nMemFree: 1 kB\nMemAvailable:  6000 kB\n');
+  const copy = put('stage/a', Buffer.alloc(300000, 1));
+  put('stage/rip-b/t.mkv', Buffer.alloc(900000, 1));
+  const info = await systemInfo({ stage: join(root, 'stage'), copies: [copy], sys: join(root, 'sys'), etc: join(root, 'etc'), proc: join(root, 'proc') });
+  assert.deepEqual([info.temperature, info.system, info.model], [48, 'Debian GNU/Linux 13.2 (trixie)', null]);
+  assert.deepEqual(info.memory, { total: 8192000, free: 6144000 });
+  assert.ok(info.disk.copies >= 300000 && info.disk.copies < 400000 && info.disk.waiting >= 900000 && info.disk.waiting < 1000000);
+  assert.equal(info.disk.free + info.disk.copies + info.disk.waiting + info.disk.other, info.disk.total);
 });

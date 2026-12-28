@@ -17,7 +17,7 @@ const ICONS = {
   play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7', forward: 'M9 5l7 7-7 7',
   back10: 'M8.2 5A8.5 8.5 0 1 1 4 9.6M8.8 1.8 7.6 5.3l3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z', ahead10: 'M15.8 5A8.5 8.5 0 1 0 20 9.6M15.2 1.8l1.2 3.5-3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z',
   pause: 'M8 5v14M16 5v14', start: 'M6 5v14M19 5 9 12l10 7z', end: 'M18 5v14M5 5l10 7-10 7z', ahead: 'M4 6l8 6-8 6zM12 6l8 6-8 6z',
-  update: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
+  system: 'M3 4h18v12H3zM8 20h8M12 16v4', update: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6', link: 'M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', server: 'M4 4h16v7H4zm0 9h16v7H4zM8 7.5h.01M8 16.5h.01', tag: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2', lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -711,6 +711,39 @@ function libraryList(saved, changed, browse) {
 const INSTALL = 'wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash';
 let updateTimer;
 // `watch` is set while an update or a restart is under way; the app goes away for a moment and comes back.
+// Disk space and how the machine is doing. Kept up to date while the page is open.
+async function renderSystem(box, onCopies) {
+  if (!box.isConnected || box.closest('[hidden]')) return;
+  let s = null;
+  try { s = await api('GET', 'system'); } catch (e) { if (!box.children.length) box.replaceChildren(h('p', { className: 'bad' }, e.message)); }
+  if (s) {
+    const { disk, memory } = s;
+    const parts = [['copies', 'Local copies', disk.copies], ['waiting', 'Not uploaded yet', disk.waiting], ['other', 'Debian and programs', disk.other], ['free', 'Free', disk.free]];
+    const bar = h('div', { className: 'space', role: 'img', 'aria-label': `${bytes(disk.free)} free of ${bytes(disk.total)}` }, parts.slice(0, 3).map(([id, , size]) => {
+      const part = h('span', { className: id });
+      part.style.width = `${size / disk.total * 100}%`;
+      return part;
+    }));
+    const days = Math.floor(s.uptime / 86400);
+    const hours = Math.floor(s.uptime / 3600) % 24;
+    const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const facts = [['Model', s.model], ['Address', s.addresses.join(', ')], ['System', s.system], ['Processor', s.processor],
+      ['Processor use', s.load !== null && `${s.load}%`], ['Temperature', s.temperature !== null && `${s.temperature} °C`],
+      ['Memory', `${bytes(memory.total - memory.free)} used of ${bytes(memory.total)}`],
+      ['Running for', days ? `${count(days, 'day')}, ${count(hours, 'hour')}` : hours ? count(hours, 'hour') : count(Math.max(1, Math.floor(s.uptime / 60)), 'minute')]];
+    const hadFocus = box.contains(document.activeElement);
+    box.replaceChildren(
+      h('div', { className: 'panel box' }, h('p', { className: 'name' }, `${bytes(disk.free)} free of ${bytes(disk.total)}`), bar,
+        h('ul', { className: 'legend' }, parts.filter(([id, , size]) => id === 'free' || size > 1e6).map(([id, name, size]) => h('li', {}, h('i', { className: id }), `${name} `, h('span', { className: 'soft' }, bytes(size))))),
+        disk.free < 10e9 && h('p', { className: 'warn' }, 'There may not be room for another DVD, which can take up to 9 GB.'),
+        disk.copies > 0 && h('p', {}, h('button', { type: 'button', className: 'link', onclick: onCopies }, 'Choose how long local copies are kept'))),
+      h('dl', { className: 'panel facts' }, facts.filter(([, value]) => value).map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))));
+    if (hadFocus) box.querySelector('button')?.focus();
+  }
+  clearTimeout(systemTimer);
+  systemTimer = setTimeout(() => renderSystem(box, onCopies), 5000);
+}
+let systemTimer;
 async function renderUpdate(box, { check, watch } = {}) {
   clearTimeout(updateTimer);
   const again = (options) => { updateTimer = setTimeout(() => box.isConnected && renderUpdate(box, options), 2000); };
@@ -829,15 +862,17 @@ async function showSettings() {
     h('div', { className: 'end' }, h('button', { className: 'primary' }, 'Change password'))));
 
   const updates = h('div', { id: 'update' });
-  const updating = pane('update', 'Update', 'Gets the newest JellyUpload and the updates for Debian. Your settings and the queue are kept.', updates);
+  const machine = h('div', { id: 'system' });
+  const updating = pane('system', 'System', 'Disk space, information about this machine, and updates.', machine,
+    h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyUpload and the updates for Debian. Your settings and the queue are kept.'), updates);
   const tabs = h('nav', { id: 'tabs', 'aria-label': 'Settings' });
   const pick = (id) => {
     tab = id;
-    if (id === 'update') setTimeout(() => renderUpdate(updates));
+    if (id === 'system') setTimeout(() => { renderSystem(machine, () => pick('copies')); renderUpdate(updates); });
     for (const el of $('settings').querySelectorAll('.pane')) el.hidden = el.dataset.tab !== id;
     for (const el of tabs.children) el.toggleAttribute('aria-current', el.dataset.tab === id);
   };
-  tabs.append(...[['connection', 'server', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password'], ['update', 'update', 'Update']]
+  tabs.append(...[['connection', 'server', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password'], ['system', 'system', 'System']]
     .map(([id, name, text]) => h('button', { type: 'button', icon: name, 'data-tab': id, onclick: () => pick(id) }, text)));
   $('settings').replaceChildren(tabs, h('div', {}, form, passwords, updating));
   pick(tab);

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execFile, spawn } from 'node:child_process';
 import { Updater } from './update.js';
+import { systemInfo } from './system.js';
 import { Settings } from './settings.js';
 import { HttpError, Queue, jellyfin } from './queue.js';
 import { Drive } from './dvd.js';
@@ -159,6 +160,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET groups/:id/menu-button': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}-${Math.trunc(Number(url.searchParams.get('b'))) || 0}.png`), res, 'image/png');
       case 'GET groups/:id/menu-video': return sendVideo(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.mp4`), req, res);
       case 'POST groups/:id/stop': return queue.stopRip(id);
+      case 'GET system': return systemInfo({ stage: queue.stage, copies: [...queue.items.values()].filter((i) => i.status === 'done' && i.local).flatMap((i) => [queue.stagePath(i), queue.tilesPath(i)]) });
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');
       case 'POST restart': return updater.request('restart');
