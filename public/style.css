@@ -146,3 +146,5 @@ html{caret-color:transparent}input,textarea,select{caret-color:auto}
 #power{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:12px 20px;margin-bottom:14px}#power[hidden]{display:none}
 .fields .kind,.fields input.long{font-size:15px}.fields .kind{width:164px}.fields input.long{width:230px}.more{padding:8px 20px;border-top:1px solid var(--line)}.menu-titles input.long{width:100%}
 @media(max-width:720px){.fields:has(.kind){flex-wrap:wrap;flex-basis:100%}.fields label:has(.kind){flex-basis:100%}.fields .kind,.fields input.long{width:100%;font-size:16px}}
+.folded{display:flex;align-items:center;gap:16px;padding:12px 12px 12px 20px;cursor:pointer}.folded:hover{border-color:var(--edge)}.folded .poster{width:40px;border-radius:5px}.folded .poster svg{width:18px;height:18px}.folded .grow{display:grid;gap:3px;min-width:0}.folded progress{margin:5px 0 3px}
+@media(max-width:720px){.card-head>button.icon{width:44px;margin-left:auto;border-color:transparent}.folded{padding:10px 6px 10px 14px}}

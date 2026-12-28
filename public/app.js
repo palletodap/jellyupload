@@ -542,15 +542,74 @@ function footer(group, items) {
         const ripped = items.filter((i) => i.rip === 'done').length;
         if (!ripped || confirm(`Delete ${titles(ripped)} already ripped? You will need the disc to rip again.`)) act(() => api('DELETE', `groups/${group.id}`));
       } }, items.length === 1 ? 'Remove' : 'Remove all'),
-    pending ? h('button', { className: 'primary', disabled: driveOf(group)?.status !== 'ready' || !items.some((i) => i.selected), onclick: () => act(() => api('POST', `groups/${group.id}/rip`, { auto: group.auto })) }, group.auto ? 'Rip and upload' : 'Rip')
+    pending ? h('button', { className: 'primary', disabled: driveOf(group)?.status !== 'ready' || !items.some((i) => i.selected), onclick: () => act(async () => {
+      await api('POST', `groups/${group.id}/rip`, { auto: group.auto });
+      if (waitingGroups().length > 1) fold([group.id], true); // makes room for the next disc
+    }) }, group.auto ? 'Rip and upload' : 'Rip')
       : ripping ? h('button', { className: 'danger', onclick: () => stopRipping(group.id) }, 'Stop ripping')
         : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, 'Upload'));
+}
+// Cards can be folded to one line that tells how far it is and whether something is needed. Remembered in this browser.
+const folded = new Set(JSON.parse(localStorage.getItem('folded') ?? '[]'));
+const waitingGroups = () => state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
+function fold(ids, on) {
+  for (const id of ids) if (on) folded.add(id); else folded.delete(id);
+  for (const id of folded) if (!state.groups.some((g) => g.id === id)) folded.delete(id);
+  localStorage.setItem('folded', JSON.stringify([...folded]));
+  render();
+}
+const foldButton = (group, name) => {
+  const open = !folded.has(group.id);
+  return h('button', { type: 'button', className: 'icon', id: `fold-${group.id}`, icon: open ? 'up' : 'down', title: open ? 'Fold' : 'Open', 'aria-label': `${open ? 'Fold' : 'Open'} ${name}`, 'aria-expanded': String(open), onclick: (e) => { e.stopPropagation(); fold([group.id], open); } });
+};
+function summary(group, items) {
+  const chosen = items.filter((i) => i.rip !== 'pending' || i.selected);
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const failed = items.filter((i) => i.rip === 'failed').length;
+  const unread = items.filter((i) => i.readError).length;
+  const unnumbered = group.type === 'tv' && group.match ? chosen.filter((i) => !i.extra && (i.season === null || i.episode === null)).length : 0;
+  const warnings = [group.error, !group.match && !group.searching && 'Title not found', group.match && !group.certain && 'Check that the title is right', failed > 0 && `${count(failed, 'title')} could not be ripped`,
+    unnumbered > 0 && `Choose episode for ${count(unnumbered, 'title')}`, unread > 0 && `The drive had trouble reading ${count(unread, 'title')}`].filter(Boolean);
+  if (!group.disc) return { text: `${count(items.length, 'file')} ready for review`, warnings, part: null };
+  if (items.some((i) => i.rip === 'pending')) return { text: chosen.length ? `Ready to rip ${count(chosen.length, 'title')}` : 'No titles chosen', warnings, part: null };
+  // Titles that have been sent on already are part of the whole.
+  const all = state.items.filter((i) => i.group === group.id && i.rip);
+  const at = all.findIndex((i) => i.rip === 'ripping') + 1;
+  const sent = all.filter((i) => i.status === 'done').length;
+  const uploaded = sent > 0 && `${sent} uploaded`;
+  if (!all.some((i) => ['waiting', 'ripping'].includes(i.rip))) return { text: [`${count(all.filter((i) => i.rip === 'done').length, 'title')} ripped`, uploaded, !group.auto && 'waiting for you to press Upload'].filter(Boolean).join(' · '), warnings, part: null };
+  const size = all.reduce((sum, i) => sum + i.size, 0);
+  const part = size ? all.reduce((sum, i) => sum + i.size * (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped : 0), 0) / size : 0;
+  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, uploaded].filter(Boolean).join(' · '), warnings, part };
+}
+function foldedCard(group, items) {
+  const m = group.match;
+  const name = m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title';
+  const { text, warnings, part } = summary(group, items);
+  const from = [group.disc?.label, state.drives.length > 1 && driveOf(group)?.name].filter(Boolean).join(' · ');
+  return h('article', { className: 'panel card folded', onclick: () => fold([group.id], false) },
+    poster(m?.poster, m?.title),
+    h('div', { className: 'grow' }, h('h3', {}, name),
+      h('p', { className: 'soft' }, h('span', { id: `sum-${group.id}` }, text), from && ` · ${from}`),
+      part !== null && h('progress', { id: `sum-bar-${group.id}`, max: 1, value: part, 'aria-label': `Rip progress for ${name}` }),
+      warnings.length > 0 && h('p', { className: 'warn' }, warnings.join('. '))),
+    foldButton(group, name));
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
   const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
-  if (old && !force) {
+  if (folded.has(group.id)) {
+    const { text, warnings, part } = summary(group, items);
+    const look = JSON.stringify(['folded', group.match, group.title, warnings, part === null, state.drives.length > 1, driveOf(group)?.name]);
+    if (old?.signature === look) {
+      if ($(`sum-${group.id}`).textContent !== text) $(`sum-${group.id}`).textContent = text;
+      if (part !== null) $(`sum-bar-${group.id}`).value = part;
+      return;
+    }
+    return placeCard(group, foldedCard(group, items), look);
+  }
+  if (old && !force && !old.el.classList.contains('folded')) {
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; $(`rip-text-${i.id}`).textContent = percentOf(i); }
     if (old.signature === signature) return;
     const active = document.activeElement;
@@ -577,13 +636,18 @@ function renderCard(group, force) {
         !state.ready ? h('p', { className: 'pill' }, 'Set up the connection and libraries under Settings first')
           : !state.libraries.some((l) => l.type === group.type) && h('p', { className: 'pill' }, `Add a library for ${group.type === 'tv' ? 'shows' : 'movies'} under Settings first`),
         group.error && h('p', { className: 'bad' }, group.error)),
-      h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Change title' : 'Find title')),
+      h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Change title' : 'Find title'),
+      foldButton(group, m?.title ?? (group.title || 'this title'))),
     libraryRow(group),
     numbering(group, items),
     trackRows(group, items),
     h('ul', {}, shown.map((i) => fileRow(group, i, shown.length === 1))),
     shortTitles(group, items),
     footer(group, items));
+  placeCard(group, el, signature);
+}
+function placeCard(group, el, signature) {
+  const old = cards.get(group.id);
   const focus = old?.el.contains(document.activeElement) ? document.activeElement.id : null;
   if (old) old.el.replaceWith(el); else $('review').append(el);
   cards.set(group.id, { el, signature });
@@ -679,10 +743,12 @@ function renderPower({ off, left }) {
 function render() {
   renderPower(state.power);
   renderDrives();
-  const waiting = state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
+  const waiting = waitingGroups();
   for (const [id, { el }] of cards) if (!waiting.some((g) => g.id === id)) { el.remove(); cards.delete(id); }
   for (const g of waiting) renderCard(g);
   $('review-section').hidden = !waiting.length;
+  $('fold-all').hidden = waiting.length < 2;
+  $('fold-all').textContent = waiting.every((g) => folded.has(g.id)) ? 'Open all' : 'Fold all';
 
   const order = { sending: 0, conflict: 1, queued: 2, done: 3 };
   const moving = state.items.filter((i) => i.status !== 'review').sort((a, b) => order[a.status] - order[b.status] || (b.finished ?? 0) - (a.finished ?? 0));
@@ -977,6 +1043,7 @@ async function showSettings() {
 $('nav-queue').onclick = () => { show('queue'); poll(); };
 $('nav-settings').onclick = () => showSettings().catch((e) => notice(e.message));
 $('nav-logout').onclick = async () => { await api('POST', 'logout').catch(() => {}); location.reload(); };
+$('fold-all').onclick = () => { const all = waitingGroups(); fold(all.map((g) => g.id), !all.every((g) => folded.has(g.id))); };
 $('clear-done').onclick = () => act(() => api('DELETE', 'done'));
 
 async function start() {
