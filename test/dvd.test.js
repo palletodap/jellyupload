@@ -395,3 +395,35 @@ test('short titles do not affect the choice of the long ones', () => {
   assert.equal(looksLikeSeries(titles, null), false);
   assert.deepEqual([...findCopies(titles).keys()], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });
+
+test('ejecting while the disc is being read', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-eject-')));
+  const device = join(root, 'disc');
+  const command = join(root, 'makemkvcon');
+  await fs.writeFile(command, `#!/bin/sh\necho $$ >> ${root}/started\nexec sleep 60\n`, { mode: 0o755 });
+  const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, makemkv: command });
+  t.after(async () => { await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
+  settings.update(settings.merge({ dvdDrive: device }));
+  await fs.writeFile(device, discImage('SLOW'));
+  const poll = drives.poll();
+  const started = async () => (await fs.readFile(join(root, 'started'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
+  for (let i = 0; i < 300 && !(await started()).length; i++) await new Promise((r) => setTimeout(r, 10));
+  const drive = [...drives.all.values()][0];
+  assert.equal(drive.state.status, 'scanning');
+  let running = null;
+  drive.openTray = async () => { try { process.kill(Number((await started())[0]), 0); running = true; } catch { running = false; } await fs.writeFile(device, ''); };
+  await drive.eject();
+  await poll;
+  assert.equal(running, false); // MakeMKV has let go of the drive before the tray opens
+  assert.deepEqual([drive.state.status, drive.state.error, queue.items.size], ['error', 'Reading was stopped', 0]);
+  await drives.poll();
+  assert.equal(drive.state.status, 'empty');
+
+  // The same disc is read again when it is put back.
+  await fs.writeFile(device, discImage('SLOW'));
+  const again = drives.poll();
+  for (let i = 0; i < 300 && (await started()).length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(drive.state.status, 'scanning');
+  await drive.eject();
+  await again;
+});

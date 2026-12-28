@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { cellsOf, jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
+import { Speed } from './speed.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
 const MIN_SECONDS = 30; // shorter titles are logos and parts of menus
@@ -164,8 +165,9 @@ export class MakeMkv {
           onLine(line);
         }
       });
-      child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error('MakeMKV is not installed. Run the install line from the README again') : e));
-      child.on('close', (code) => resolve({ code, message }));
+      let stopped = null; // the drive is not free until the program has ended
+      child.on('error', (e) => { if (e.name === 'AbortError') stopped = e; else reject(e.code === 'ENOENT' ? new Error('MakeMKV is not installed. Run the install line from the README again') : e); });
+      child.on('close', (code) => { if (stopped) reject(stopped); else resolve({ code, message }); });
     });
   }
 
@@ -267,7 +269,7 @@ export class Drives {
   }
   get ripping() { return [...this.all.values()].some((d) => d.state.status === 'ripping'); }
   get working() { return [...this.all.values()].some((d) => ['scanning', 'ripping'].includes(d.state.status) || d.readingMenu || d.starting); }
-  state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, ...d.state })); }
+  state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, speed: d.speed?.value() ?? null, ...d.state })); }
   async list() {
     return Promise.all((await findDrives(this.options.hardware)).map(async (d) => {
       const used = this.all.get(d.device);
@@ -361,12 +363,17 @@ class Drive {
     await this.reading;
     this.set('scanning');
     this.abort = new AbortController();
-    const { name, titles } = await this.makemkv.titles(this.source, this.options);
+    const { signal } = this.abort;
+    const stopped = () => { if (signal.aborted) throw new Error('Reading was stopped'); };
+    if (this.ejecting) this.abort.abort();
+    stopped();
+    const { name, titles } = await this.makemkv.titles(this.source, this.options).catch((e) => { stopped(); throw e; });
     try {
       const layout = await readLayout(this.device);
       for (const t of titles) t.cells = cellsOf(t, layout);
       console.log(`Disc ${this.label || name}: ${titles.map((t) => `${t.index + 1}=${(t.cells ?? []).map((c) => `${c.set}:${c.first}-${c.last}`).join(',')}`).join(' ')}`);
     } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
+    stopped();
     const parsed = parseLabel(this.label || name);
     this.label ||= '';
     const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles });
@@ -415,11 +422,17 @@ class Drive {
     this.mark = null;
     this.poll();
   }
+  // Also while the disc is being read, which is then stopped.
   async eject() {
-    await this.idle();
-    this.menuAbort?.abort();
-    await this.reading;
-    await this.openTray();
+    if (this.starting || this.state.status === 'ripping') throw Object.assign(new Error('The drive is busy. Stop ripping first'), { status: 409 });
+    this.ejecting = true;
+    try {
+      if (this.state.status === 'scanning') this.abort.abort();
+      await this.busy;
+      this.menuAbort?.abort();
+      await this.reading;
+      await this.openTray();
+    } finally { this.ejecting = false; }
   }
   openTray() {
     if (!this.device.startsWith('/dev/')) return null;
@@ -448,13 +461,19 @@ class Drive {
       item.rip = 'ripping';
       const dir = join(this.queue.stage, `rip-${item.id}`);
       try {
-        const file = await this.makemkv.rip(this.source, item.title, dir, { ...this.options, onProgress: (p) => { item.ripped = p; }, onPhase: (p) => { item.phase = p; }, onReadError: () => { item.readError = true; } });
+        const onProgress = (p) => {
+          item.ripped = p;
+          this.speed ??= new Speed(p * item.size);
+          this.speed.add(p * item.size);
+        };
+        const onPhase = (p) => { item.phase = p; this.speed = null; };
+        const file = await this.makemkv.rip(this.source, item.title, dir, { ...this.options, onProgress, onPhase, onReadError: () => { item.readError = true; } });
         await this.queue.ripDone(item, await this.sortTracks(item, file, dir));
         saved++;
       } catch (e) {
         if (item.rip !== 'removed') Object.assign(item, { rip: 'failed', phase: null, error: e.name === 'AbortError' ? 'Cancelled' : e.message });
       } finally {
-        this.current = null;
+        this.current = this.speed = null;
         await fs.rm(dir, { recursive: true, force: true });
       }
     }

@@ -7,6 +7,7 @@ import { join, posix } from 'node:path';
 import { kindOf, normalize, parse } from './parse.js';
 import { EXTRAS, clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
 import { findCopies, pickTitles } from './dvd.js';
+import { Speed } from './speed.js';
 import { makeTrickplay, trickplayDir } from './trickplay.js';
 import { createTarget, sendFile } from './target.js';
 import { Tmdb } from './tmdb.js';
@@ -17,20 +18,6 @@ export class HttpError extends Error {
 }
 const RESERVE = 1024 ** 3; // always leave 1 GB free
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
-
-// Bytes per second over the last few seconds. Falls towards zero when nothing gets through.
-export class Speed {
-  constructor(start, now = Date.now()) { this.marks = [[now, start]]; this.latest = start; }
-  add(bytes, now = Date.now()) {
-    this.latest = bytes;
-    if (now - this.marks.at(-1)[0] >= 500) this.marks.push([now, bytes]);
-    while (this.marks.length > 2 && now - this.marks[1][0] >= 5000) this.marks.shift();
-  }
-  value(now = Date.now()) {
-    const [time, bytes] = this.marks[0];
-    return now - time < 1000 ? null : Math.round((this.latest - bytes) / (now - time) * 1000);
-  }
-}
 
 export class Queue {
   constructor({ dataDir, settings, tmdbBase, retryMs = 5000 }) {

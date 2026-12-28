@@ -1,4 +1,4 @@
-import { Speed } from '../src/queue.js';
+import { Speed } from '../src/speed.js';
 import { Tmdb } from '../src/tmdb.js';
 import { mockTmdb } from './mock-tmdb.js';
 import test from 'node:test';

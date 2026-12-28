@@ -312,7 +312,16 @@ function menuTimeline(video) {
   show();
   return h('div', { className: 'timeline' }, button, line);
 }
-const percentOf = (item) => (item.rip === 'ripping' && !item.phase ? ` ${Math.floor(item.ripped * 100)}%` : '');
+const atSpeed = (speed, left) => {
+  if (!speed) return speed === 0 ? '0 MB/s' : '';
+  const seconds = left / speed;
+  return `${bytes(speed)}/s, ${seconds < 60 ? 'less than a minute' : `about ${seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`}`} left`;
+};
+const percentOf = (item) => {
+  if (item.rip !== 'ripping' || item.phase) return '';
+  const speed = atSpeed(state.drives.find((d) => d.group === item.group)?.speed, item.size * (1 - item.ripped));
+  return ` ${Math.floor(item.ripped * 100)}%${speed && ` at ${speed}`}`;
+};
 // The menus of a disc. Every button is marked with the title it plays, to compare with what the menu says.
 async function openMenu(groupId) {
   let menus;
@@ -580,7 +589,7 @@ function summary(group, items) {
   if (!all.some((i) => ['waiting', 'ripping'].includes(i.rip))) return { text: [`${count(all.filter((i) => i.rip === 'done').length, 'title')} ripped`, uploaded, !group.auto && 'waiting for you to press Upload'].filter(Boolean).join(' · '), warnings, part: null };
   const size = all.reduce((sum, i) => sum + i.size, 0);
   const part = size ? all.reduce((sum, i) => sum + i.size * (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped : 0), 0) / size : 0;
-  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, uploaded].filter(Boolean).join(' · '), warnings, part };
+  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, !all.some((i) => i.rip === 'ripping' && i.phase) && atSpeed(driveOf(group)?.speed, size * (1 - part)), uploaded].filter(Boolean).join(' · '), warnings, part };
 }
 function foldedCard(group, items) {
   const m = group.match;
@@ -656,9 +665,8 @@ function placeCard(group, el, signature) {
 
 // --- Transfers ---
 const speedText = (item) => {
-  if (state.speed === null) return '';
-  const left = state.speed && (item.size - item.sent) / state.speed;
-  return ` at ${bytes(state.speed)}/s${!left ? '' : left < 60 ? ', less than a minute left' : `, about ${left < 5400 ? minutes(left) : `${Math.round(left / 3600)} hours`} left`}`;
+  const speed = atSpeed(state.speed, item.size - item.sent);
+  return speed && ` at ${speed}`;
 };
 function transferRow(item) {
   const receiving = item.received < item.size;
@@ -724,7 +732,7 @@ function renderDrives() {
     p.menu.disabled = menus === 'reading';
     p.menu.textContent = menus === 'reading' ? 'Reading menu ...' : 'Show disc menu';
     p.rescan.hidden = !['ready', 'finished', 'error'].includes(status);
-    p.eject.hidden = ['scanning', 'ripping'].includes(status);
+    p.eject.hidden = status === 'ripping';
   }
   $('sources').classList.toggle('many', state.drives.length > 1);
 }
