@@ -189,7 +189,9 @@ export class MakeMkv {
     let name = '';
     const streams = new Map();
     let added = [];
+    const said = [];
     const { message } = await this.run(['--noscan', 'info', source], { ...options, onLine: ({ kind, fields }) => {
+      if (kind === 'MSG' && said.at(-1) !== fields[3]) said.push(fields[3]);
       // "Title #1/2 was added (5 cell(s), 0:21:30)": part 2 of title 1, where the first part is 0 and has no number.
       if (kind === 'MSG' && fields[0] === '3028') added.push({ name: fields[5], part: Number(/\/(\d+)$/.exec(fields[5])?.[1] ?? 0), seconds: seconds(fields[7] ?? '') });
       // "Title #04 in VTS 1 is equal to title #01 and was skipped"
@@ -207,6 +209,7 @@ export class MakeMkv {
       if (fields[1] === '11') title.bytes = Number(fields[3]);
       found.set(index, title);
     } });
+    if (!found.size) console.log(`MakeMKV could not read ${source}:\n  ${said.slice(-20).join('\n  ')}`);
     if (!found.size) throw new Error(message ? `MakeMKV: ${message}` : 'No movies found on the disc');
     const all = [...found.values()].sort((a, b) => a.index - b.index);
     if (added.length === all.length && all.every((t, i) => t.seconds === added[i].seconds)) for (const [i, t] of all.entries()) t.part = added[i].part;
