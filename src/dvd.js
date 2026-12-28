@@ -52,10 +52,11 @@ const spin = (device, on) => new Promise((resolve) => {
   });
 });
 
-// Asks the drive itself whether there is a disc, without reading from it. Only a clear no counts: 1 = no disc, 2 = the tray is open.
-const isEmpty = (device) => new Promise((resolve) => {
+// Asks the drive itself whether there is a disc, without reading from it. 'none', 'open' (the tray is out), or null when
+// there is a disc or the drive does not say.
+const trayState = (device) => new Promise((resolve) => {
   const code = 'sysopen(my $d, $ARGV[0], 2048) or die; print int(ioctl($d, 0x5326, 0x7fffffff) || 0)';
-  execFile('perl', ['-e', code, device], { timeout: 20000, killSignal: 'SIGKILL' }, (e, out) => resolve(!e && ['1', '2'].includes(out.trim())));
+  execFile('perl', ['-e', code, device], { timeout: 20000, killSignal: 'SIGKILL' }, (e, out) => resolve((!e && { 1: 'none', 2: 'open' }[out.trim()]) || null));
 });
 // Gives up waiting when the signal says so, even if the drive never answers.
 const unless = (signal, promise) => new Promise((resolve, reject) => {
@@ -250,7 +251,7 @@ export class MakeMkv {
 // Finds the drives and keeps one Drive for each.
 export class Drives {
   constructor({ pollMs = 3000, ...options }) {
-    this.options = { motor: spin, isEmpty, ...options };
+    this.options = { motor: spin, trayState, ...options };
     this.all = new Map();
     this.makemkv = new MakeMkv(options);
     this.timer = setInterval(() => this.poll(), pollMs);
@@ -324,8 +325,8 @@ export class Drives {
 }
 
 class Drive {
-  constructor({ dataDir, settings, queue, command, hardware, motor, isEmpty, patience = 300000, watchMs = 3000, device }) {
-    Object.assign(this, { settings, queue, hardware, motor, isEmpty, patience, watchMs, device, id: basename(device), resting: false, mark: null, group: null });
+  constructor({ dataDir, settings, queue, command, hardware, motor, trayState, patience = 300000, watchMs = 3000, device }) {
+    Object.assign(this, { settings, queue, hardware, motor, trayState, patience, watchMs, device, id: basename(device), resting: false, mark: null, group: null });
     this.makemkv = new MakeMkv({ dataDir: join(dataDir, 'drives', this.id), command }); // MakeMKV keeps files of its own, which two rips should not share
     this.state = { status: 'none' };
   }
@@ -365,7 +366,8 @@ class Drive {
     if (label === null || label === undefined) {
       this.dropDisc();
       this.label = null;
-      return this.set(label === undefined ? 'none' : 'empty');
+      if (label === undefined) return this.set('none');
+      return this.set('empty', { open: await this.trayState(this.device) === 'open' });
     }
     this.mark = await discMark(this.device, this.hardware);
     if (label === this.label) return; // same disc as last time
@@ -394,7 +396,7 @@ class Drive {
       if (performance.now() - heard > this.patience) stop('The disc could not be read in time. It may be dirty or scratched. Clean it and press Read again');
       if (asking || signal.aborted) return;
       asking = true;
-      gone = await this.isEmpty(this.device) ? gone + 1 : 0;
+      gone = await this.trayState(this.device) ? gone + 1 : 0;
       asking = false;
       if (gone >= 2) stop('The disc was taken out');
     }, this.watchMs);

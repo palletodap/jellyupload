@@ -715,7 +715,7 @@ function drivePanel(id) {
 }
 function renderDrives() {
   for (const [id, p] of drivePanels) if (!state.drives.some((d) => d.id === id)) { p.el.remove(); drivePanels.delete(id); }
-  for (const { id, name, status, label, group, error, ok } of state.drives) {
+  for (const { id, name, status, label, group, error, ok, open } of state.drives) {
     if (!drivePanels.has(id)) { drivePanels.set(id, drivePanel(id)); $('sources').append(drivePanels.get(id).el); }
     const p = drivePanels.get(id);
     const titles = state.items.filter((i) => i.group === group && i.rip);
@@ -732,7 +732,7 @@ function renderDrives() {
     p.menu.disabled = menus === 'reading';
     p.menu.textContent = menus === 'reading' ? 'Reading menu ...' : 'Show disc menu';
     p.rescan.hidden = !['ready', 'finished', 'error'].includes(status);
-    p.eject.hidden = status === 'ripping';
+    p.eject.hidden = status === 'ripping' || Boolean(open);
   }
   $('sources').classList.toggle('many', state.drives.length > 1);
 }
