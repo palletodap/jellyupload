@@ -130,3 +130,25 @@ test('from upload to finished file', async (t) => {
     assert.equal(await fs.readFile(done.dest, 'utf8'), 'chosen');
   });
 });
+
+test('how full the library disks are', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-space-'));
+  for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
+  const { queue, settings } = createApp({ dataDir: join(root, 'data'), retryMs: 20 });
+  t.after(async () => { await queue.close(); await fs.rm(root, { recursive: true }); });
+  settings.update(settings.merge({ storage: 'local', libraries: [{ name: 'Film', type: 'movie', path: join(root, 'film') }, { name: 'Serier', type: 'tv', path: join(root, 'serier') }] }));
+  queue.applySettings();
+  assert.deepEqual(queue.state().server, []);
+  const [disk, ...more] = await until(() => queue.server.length && queue.server);
+  assert.equal(more.length, 0);
+  assert.deepEqual(disk.names, ['Film', 'Serier']);
+  assert.ok(disk.free > 0 && disk.used > 0);
+
+  // On different disks, one that is missing, and a server that does not tell.
+  queue.target.space = async (path) => (path.endsWith('film') ? { id: 'a', free: 1, used: 2 } : { id: 'b', free: 3, used: 4 });
+  await queue.measureServer();
+  assert.deepEqual(queue.server, [{ names: ['Film'], free: 1, used: 2 }, { names: ['Serier'], free: 3, used: 4 }]);
+  queue.target.space = async (path) => { if (path.endsWith('film')) throw new Error('gone'); return null; };
+  await queue.measureServer();
+  assert.deepEqual(queue.server, []);
+});

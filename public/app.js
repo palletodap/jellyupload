@@ -32,7 +32,7 @@ function icon(name) {
 }
 for (const el of document.querySelectorAll('[data-icon]')) el.append(icon(el.dataset.icon));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`);
+const bytes = (n) => (n >= 1e12 ? `${(n / 1e12).toFixed(2)} TB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`);
 
 async function api(method, path, body, raw) {
   const res = await fetch(`/api/${path}`, {
@@ -857,6 +857,22 @@ function renderAgain() {
   $('again').replaceChildren(...bad.map(row), ...state.discs.filter((d) => d.state === 'skipped').map(row));
 }
 
+// How full the disks are that the films end up on.
+let serverLook = '';
+function renderServer() {
+  const { server } = state;
+  const look = JSON.stringify(server.map((d) => [d.names, Math.round(d.free / 1e8), Math.round(d.used / 1e8)]));
+  $('server-space').hidden = !server.length;
+  if (look === serverLook) return;
+  serverLook = look;
+  $('server-space').replaceChildren(...server.map(({ names, free, used }) => {
+    const total = free + used;
+    return h('div', {}, h('div', { className: 'ends' }, h('strong', {}, server.length > 1 ? names.join(', ') : 'Space in your library'), h('span', {}, `${bytes(free)} free`)),
+      h('div', { className: `gauge${free < 10e9 ? ' full' : free < 50e9 ? ' low' : ''}`, role: 'img', 'aria-label': `${bytes(used)} used of ${bytes(total)}` }, h('i', { style: `width:${(used / total * 100).toFixed(1)}%` })),
+      h('div', { className: 'ends soft small' }, h('span', {}, `${bytes(used)} used of ${bytes(total)}`), h('span', {}, `${Math.round(used / total * 100)}%`)));
+  }));
+}
+
 let lastTransfers = '';
 let allDone = false; // whether every finished upload is shown, or only the latest
 const LATEST = 4;
@@ -898,7 +914,9 @@ function render() {
     if (action) $('transfers').querySelector(`[data-act="${action}"][data-id="${id}"]`)?.focus();
     lastTransfers = signature;
   }
-  $('transfer-section').hidden = !moving.length;
+  renderServer();
+  $('transfers').hidden = !moving.length;
+  $('transfer-section').hidden = !moving.length && !state.server.length;
   $('clear-done').hidden = !moving.some((i) => i.status === 'done' && !i.local);
   $('scan').textContent = state.scan ? (state.scan.ok ? 'Jellyfin has been asked to scan the library.' : `Jellyfin scan failed: ${state.scan.error}`) : '';
 }

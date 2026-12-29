@@ -59,6 +59,8 @@ export class Queue {
     this.target = createTarget({ ...v }, (hostKey) => { this.settings.values.hostKey = hostKey; this.settings.save(); });
     this.tmdb = new Tmdb({ key: v.tmdbKey, language: v.language, ...(this.tmdbBase && { base: this.tmdbBase }) });
     this.listings = new Map();
+    this.server = [];
+    this.serverMeasured = 0;
     for (const item of this.items.values()) item.nextTry = 0;
     for (const group of this.groups.values()) this.identify(group, !group.match && !group.manual);
   }
@@ -393,6 +395,19 @@ export class Queue {
     const free = Math.max(0, room?.free ?? 0);
     this.space = !room ? { name, away: true } : { name, free, total: room.total, discs: Math.max(0, Math.floor((free - RESERVE) / DVD)) };
   }
+  // How full the disks with the libraries are. Several libraries are often on the same one.
+  async measureServer() {
+    this.serverMeasured = Date.now();
+    if (!this.settings.ready) return;
+    const { target } = this;
+    const disks = new Map();
+    for (const { name, path } of this.settings.libraries()) {
+      const s = await target.space(path).catch(() => null);
+      if (!s) continue;
+      if (disks.has(s.id)) disks.get(s.id).names.push(name); else disks.set(s.id, { names: [name], free: s.free, used: s.used });
+    }
+    if (target === this.target && !this.closed) this.server = [...disks.values()];
+  }
   // Looks again when the server could not be reached.
   recheck() {
     if (!(Date.now() - this.measured < 5000)) { this.measure().catch(() => {}); this.watching ??= this.watchDisks().catch((e) => console.error(e.message)).finally(() => { this.watching = null; }); }
@@ -717,6 +732,7 @@ export class Queue {
       }
       this.listings.clear(); // the server has something new
       Object.assign(item, { status: 'done', sent: item.size, finished: Date.now(), attempts: 0, local: true });
+      this.serverMeasured = 0; // there is less room now
       this.needScan = true;
       this.listings.clear();
       await this.expire();
@@ -744,7 +760,10 @@ export class Queue {
   }
 
   state() {
+    // Only while somebody looks, and not often.
+    if (Date.now() - this.serverMeasured > (this.server.length ? 600000 : 60000)) this.measureServer().catch(() => {});
     return {
+      server: this.server,
       discs: this.discs.state(), space: this.space ?? null, ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (this.away(i) ? { ...i, away: true } : i)).map((i) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
