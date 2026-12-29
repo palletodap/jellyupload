@@ -704,7 +704,8 @@ test('the time left for a disc', () => {
   const stuck = new Eta(size);
   stuck.begin(pieces[0]);
   for (let s = 0; s <= 20; s++) stuck.add(s / 1000, s * 1000);
-  assert.ok(stuck.left([], 60000) > stuck.left([], 20000) * 2);
+  const at20 = stuck.left([], 20000);
+  assert.ok(stuck.left([], 60000) > at20 * 2);
   // It never disappears once it is known: not between titles, while the next one starts, or when the drive stands still.
   const steady = new Eta(size);
   steady.begin(pieces[0]);
@@ -716,6 +717,19 @@ test('the time left for a disc', () => {
   for (let s = 0; s <= 40; s++) { steady.add(0, 30000 + s * 1000); assert.ok(Math.abs(steady.left([], 30000 + s * 1000) - known) < known); }
   for (let s = 0; s <= 20; s++) steady.add(s / 200, 71000 + s * 1000);
   for (let s = 0; s <= 200; s++) { steady.add(0.1, 92000 + s * 1000); assert.ok(steady.left([], 92000 + s * 1000) > 0); }
+  // A slow start on the next title moves it only a little, but a drive that stays slow is noticed.
+  const calm = new Eta(size);
+  const run = (seconds, speed, from, at) => { for (let s = 1; s <= seconds; s++) calm.add(from + s * speed, at + s * 1000); return calm.left([pieces[2]], at + seconds * 1000); };
+  calm.begin(pieces[0]);
+  calm.add(0, 0);
+  run(200, 1 / 200, 0, 0);
+  calm.end();
+  const before = calm.left([pieces[1], pieces[2]], 200000);
+  calm.begin(pieces[1]);
+  calm.add(0, 210000);
+  const slow = run(20, 1 / 1000, 0, 210000);
+  assert.ok(slow > before * 0.95 && slow < before * 1.15, `${before} became ${slow}`);
+  assert.ok(run(400, 1 / 1000, 0.02, 230000) > before * 1.5);
   // Where a title is, from the layout of the disc.
   assert.deepEqual(piecesOf({ index: 1, bytes: 1, cells: [{ set: 2, first: 0, last: 9 }, { set: 2, first: 20, last: 29 }] }, titles, { starts: new Map([[2, 1000]]) }), [[1000, 1010], [1020, 1030]]);
 });

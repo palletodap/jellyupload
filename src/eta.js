@@ -33,33 +33,38 @@ export function piecesOf(title, titles, places) {
   return [[from, from + title.bytes / 2048]];
 }
 
-const WINDOW = 60000;
 const ENOUGH = 10000;
+const MEMORY = 180000;
+// The rate is an average for the whole disc that follows the last minutes. A slow start on a title or a scratch moves it a
+// little, and only what lasts moves it much.
 export class Eta {
-  constructor(size) { this.size = size; this.rate = null; }
-  // The next title. The time between titles does not count.
-  begin(pieces) { this.pieces = pieces; this.part = 0; this.marks = []; this.moved = false; }
+  constructor(size) { Object.assign(this, { size, rate: 0, time: 0, pieces: null }); }
+  // The next title. The time between titles does not count, and neither does finding the start of it.
+  begin(pieces) { Object.assign(this, { pieces, part: 0, at: null, work: 0, moved: false }); }
   add(part, now = performance.now()) {
     if (!this.pieces) return;
     this.part = part;
     const work = workOf(this.pieces, this.size, part);
-    // Finding the start of a title is not reading.
-    if (!this.moved) { this.moved = this.marks.length > 0 && work > this.marks[0][1]; if (!this.moved) { this.marks = [[now, work]]; return; } }
-    if (now - this.marks.at(-1)[0] < 500) return;
-    this.marks.push([now, work]);
-    while (this.marks.length > 2 && now - this.marks[1][0] >= WINDOW) this.marks.shift();
+    if (!this.moved) {
+      this.moved = this.at !== null && work > this.work;
+      if (!this.moved) { Object.assign(this, { at: now, work }); return; }
+    }
+    this.measure(work, now);
+  }
+  measure(work, now) {
+    const passed = now - this.at;
+    if (passed < 500) return;
+    this.time += passed;
+    this.rate += ((work - this.work) / passed * 1000 - this.rate) * Math.max(passed / this.time, 1 - Math.exp(-passed / MEMORY));
+    Object.assign(this, { at: now, work });
   }
   end() { this.pieces = null; }
-  // Seconds for the rest of this title and `others`, or null until enough has been read. Once known, it stays known: while a
-  // new title starts or the drive stands still, the last measured rate is used.
+  // Seconds for the rest of this title and `others`, or null until enough has been read.
   left(others, now = performance.now()) {
-    const first = this.marks?.[0];
-    if (this.pieces && this.moved && now - first[0] >= ENOUGH) {
-      const rate = (workOf(this.pieces, this.size, this.part) - first[1]) / (now - first[0]) * 1000;
-      if (rate > 0) this.rate = rate;
-    }
-    if (!this.rate) return null;
-    const work = (this.pieces ? workOf(this.pieces, this.size) - workOf(this.pieces, this.size, this.part) : 0) + others.reduce((sum, p) => sum + workOf(p, this.size), 0);
+    const read = this.pieces ? workOf(this.pieces, this.size, this.part) : 0;
+    if (this.pieces && this.moved) this.measure(read, now); // time also passes when nothing comes through
+    if (this.time < ENOUGH || this.rate <= 0) return null;
+    const work = (this.pieces ? workOf(this.pieces, this.size) - read : 0) + others.reduce((sum, p) => sum + workOf(p, this.size), 0);
     return Math.round(work / this.rate);
   }
 }
