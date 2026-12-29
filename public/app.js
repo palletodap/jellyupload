@@ -921,17 +921,22 @@ function render() {
   $('scan').textContent = state.scan ? (state.scan.ok ? 'Jellyfin has been asked to scan the library.' : `Jellyfin scan failed: ${state.scan.error}`) : '';
 }
 let offline = false;
+let build = null; // the version of this page
 async function poll() {
   if (view !== 'queue') return;
   try {
     state = await api('GET', 'state');
     if (offline) { offline = false; notice(); }
+    build ??= state.build;
+    // JellyUpload has been updated. On a home screen there is no button for loading the page again.
+    if (state.build !== build && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select')) { location.reload(); return; }
     render();
   } catch (e) {
     if (!e.status) { offline = true; notice(state?.power.off ? OFF : 'No connection to JellyUpload. Retrying ...', { sticky: true }); }
   }
 }
 setInterval(poll, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); // a phone stops the clock meanwhile
 
 // --- Settings ---
 const LANGUAGES = ['da', 'en', 'sv', 'no', 'fi', 'is', 'de', 'fr', 'es', 'it', 'nl', 'pt', 'pl', 'cs', 'hu', 'el', 'tr', 'ru', 'ar', 'ja', 'ko', 'zh'];

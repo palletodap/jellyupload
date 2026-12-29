@@ -2,7 +2,7 @@
 
 What JellyUpload can do, one thing at a time. Not installed yet? Start with the [installation guide](install.md).
 
-**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Full auto](#full-auto) · [A bigger disk](#a-bigger-disk) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [The machine](#the-machine)
+**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Full auto](#full-auto) · [A bigger disk](#a-bigger-disk) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [On your phone](#on-your-phone) · [The machine](#the-machine)
 
 ## Adding files
 
@@ -136,6 +136,15 @@ JellyUpload makes the small preview images for Jellyfin's timeline (trickplay). 
 - *Extract trickplay images during the library scan*. Without it, Jellyfin first finds them during its nightly trickplay task
 
 Keep the width at 320 and the tiles at 10 x 10, which are the defaults. **Show timeline images** lets you see them here. On the server they are in a folder ending in `.trickplay` next to the video. You can turn them off under **Settings, Jellyfin**.
+
+## On your phone
+
+The page fits a phone, and you can put it on the home screen, where it opens like an app.
+
+- **iPhone and iPad:** open the page in Safari, press the share button, and choose **Add to Home Screen**. Use the number address, for example `http://192.168.1.50`. Log in once more the first time, as the app does not share the login with Safari.
+- **Android:** open the page in Chrome, press the menu, and choose **Add to Home screen**. It gets the icon, but opens in the browser, as Android asks for a secure address to do more.
+
+The phone must be on the same network as the machine.
 
 ## The machine
 

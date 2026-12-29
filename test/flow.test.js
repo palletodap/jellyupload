@@ -189,3 +189,17 @@ test('what is kept on a disk, and cleaning up', async (t) => {
   assert.deepEqual((await fs.readdir(queue.stage)).sort(), ['aaaa', 'aaaa.trickplay', 'bbbb', 'cccc']);
   await assert.rejects(queue.contents('1234-5678'), /not connected/);
 });
+
+test('the page can be put on a home screen', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-home-'));
+  const app = createApp({ dataDir: join(root, 'data') });
+  const base = await listen(app.server);
+  t.after(async () => { app.server.close(); app.server.closeAllConnections(); await app.queue.close(); await fs.rm(root, { recursive: true }); });
+  const page = await (await fetch(base)).text();
+  const links = [...page.matchAll(/<link [^>]*href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(links.includes('/icon-180.png') && links.includes('/app.webmanifest'));
+  const manifest = await (await fetch(`${base}/app.webmanifest`)).json();
+  assert.equal(manifest.display, 'standalone');
+  // Everything is there without logging in, as phones ask for it on their own.
+  for (const path of [...links, ...manifest.icons.map((i) => i.src)]) assert.equal((await fetch(base + path)).status, 200, path);
+});

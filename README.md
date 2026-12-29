@@ -42,6 +42,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 </p>
 
 **Get it the way you like it**
+- **On your phone.** Put it on the home screen, and it opens like an app. [How](docs/guide.md#on-your-phone)
 - **Languages:** put audio and subtitles in the order you prefer, and leave out those you do not want.
 - **Extra material:** deleted scenes, interviews and specials end up where Jellyfin shows them.
 - **Timeline previews:** the small images in Jellyfin's timeline are made here, so your server does not have to.
