@@ -47,7 +47,7 @@ progress::-webkit-progress-bar{background:var(--fill)}progress::-webkit-progress
 #sources .grow{flex-basis:110px}
 #drop.over{border-color:var(--blue);box-shadow:0 0 0 3px light-dark(#0a66e833,#6aa9ff44)}
 .badge{width:42px;height:42px;border-radius:11px;background:var(--fill);display:grid;place-items:center;color:var(--link)}.badge svg{width:22px;height:22px}
-.heading{margin:36px 0 12px;display:flex;justify-content:space-between;align-items:center;min-height:36px;font-size:20px}.heading h2{font-size:20px}
+.heading{margin:36px 0 12px;display:flex;justify-content:space-between;align-items:center;min-height:36px;font-size:20px}.heading h2{font-size:20px}.heading button{font-size:15px}
 
 /* Review */
 .card{margin-bottom:16px;overflow:hidden}

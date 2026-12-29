@@ -782,7 +782,7 @@ function renderAuto() {
   };
   const used = space && !space.away ? 1 - space.free / space.total : 0;
   $('auto').className = `panel${auto.rip ? ' on' : ''}`;
-  $('auto').replaceChildren(h('span', { className: 'badge', icon: 'bolt' }),
+  $('auto').replaceChildren(...[h('span', { className: 'badge', icon: 'bolt' }),
     h('div', { className: 'grow' }, h('h2', {}, 'Full auto'),
       h('p', { className: paused ? 'warn' : 'soft' }, !auto.rip ? 'Just insert discs. The rest happens by itself.' : paused ? 'Your language settings have changed. Movies wait until you accept them. '
         : auto.upload ? 'On. Insert discs. Movies are uploaded when everything fits.' : 'On. Insert discs, and look through them when you like.', ' ',
@@ -791,7 +791,7 @@ function renderAuto() {
     space && !space.away && h('div', { className: 'room' }, h('p', {}, h('strong', {}, space.discs ? `Room for about ${space.discs} DVD${space.discs === 1 ? '' : 's'}` : 'No room for more DVDs')),
       h('div', { className: `gauge${space.discs < 1 ? ' full' : space.discs < 4 ? ' low' : ''}`, role: 'img', 'aria-label': `${bytes(space.free)} free of ${bytes(space.total)}` }, h('i', { style: `width:${(used * 100).toFixed(1)}%` })),
       h('p', { className: 'soft' }, `${bytes(space.free)} free of ${bytes(space.total)}${space.name ? ` on ${space.name}` : ''}`)),
-    h('input', { type: 'checkbox', role: 'switch', id: 'auto-switch', checked: auto.rip, 'aria-label': 'Full auto', onchange: change }));
+    h('input', { type: 'checkbox', role: 'switch', id: 'auto-switch', checked: auto.rip, 'aria-label': 'Full auto', onchange: change })].filter(Boolean));
 }
 // Explains it with pictures and few words, and starts only when the user says so.
 function openAuto() {
