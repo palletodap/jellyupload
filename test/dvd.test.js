@@ -676,12 +676,12 @@ test('the time left for a disc', () => {
   const pieces = titles.map((t) => piecesOf(t, titles, null));
   const start = 4.5e6 / 2048 / 24;
   const total = workOf(pieces.flat(), size) / start;
-  const eta = new Eta(size);
+  const eta = new Eta(size, { single: { time: 61000, seen: 3 } }); // it has seen the breaks on other discs
   let now = 0;
   let read = 0; // seconds of reading
   const speeds = [];
   pieces.forEach((p, n) => {
-    eta.begin(p);
+    eta.begin(p, now);
     const all = workOf(p, size);
     let part = 0;
     while (part < 1) {
@@ -693,7 +693,7 @@ test('the time left for a disc', () => {
       eta.add(part, now);
       const left = eta.left(pieces.slice(n + 1), now);
       if (read <= 10) assert.equal(left, null);
-      else if (part < 1) assert.ok(Math.abs(left - (total - read)) < 12, `${left} is not ${total - read}`);
+      else if (part < 1) assert.ok(Math.abs(left - (total - read + 61 * (5 - n))) < 15, `${left} is not ${total - read + 61 * (5 - n)}`);
     }
     assert.ok(all > 0);
     now += 60000;
@@ -711,9 +711,9 @@ test('the time left for a disc', () => {
   steady.begin(pieces[0]);
   for (let s = 0; s <= 20; s++) steady.add(s / 200, s * 1000);
   const known = steady.left([pieces[1]], 20000);
-  steady.end();
+  steady.end(20000);
   assert.ok(steady.left([pieces[1]], 25000) > 0);
-  steady.begin(pieces[1]);
+  steady.begin(pieces[1], 26000);
   for (let s = 0; s <= 40; s++) { steady.add(0, 30000 + s * 1000); assert.ok(Math.abs(steady.left([], 30000 + s * 1000) - known) < known); }
   for (let s = 0; s <= 20; s++) steady.add(s / 200, 71000 + s * 1000);
   for (let s = 0; s <= 200; s++) { steady.add(0.1, 92000 + s * 1000); assert.ok(steady.left([], 92000 + s * 1000) > 0); }
@@ -723,13 +723,26 @@ test('the time left for a disc', () => {
   calm.begin(pieces[0]);
   calm.add(0, 0);
   run(200, 1 / 200, 0, 0);
-  calm.end();
+  calm.end(200000);
   const before = calm.left([pieces[1], pieces[2]], 200000);
-  calm.begin(pieces[1]);
+  calm.begin(pieces[1], 210000);
   calm.add(0, 210000);
   const slow = run(20, 1 / 1000, 0, 210000);
   assert.ok(slow > before * 0.95 && slow < before * 1.15, `${before} became ${slow}`);
   assert.ok(run(400, 1 / 1000, 0.02, 230000) > before * 1.5);
+  // It learns how long the drive takes to get to the next title, and counts down through the break.
+  const gaps = {};
+  const wise = new Eta(size, gaps);
+  let clock = 0;
+  const seen = [];
+  pieces.forEach((p, n) => {
+    wise.begin(p, clock);
+    for (let s = 0; s <= 40; s++) { wise.add(0, clock += 1000); if (n) seen.push([n, wise.left(pieces.slice(n + 1), clock)]); }
+    for (let s = 1; s <= 100; s++) { wise.add(s / 100, clock += 1000); if (n) seen.push([n, wise.left(pieces.slice(n + 1), clock)]); }
+    wise.end(clock);
+  });
+  assert.ok(Math.abs(gaps.single.time - 41000) < 1500, String(gaps.single.time));
+  for (let i = 1; i < seen.length; i++) if (seen[i][0] > 1) assert.ok(seen[i][1] - seen[i - 1][1] <= 2, `${seen[i - 1]} became ${seen[i]}`);
   // Where a title is, from the layout of the disc.
   assert.deepEqual(piecesOf({ index: 1, bytes: 1, cells: [{ set: 2, first: 0, last: 9 }, { set: 2, first: 20, last: 29 }] }, titles, { starts: new Map([[2, 1000]]) }), [[1000, 1010], [1020, 1030]]);
 });

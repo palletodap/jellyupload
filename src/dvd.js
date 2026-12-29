@@ -551,7 +551,7 @@ class Drive {
     const about = (more) => ({ print: this.print, label: this.label, title: group.match?.title ?? null, match: group.certain ? group.match : null, group: group.id, drive: this.name, total, ...more });
     this.queue.discs.put(about({ state: 'ripping', missing: [...others, ...items.map(plan)] }));
     this.plan = items;
-    this.eta = new Eta(this.places?.size || this.titles.reduce((sum, t) => sum + t.bytes, 0) / 2048);
+    this.eta = new Eta(this.places?.size || this.titles.reduce((sum, t) => sum + t.bytes, 0) / 2048, this.gaps ??= {});
     const guard = group.self ? this.guard() : null;
     await this.ripAll(items);
     if (group.self && !this.closed) {
@@ -657,6 +657,7 @@ class Drive {
   async ripAll(items, alone = false) {
     for (let left; (left = items.filter((i) => i.rip === 'waiting')).length && !this.closed;) {
       this.oneGo = !alone && this.together(left);
+      this.eta.mode = this.oneGo ? 'oneGo' : 'single';
       if (!this.oneGo) await this.ripOne(left[0]);
       else alone = !(await this.ripTogether(left));
     }
@@ -676,11 +677,10 @@ class Drive {
   // Seconds until everything chosen has been read, or null when it cannot be told yet.
   left() {
     if (this.state.status !== 'ripping' || !this.eta) return null;
-    const waiting = this.plan.filter((i) => i.rip === 'waiting').map((i) => i.title);
-    const at = this.current?.title ?? -1;
+    const waiting = this.plan.filter((i) => i.rip === 'waiting' || (i.rip === 'ripping' && i.phase === 'opening')).map((i) => i.title);
     // In one go, also those in between are read.
     const last = Math.max(...waiting);
-    const next = this.titles.filter((t) => waiting.includes(t.index) || (this.oneGo && t.index > at && t.index < last));
+    const next = this.titles.filter((t) => waiting.includes(t.index) || (this.oneGo && t.index > this.readAt && t.index < last));
     const pieces = (t) => piecesOf(t, this.titles, this.places);
     return this.eta.left(next.map(pieces));
   }
@@ -730,24 +730,33 @@ class Drive {
     const size = this.titles.reduce((sum, t) => sum + t.bytes, 0);
     this.begin(first);
     first.phase = 'opening';
+    this.eta?.end();
+    this.readAt = -1;
+    let skipping = false;
     try {
       await this.makemkv.ripAll(this.source, this.titles.length, dir, {
         ...this.options, signal,
         onTitle: (n) => {
           const item = items.find((i) => i.title === n && wanted(i));
           const title = this.titles.find((t) => t.index === n);
+          this.readAt = n;
+          skipping = !item;
+          share = title?.bytes / size || 1;
           if (!item) {
             waste += title?.bytes ?? Infinity;
             enough = !items.some((i) => i.title > n && wanted(i)) || waste > WASTE;
             if (this.current !== first || first.phase !== 'opening') this.begin(null);
+            if (title) this.eta?.begin(piecesOf(title, this.titles, this.places));
             return !enough;
           }
           this.begin(item);
-          share = title.bytes / size || 1;
           began.set(n, performance.now());
           return true;
         },
-        onProgress: (p) => { if (this.current && !this.current.phase) this.onProgress(this.current, p / share); },
+        onProgress: (p) => {
+          if (skipping) this.eta?.add(Math.min(1, p / share));
+          else if (this.current && !this.current.phase) this.onProgress(this.current, p / share);
+        },
         onReadError: () => { if (this.current) this.current.readError = true; },
         onSaved: async (n, file) => {
           const item = items.find((i) => i.title === n && i.rip === 'ripping' && !i.phase);
@@ -756,6 +765,7 @@ class Drive {
           if (!file) return this.fail(item, 'MakeMKV could not save the title');
           const own = join(this.queue.folderOf(item), `rip-${item.id}`);
           item.phase = 'tracks'; // from here on it no longer needs the drive
+          if (this.current === item) this.eta?.end();
           await fs.mkdir(own, { recursive: true });
           await fs.rename(file, join(own, 'title.mkv'));
           this.finish(item, join(own, 'title.mkv'), began.get(n));

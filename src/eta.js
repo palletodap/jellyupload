@@ -35,36 +35,54 @@ export function piecesOf(title, titles, places) {
 
 const ENOUGH = 10000;
 const MEMORY = 180000;
+const GAP = 10000; // a guess, until the first one has been seen
 // The rate is an average for the whole disc that follows the last minutes. A slow start on a title or a scratch moves it a
-// little, and only what lasts moves it much.
+// little, and only what lasts moves it much. The time between two titles is learned by itself, and is part of the time left.
 export class Eta {
-  constructor(size) { Object.assign(this, { size, rate: 0, time: 0, pieces: null }); }
-  // The next title. The time between titles does not count, and neither does finding the start of it.
-  begin(pieces) { Object.assign(this, { pieces, part: 0, at: null, work: 0, moved: false }); }
+  // `gaps` is kept by the drive from disc to disc. Titles read in one go follow each other faster than those read one by one.
+  constructor(size, gaps = {}) { Object.assign(this, { size, gaps, mode: 'single', rate: 0, time: 0, pieces: null, ended: null }); }
+  get gap() { return this.gaps[this.mode]?.time ?? GAP; }
+  // The next title.
+  begin(pieces, now = performance.now()) { this.end(now); Object.assign(this, { pieces, part: 0, at: null, work: 0, moved: false }); }
+  // The title has been read. What follows is the time until the next one gives something.
+  end(now = performance.now()) {
+    if (this.pieces && this.moved) this.ended = this.part >= 1 ? this.at : now;
+    this.pieces = null;
+  }
   add(part, now = performance.now()) {
     if (!this.pieces) return;
+    if (this.part >= 1 && this.moved) return;
     this.part = part;
     const work = workOf(this.pieces, this.size, part);
     if (!this.moved) {
       this.moved = this.at !== null && work > this.work;
       if (!this.moved) { Object.assign(this, { at: now, work }); return; }
+      if (this.ended !== null) this.learn(this.at - this.ended);
+      this.ended = null;
     }
     this.measure(work, now);
   }
+  learn(time) {
+    const known = this.gaps[this.mode] ??= { time, seen: 0 };
+    known.seen++;
+    known.time += (time - known.time) * Math.max(0.3, 1 / known.seen);
+  }
   measure(work, now) {
     const passed = now - this.at;
-    if (passed < 500) return;
+    if (passed < 500 && this.part < 1) return;
+    if (passed <= 0) return;
     this.time += passed;
     this.rate += ((work - this.work) / passed * 1000 - this.rate) * Math.max(passed / this.time, 1 - Math.exp(-passed / MEMORY));
     Object.assign(this, { at: now, work });
   }
-  end() { this.pieces = null; }
   // Seconds for the rest of this title and `others`, or null until enough has been read.
   left(others, now = performance.now()) {
     const read = this.pieces ? workOf(this.pieces, this.size, this.part) : 0;
-    if (this.pieces && this.moved) this.measure(read, now); // time also passes when nothing comes through
+    if (this.pieces && this.moved && this.part < 1) this.measure(read, now); // time also passes when nothing comes through
     if (this.time < ENOUGH || this.rate <= 0) return null;
     const work = (this.pieces ? workOf(this.pieces, this.size) - read : 0) + others.reduce((sum, p) => sum + workOf(p, this.size), 0);
-    return Math.round(work / this.rate);
+    let wait = others.length * this.gap;
+    if (this.ended !== null && (this.pieces || others.length)) wait += Math.max(0, this.gap - (now - this.ended)) - (this.pieces ? 0 : this.gap); // in the middle of one
+    return Math.round(work / this.rate + wait / 1000);
   }
 }
