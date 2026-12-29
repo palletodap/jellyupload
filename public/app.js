@@ -972,15 +972,15 @@ function diskPicker() {
     refresh();
     let seen;
     try { seen = await api('POST', `disks/${disk}/look`); } catch (e) { notice(e.message); return; } finally { working = null; drawn = ''; refresh(); }
-    const go = h('button', { type: 'submit', className: 'erase', disabled: true, icon: 'trash' }, 'Erase');
+    const go = h('button', { type: 'submit', className: 'erase', disabled: true }, 'Format as exFAT');
     const word = h('input', { id: 'erase-word', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, oninput: () => { go.disabled = word.value.trim().toUpperCase() !== 'ERASE'; } });
     const { files } = seen;
-    openDialog('Erase this disk?',
+    openDialog('Format this disk as exFAT?',
       h('div', { className: 'victim' }, h('span', { className: 'big red', icon: 'warn' }), h('div', {}, h('p', { className: 'name' }, `${seen.name} · ${bytes(seen.size)}`), h('p', { className: 'bad' }, 'Everything on it is deleted and cannot be brought back.'))),
       files.length ? h('div', {}, h('p', {}, h('strong', {}, `On the disk now${seen.used ? ` (${bytes(seen.used)})` : ''}:`)), h('ul', { className: 'contents' }, files.slice(0, 12).map((f) => h('li', {}, icon('folder'), h('span', {}, f)))), files.length > 12 && h('p', { className: 'soft' }, `and ${files.length > 199 ? 'many' : files.length - 12} more`)) : null,
       seen.unknown && h('p', { className: 'warn' }, 'There is something on the disk that JellyUpload cannot read. Look at it on another computer first if you are not sure.'),
       !files.length && !seen.unknown && h('p', { className: 'soft' }, 'No files were found on it.'),
-      h('p', { className: 'soft' }, 'The disk becomes exFAT, which Windows and Mac can also read, and new files are kept on it.'),
+      h('p', { className: 'soft' }, 'Windows and Mac can also read exFAT. New files are kept on the disk from then on.'),
       h('form', { onsubmit: (e) => { e.preventDefault(); if (go.disabled) return; closeDialog(); run(`Formatting ${title}. Do not unplug it ...`, `disks/${disk}/format`, 'The disk is formatted and in use', { print: seen.print, confirm: 'ERASE' }); } },
         h('label', { htmlFor: 'erase-word' }, 'Type ERASE to go on'), word,
         h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go)));
