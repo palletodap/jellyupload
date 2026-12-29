@@ -319,9 +319,12 @@ const atSpeed = (speed, left) => {
   if (!speed) return speed === 0 ? '0 MB/s' : '';
   return `${bytes(speed)}/s, ${timeLeft(left / speed)}`;
 };
-// For the whole disc, with the time on the clock when the drive needs the next one.
-const discLeft = (seconds) => (seconds === null || seconds === undefined || seconds > 86400 ? null
-  : `${timeLeft(seconds)}${seconds < 60 ? '' : `, done at ${new Date(Date.now() + seconds * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`}`);
+// For the whole disc: how long, and the time on the clock when the drive needs the next one.
+const discLeft = (seconds) => {
+  if (seconds === null || seconds === undefined || seconds > 86400) return null;
+  const left = timeLeft(seconds);
+  return { left: left[0].toUpperCase() + left.slice(1), done: seconds < 60 ? '' : `Done at ${new Date(Date.now() + seconds * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` };
+};
 // The title in the drive. The one before it may still be having its tracks sorted.
 const nowRipping = (items) => { const at = items.findIndex((i) => i.rip === 'ripping' && i.phase !== 'tracks'); return at < 0 ? items.findIndex((i) => i.rip === 'ripping') : at; };
 const percentOf = (item) => {
@@ -607,18 +610,23 @@ function summary(group, items) {
   if (!all.some((i) => ['waiting', 'ripping'].includes(i.rip))) return { text: [`${count(all.filter((i) => i.rip === 'done').length, 'title')} ripped`, uploaded, !group.auto && 'waiting for you to press Upload'].filter(Boolean).join(' · '), warnings, part: null };
   const size = all.reduce((sum, i) => sum + i.size, 0);
   const part = size ? all.reduce((sum, i) => sum + i.size * (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped : 0), 0) / size : 0;
-  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, all[at - 1] && !all[at - 1].phase && driveOf(group)?.speed > 0 && `${bytes(driveOf(group).speed)}/s`, at > 0 && discLeft(driveOf(group)?.left), uploaded].filter(Boolean).join(' · '), warnings, part };
+  const drive = driveOf(group);
+  const left = at > 0 ? discLeft(drive?.left) : null;
+  return { warnings, part, time: left?.left ?? (at ? `${Math.floor(part * 100)}%` : ''), done: left?.done ?? '',
+    text: [!at ? 'Waiting for the drive' : all.length > 1 ? `Title ${at} of ${all.length}` : 'Ripping', at > 0 && !all[at - 1].phase && drive?.speed > 0 && `${bytes(drive.speed)}/s`, uploaded, state.drives.length > 1 && drive?.name].filter(Boolean).join(' · ') };
 }
 function foldedCard(group, items) {
   const m = group.match;
   const name = m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title';
-  const { text, warnings, part } = summary(group, items);
+  const { text, warnings, part, time, done } = summary(group, items);
   const from = [group.disc?.label, state.drives.length > 1 && driveOf(group)?.name].filter(Boolean).join(' · ');
   return h('article', { className: 'panel card folded', onclick: () => fold([group.id], false) },
     poster(m?.poster, m?.title),
-    h('div', { className: 'grow' }, h('h3', {}, name),
-      h('p', { className: 'soft' }, h('span', { id: `sum-${group.id}` }, text), from && ` · ${from}`),
-      part !== null && h('progress', { id: `sum-bar-${group.id}`, max: 1, value: part, 'aria-label': `Rip progress for ${name}` }),
+    // While it rips, the time comes first and the details below the bar.
+    h('div', { className: 'grow' }, ...(part === null ? [h('h3', {}, name), h('p', { id: `sum-${group.id}` }, text), from && h('p', { className: 'soft small' }, from)].filter(Boolean) : [
+      h('div', { className: 'ends' }, h('h3', {}, name), h('strong', { id: `sum-time-${group.id}` }, time)),
+      h('progress', { id: `sum-bar-${group.id}`, max: 1, value: part, 'aria-label': `Rip progress for ${name}` }),
+      h('div', { className: 'ends soft small' }, h('span', { id: `sum-${group.id}` }, text), h('span', { id: `sum-done-${group.id}` }, done))]),
       warnings.length > 0 && h('p', { className: 'warn' }, warnings.join('. '))),
     foldButton(group, name));
 }
@@ -627,11 +635,12 @@ function renderCard(group, force) {
   const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (folded.has(group.id)) {
-    const { text, warnings, part } = summary(group, items);
+    const { text, warnings, part, time, done } = summary(group, items);
     const look = JSON.stringify(['folded', group.match, group.title, warnings, part === null, state.drives.length > 1, driveOf(group)?.name]);
     if (old?.signature === look) {
-      if ($(`sum-${group.id}`).textContent !== text) $(`sum-${group.id}`).textContent = text;
-      if (part !== null) $(`sum-bar-${group.id}`).value = part;
+      const put = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
+      put(`sum-${group.id}`, text);
+      if (part !== null) { $(`sum-bar-${group.id}`).value = part; put(`sum-time-${group.id}`, time); put(`sum-done-${group.id}`, done); }
       return;
     }
     return placeCard(group, foldedCard(group, items), look);
@@ -726,12 +735,12 @@ const drivePanels = new Map();
 function drivePanel(id) {
   const button = (text, onclick) => h('button', { type: 'button', onclick }, text);
   const p = {
-    name: h('h2'), text: h('p', { role: 'status' }),
+    name: h('h2'), text: h('p', { role: 'status' }), time: h('p'),
     menu: button('Show disc menu', () => openMenu(state.drives.find((d) => d.id === id)?.group)),
     rescan: button('Read again', () => act(() => api('POST', `drives/${id}/rescan`))),
     eject: button('Eject', () => act(() => api('POST', `drives/${id}/eject`))),
   };
-  p.el = h('section', { className: 'panel' }, h('span', { className: 'badge', icon: 'disc' }), h('div', { className: 'grow' }, p.name, p.text), h('div', { className: 'buttons' }, p.menu, p.rescan, p.eject));
+  p.el = h('section', { className: 'panel' }, h('span', { className: 'badge', icon: 'disc' }), h('div', { className: 'grow' }, p.name, p.text, p.time), h('div', { className: 'buttons' }, p.menu, p.rescan, p.eject));
   return p;
 }
 // What happened to the disc that was in the drive last, until the next one is inserted.
@@ -752,9 +761,12 @@ function renderDrives() {
     const at = nowRipping(titles) + 1;
     const text = {
       empty: lastText(last) ?? 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: note ?? `${label || 'The disc'} is ready to rip`,
-      ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at} of ${titles.length}` : ''}${discLeft(left) ? ` · ${discLeft(left)}` : ''}`, finished: lastText(last) ?? (ok ? 'Done. Insert the next disc' : 'Some titles were not ripped'), error,
+      ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at}\u00a0of\u00a0${titles.length}` : ''}`, finished: lastText(last) ?? (ok ? 'Done. Insert the next disc' : 'Some titles were not ripped'), error,
     }[status] ?? '';
     p.name.textContent = name;
+    const rest = status === 'ripping' ? discLeft(left) : null;
+    p.time.textContent = rest ? [rest.left, rest.done.toLowerCase()].filter(Boolean).join(', ') : '';
+    p.time.hidden = !rest;
     if (p.text.textContent !== text) p.text.textContent = text;
     const shown = ['empty', 'finished'].includes(status) ? last?.tone : null;
     p.text.className = status === 'error' || shown === 'bad' ? 'bad' : shown === 'good' ? 'good' : note ? 'warn' : 'soft';
