@@ -199,10 +199,10 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         return { chosen, name, own: { free: own.bavail * own.bsize, size: own.blocks * own.bsize, files: files(''), model: await disks.own() }, disks: list };
       }
       case 'POST disks/:id/use': return queue.useDisk(id === 'own' ? '' : id);
-      case 'POST disks/:id/look': return disks.look(id);
+      case 'POST disks/:id/look': await queue.mayFormat(id); return disks.look(id);
       case 'POST disks/:id/format': {
         const { print, confirm } = await json(req);
-        return queue.useDisk(await disks.format(id, String(print), confirm));
+        return queue.formatDisk(id, String(print), confirm);
       }
       case 'POST disks/:id/release': return queue.releaseDisk(id);
       case 'DELETE discs/:id': return queue.discs.drop((d) => d.id === id);

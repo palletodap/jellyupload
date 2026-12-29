@@ -157,7 +157,7 @@ UNIT
 #!/bin/bash
 # Started by jellyupload-disk.path when the web UI asks to use another disk. Nothing on the disk is changed,
 # except that it gets a folder called JellyUpload. Only `format` erases, and it refuses any disk that is in use,
-# that works as it is, or that is not exactly as it was when the user was shown what is on it.
+# or that is not exactly as it was when the user was shown what is on it.
 main() {
   local request=/var/lib/jellyupload/request-disk base=/media/jellyupload what= id= token= seen= answer
   read -r what id token seen < "$request"
@@ -215,7 +215,6 @@ erase() {
   # In use: mounted, swap, or part of something bigger, such as RAID, LVM or encryption.
   if lsblk -nro MOUNTPOINTS "$disk" | grep -q . || lsblk -nro TYPE "$disk" | grep -qvE '^(disk|part)$' ||
     lsblk -nro FSTYPE "$disk" | grep -qE '_member$|^crypto_|^swap$'; then echo 'The disk is used by something else and cannot be formatted'; return; fi
-  if lsblk -bnro SIZE,FSTYPE "$disk" | awk '$1 >= 4e9 && $2 ~ /^(ext4|xfs|btrfs|exfat|ntfs)$/ {found=1} END {exit !found}'; then echo 'The disk can be used as it is'; return; fi
   if [ "$(lsblk -dnro RO "$disk")" != 0 ]; then echo 'The disk is write protected'; return; fi
   print=$(lsblk -bnro NAME,SIZE,MODEL,SERIAL,FSTYPE,UUID,PARTUUID "$disk" | sha256sum | cut -d' ' -f1)
   if [ "$1" = look ]; then

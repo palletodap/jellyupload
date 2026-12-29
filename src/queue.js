@@ -119,6 +119,18 @@ export class Queue {
     this.settings.update(this.settings.merge({ disk: id, diskName: name }));
     await this.measure();
   }
+  // Not while something on it is still waiting to be uploaded.
+  async mayFormat(name) {
+    const disk = (await this.disks.list()).find((d) => d.disk === name);
+    if (disk?.id && [...this.items.values()].some((i) => i.disk === disk.id && (i.status !== 'done' || i.local))) throw new HttpError(409, 'Files in JellyUpload are still on this disk. Upload or remove them first');
+    return disk?.id;
+  }
+  async formatDisk(name, print, confirm) {
+    const old = await this.mayFormat(name);
+    const id = await this.disks.format(name, print, confirm);
+    this.leftovers = this.leftovers.filter((l) => l.disk !== old);
+    await this.useDisk(id);
+  }
   async releaseDisk(id) {
     const mine = [...this.items.values()].filter((i) => i.disk === id);
     if (mine.some((i) => ['waiting', 'ripping'].includes(i.rip))) throw new HttpError(409, 'Wait until the discs have been ripped');

@@ -27,9 +27,9 @@ export function usable(devices, base) {
     if (!part || disk.size < 4e9 || (!problem(part) && part.size < 4e9)) continue;
     const id = part.uuid && isId(part.uuid) ? part.uuid : null;
     const name = part.label || model(disk) || 'Disk';
-    // Only for a disk that cannot be used otherwise, and that is not a piece of something bigger.
-    const format = Boolean(problem(part)) && !all.some((d) => d.ro || !['disk', 'part'].includes(d.type) || /_member$|^crypto_|^swap$/.test(d.fstype ?? '')) && /^(sd[a-z]{1,3}|nvme\d+n\d+|mmcblk\d+)$/.test(disk.name);
-    found.push({ id, disk: disk.name, format, device: part.name, name, size: Number((format ? disk : part).size), usb: disk.tran === 'usb', model: model(disk), type: part.fstype, problem: problem(part) ?? (id ? null : 'The disk has no ID') });
+    // Not when it is a piece of something bigger.
+    const format = !all.some((d) => d.ro || !['disk', 'part'].includes(d.type) || /_member$|^crypto_|^swap$/.test(d.fstype ?? '')) && /^(sd[a-z]{1,3}|nvme\d+n\d+|mmcblk\d+)$/.test(disk.name);
+    found.push({ id, disk: disk.name, format, device: part.name, name, size: Number((problem(part) ? disk : part).size), total: Number(disk.size), usb: disk.tran === 'usb', model: model(disk), type: part.fstype, problem: problem(part) ?? (id ? null : 'The disk has no ID') });
   }
   return found;
 }
@@ -97,15 +97,16 @@ export class Disks {
   }
   async formattable(name) {
     const disk = (await this.list()).find((d) => d.disk === name);
-    if (!disk?.format) throw Object.assign(new Error(disk ? 'The disk can be used as it is' : 'The disk is not there'), { status: 409 });
+    if (disk?.connected) throw Object.assign(new Error('Press Disconnect first'), { status: 409 });
+    if (!disk?.format) throw Object.assign(new Error(disk ? 'The disk cannot be formatted here' : 'The disk is not there'), { status: 409 });
     return disk;
   }
   // What is on a disk now, for the user to see before it is erased.
   async look(name) {
-    const { name: title, size } = await this.formattable(name);
+    const { name: title, total: size, model } = await this.formattable(name);
     const lines = (await this.request('look', name)).map((l) => [l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1)]);
     const all = (kind) => lines.filter(([k]) => k === kind).map(([, v]) => v);
-    return { name: title, size, print: all('print')[0], used: all('used').reduce((sum, n) => sum + Number(n), 0), files: all('file').filter((f) => f !== 'System Volume Information'), unknown: all('unknown').length > 0 };
+    return { name: title, size, model: model === title ? null : model, print: all('print')[0], used: all('used').reduce((sum, n) => sum + Number(n), 0), files: all('file').filter((f) => !['System Volume Information', 'lost+found'].includes(f)), unknown: all('unknown').length > 0 };
   }
   // Erases everything on it. `print` is what `look` said, so that it is certain to be the same disk with the same content.
   async format(name, print, confirm) {

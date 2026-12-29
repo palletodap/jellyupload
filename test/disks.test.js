@@ -27,7 +27,7 @@ test('which disks can be chosen', () => {
     disk('sdh', 'Works', [part('sdh1', 'abcd-0009', 'vfat', { size: 5e11 }), part('sdh2', 'abcd-0002', 'ntfs', { size: 1e11 })]),
     disk('sr0', null, undefined, { type: 'rom' }), disk('zram0', null, undefined),
   ], '/media/jellyupload');
-  assert.deepEqual(found.map((d) => [d.name, d.id, d.problem?.split(/[. ]/)[0] ?? null, d.format]), [['Portable SSD T7', 'BBBB-0002', null, false], ['FAT', 'CCCC-0001', 'FAT32', true], ['New', null, 'Not', true], ['Mine', 'eeee-0001', null, false], ['Raid', 'abcd-0001', 'JellyUpload', false], ['Works', 'abcd-0002', null, false]]);
+  assert.deepEqual(found.map((d) => [d.name, d.id, d.problem?.split(/[. ]/)[0] ?? null, d.format]), [['Portable SSD T7', 'BBBB-0002', null, true], ['FAT', 'CCCC-0001', 'FAT32', true], ['New', null, 'Not', true], ['Mine', 'eeee-0001', null, true], ['Raid', 'abcd-0001', 'JellyUpload', false], ['Works', 'abcd-0002', null, true]]);
 });
 
 test('files stay on their disk, and nothing goes elsewhere when it is gone', async (t) => {
@@ -66,6 +66,9 @@ test('files stay on their disk, and nothing goes elsewhere when it is gone', asy
   assert.deepEqual(await fs.readdir(at), [second.id]);
   await fs.mkdir(join(at, 'rip-old'));
 
+  // It holds a file that waits.
+  await assert.rejects(queue.formatDisk('sdb', 'a'.repeat(64), 'ERASE'), /still on this disk/);
+
   // Pulled out: the device is gone.
   await fs.rm(join(dev, 'sdb1'));
   assert.deepEqual(queue.state().items.map((i) => Boolean(i.away)), [false, true]);
@@ -97,9 +100,11 @@ test('formatting asks for what was seen and the word', async (t) => {
     now = [disk('sdc', 'Stick', [part('sdc1', 'DDDD-0001', 'exfat', { label: 'JellyUpload' })])];
     return [];
   };
-  assert.deepEqual(await disks.look('sdc'), { name: 'Stick', size: 1e12, print, used: 1000, files: ['Holiday photos'], unknown: true });
-  await assert.rejects(disks.look('sdb'), /as it is/);
-  await assert.rejects(disks.format('sdb', print, 'ERASE'), /as it is/);
+  assert.deepEqual(await disks.look('sdc'), { name: 'Stick', size: 1e12, model: null, print, used: 1000, files: ['Holiday photos'], unknown: true });
+  await assert.rejects(disks.look('sda'), /not there/);
+  disks.connected = (id) => id === 'BBBB-0001';
+  await assert.rejects(disks.look('sdb'), /Disconnect first/);
+  await assert.rejects(disks.format('sdb', print, 'ERASE'), /Disconnect first/);
   await assert.rejects(disks.format('sdc', print, 'yes'), /Type ERASE/);
   await assert.rejects(disks.format('sdc', '', 'ERASE'), /Type ERASE/);
   assert.equal(asked.length, 1);

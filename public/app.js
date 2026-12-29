@@ -983,7 +983,7 @@ function diskPicker() {
     const word = h('input', { id: 'erase-word', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, oninput: () => { go.disabled = word.value.trim().toUpperCase() !== 'ERASE'; } });
     const { files } = seen;
     openDialog('Format this disk as exFAT?',
-      h('div', { className: 'victim' }, h('span', { className: 'big red', icon: 'warn' }), h('div', {}, h('p', { className: 'name' }, `${seen.name} · ${bytes(seen.size)}`), h('p', { className: 'bad' }, 'Everything on it is deleted and cannot be brought back.'))),
+      h('div', { className: 'victim' }, h('span', { className: 'big red', icon: 'warn' }), h('div', {}, h('p', { className: 'name' }, [seen.name, seen.model, bytes(seen.size)].filter(Boolean).join(' · ')), h('p', { className: 'bad' }, 'Everything on it is deleted and cannot be brought back.'))),
       files.length ? h('div', {}, h('p', {}, h('strong', {}, `On the disk now${seen.used ? ` (${bytes(seen.used)})` : ''}:`)), h('ul', { className: 'contents' }, files.slice(0, 12).map((f) => h('li', {}, icon('folder'), h('span', {}, f)))), files.length > 12 && h('p', { className: 'soft' }, `and ${files.length > 199 ? 'many' : files.length - 12} more`)) : null,
       seen.unknown && h('p', { className: 'warn' }, 'There is something on the disk that JellyUpload cannot read. Look at it on another computer first if you are not sure.'),
       !files.length && !seen.unknown && h('p', { className: 'soft' }, 'No files were found on it.'),
@@ -1009,7 +1009,7 @@ function diskPicker() {
     box.replaceChildren(...[
       row('', "This machine's own disk", [`${bytes(own.free)} free of ${bytes(own.size)}`, 'Debian runs from this one', own.model, files(own.files)]),
       ...disks.map((d) => row(d.id ?? d.device, d.name, d.problem ? [bytes(d.size), ...about(d), d.problem] : d.connected ? [`${bytes(d.free ?? 0)} free of ${bytes(d.size)}`, ...about(d), files(d.files)]
-        : [bytes(d.size), ...about(d), d.resting ? 'Can be unplugged' : 'Ready to use'], { tone: d.problem ? 'warn' : 'soft', off: Boolean(d.problem), release: d.connected, format: d.format && d.disk })),
+        : [bytes(d.size), ...about(d), d.resting ? 'Can be unplugged' : 'Ready to use'], { tone: d.problem ? 'warn' : 'soft', off: Boolean(d.problem), release: d.connected, format: d.format && !d.connected && d.disk })),
       chosen && !disks.some((d) => d.id === chosen) && row(chosen, name, ['Not connected. Nothing is ripped until it is back, or you choose another'], { tone: 'warn' }),
       working && h('p', { className: 'drive soft', role: 'status' }, working),
     ].filter(Boolean));
@@ -1183,7 +1183,7 @@ async function showSettings() {
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
   pane('copies', 'Storage', 'Where rips and files are kept until they are uploaded. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyUpload.',
-    diskPicker(), h('p', { className: 'soft' }, 'Files stay on the disk they are on, so you can change disk at any time. Press Disconnect before you unplug one.'),
+    diskPicker(), h('p', { className: 'soft' }, 'Files stay on the disk they are on, so you can change disk at any time. Press Disconnect before you unplug or format one.'),
     h('h3', {}, 'After the upload'), h('p', { className: 'soft' }, 'How long a file is kept here after a successful upload. This also applies to copies already here.'),
     group(row('Delete the copy', choice('keepDays', { 0: 'Immediately', 1: 'After 1 day', 3: 'After 3 days', 7: 'After 7 days', 14: 'After 14 days', 30: 'After 30 days', forever: 'Never' })))),
   save);

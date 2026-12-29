@@ -99,7 +99,7 @@ Rips are kept on the JellyUpload machine until they are uploaded. If its own dis
 3. Press **Disconnect** before you unplug it.
 
 - **The format** should be exFAT, NTFS (Windows) or ext4 (Linux). FAT32 does not work, as it cannot hold files over 4 GB.
-- **Format** is shown only for a disk that cannot be used as it is: a new one, or one with FAT32. It **erases everything** on the disk. You see what is on it first, type `ERASE`, and press **Format as exFAT**. The disk Debian runs from can never be chosen.
+- **Format** clears a disk and makes it exFAT. New disks and those with FAT32 need it; for others it is only if you want to start over. It **erases everything** on the disk. You see what is on it first, type `ERASE`, and press **Format as exFAT**. Press **Disconnect** first if the disk is in use, and upload or remove the files that wait on it. The disk Debian runs from can never be chosen.
 - **Files stay on the disk they are on.** You can change disk at any time. If you unplug one with files on it, they wait, and go on when it is back.
 - **If the chosen disk is missing**, nothing is ripped until it is back or you choose another. It is found again by itself, also after a restart.
 
