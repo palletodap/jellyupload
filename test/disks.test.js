@@ -38,8 +38,8 @@ test('files stay on their disk, and nothing goes elsewhere when it is gone', asy
   const lsblk = async () => [disk('sdb', 'T7', [part('sdb1', 'BBBB-0002', 'exfat')])];
   const disks = new Disks({ dataDir: root, base, results, unit, mounts, dev, lsblk });
   const at = join(base, 'BBBB-0002');
-  const plug = async () => { await fs.mkdir(join(at, 'JellyUpload'), { recursive: true }); await fs.writeFile(mounts, `1 2 8:1 / ${at} rw - exfat /dev/sdb1 rw\n`); };
-  const unplug = async () => { await fs.writeFile(mounts, ''); await fs.rename(join(at, 'JellyUpload'), join(root, 'kept')); };
+  const plug = async () => { await fs.mkdir(at, { recursive: true }); await fs.writeFile(mounts, `1 2 8:1 /JellyUpload ${at} rw - exfat /dev/sdb1 rw\n`); };
+  const unplug = async () => { await fs.writeFile(mounts, ''); await fs.rename(at, join(root, 'kept')); };
   // Plays the part of the script that runs as root.
   let answer = 'ok';
   const root2 = setInterval(async () => {
@@ -63,8 +63,8 @@ test('files stay on their disk, and nothing goes elsewhere when it is gone', asy
   assert.deepEqual([settings.values.disk, settings.values.diskName], ['BBBB-0002', 'T7']);
   const second = await queue.add({ path: 'Two.2002.mkv', size: 10, modified: 1 });
   assert.ok((await fs.readdir(join(root, 'stage'))).includes(first.id));
-  assert.deepEqual(await fs.readdir(join(at, 'JellyUpload')), [second.id]);
-  await fs.mkdir(join(at, 'JellyUpload', 'rip-old'));
+  assert.deepEqual(await fs.readdir(at), [second.id]);
+  await fs.mkdir(join(at, 'rip-old'));
 
   // Pulled out: the device is gone.
   await fs.rm(join(dev, 'sdb1'));
@@ -76,7 +76,7 @@ test('files stay on their disk, and nothing goes elsewhere when it is gone', asy
   await queue.remove(second.id);
   await fs.writeFile(join(dev, 'sdb1'), '');
   await queue.watchDisks();
-  assert.deepEqual(await fs.readdir(join(at, 'JellyUpload')), []);
+  assert.deepEqual(await fs.readdir(at), []);
 
   // Disconnected on purpose: it stays so, and the machine's own disk is used.
   await queue.releaseDisk('BBBB-0002');

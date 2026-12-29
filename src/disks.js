@@ -41,14 +41,15 @@ export class Disks {
       execFile('lsblk', ['-J', '-b', '-o', 'NAME,UUID,FSTYPE,LABEL,SIZE,MODEL,TYPE,MOUNTPOINTS,RO,TRAN'], { timeout: 10000 }, (e, out) => (e ? reject(e) : resolve(JSON.parse(out).blockdevices)));
     }));
   }
-  folder(id) { return join(this.base, id, 'JellyUpload'); }
+  // The folder JellyUpload on the disk is connected here.
+  folder(id) { return join(this.base, id); }
   // Connected and still there. A disk that was pulled out stays in the list of mounts, but its device is gone.
   connected(id) {
     try {
-      const line = readFileSync(this.mounts, 'utf8').split('\n').findLast((l) => l.split(' ')[4] === join(this.base, id));
-      if (!line) return false;
+      const line = readFileSync(this.mounts, 'utf8').split('\n').findLast((l) => l.split(' ')[4] === this.folder(id));
+      if (!line?.split(' ')[3].endsWith('/JellyUpload')) return false;
       const device = line.split(' - ')[1].split(' ')[1];
-      return existsSync(join(this.dev, device.replace(/^\/dev\//, ''))) && existsSync(this.folder(id));
+      return existsSync(join(this.dev, device.replace(/^\/dev\//, '')));
     } catch { return false; }
   }
   async list() {

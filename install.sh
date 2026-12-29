@@ -165,14 +165,14 @@ main() {
   [[ $token =~ ^[0-9]{1,20}$ && $id =~ ^[0-9A-Za-z-]{3,64}$ ]] || return
   case $what in
     look|format) answer=$(erase "$what" "$id" "$seen" 2>/dev/null) ;;
-    *) answer=$(work "$what" "$base/$id" "$id" 2>/dev/null) ;;
+    *) answer=$(work "$what" "$base/$id" "$id") # what goes wrong is in the journal ;;
   esac
   echo "$token ${answer:-The disk could not be used}" > /run/jellyupload-disk/answer.new
   chmod 644 /run/jellyupload-disk/answer.new
   mv /run/jellyupload-disk/answer.new /run/jellyupload-disk/answer
 }
 work() {
-  local at=$2 id=$3 device type options=nosuid,nodev,noexec,noatime owner
+  local at=$2 id=$3 device type options=nosuid,nodev,noexec,noatime owner problem= whole=/run/jellyupload-disk/whole
   if [ "$1" = disconnect ]; then
     sync -f "$at"
     if mountpoint -q "$at" && ! umount "$at"; then echo 'The disk is in use. Try again in a moment'; return; fi
@@ -192,19 +192,21 @@ work() {
     ntfs) type=ntfs3; options+=,$owner,umask=077 ;;
     *) echo 'JellyUpload cannot use this format'; return ;;
   esac
-  mkdir -p "$at"
-  if ! mount -t "$type" -o "$options" "$device" "$at"; then
-    rmdir "$at"
+  # Only the folder JellyUpload is shown to the app: the rest of the disk is none of its business, and may be closed to it.
+  mkdir -p "$whole" "$at"
+  if ! mount -t "$type" -o "$options" "$device" "$whole"; then
+    rmdir "$whole" "$at"
     if [ "$type" = ntfs3 ]; then echo 'Windows did not finish with the disk. Connect it to Windows, choose Eject, and try again'; else echo 'The disk could not be opened. It may need a repair on another computer'; fi
     return
   fi
-  if [ -L "$at/JellyUpload" ] || ! mkdir -p "$at/JellyUpload" || { [ "$type" != exfat ] && ! chown jellyupload: "$at/JellyUpload"; } ||
-    ! setpriv --reuid=jellyupload --regid=jellyupload --clear-groups test -w "$at/JellyUpload"; then
-    umount "$at"
-    echo 'The disk cannot be written to'
-    return
-  fi
-  echo ok
+  if findmnt -no OPTIONS "$whole" | grep -qE '^ro(,|$)'; then problem='The disk is write protected, or has errors'
+  elif [ -L "$whole/JellyUpload" ] || ! mkdir -p "$whole/JellyUpload"; then problem='The folder JellyUpload could not be made on the disk. It may be full'
+  elif [ "$type" != exfat ] && ! chown jellyupload: "$whole/JellyUpload"; then problem='The disk cannot be written to'
+  elif ! mount --bind "$whole/JellyUpload" "$at"; then problem='The disk could not be connected'
+  elif ! setpriv --reuid=jellyupload --regid=jellyupload --clear-groups test -w "$at"; then problem='The disk cannot be written to'; umount "$at"; fi
+  umount "$whole" # the folder stays connected
+  rmdir "$whole"
+  if [ "$problem" ]; then rmdir "$at"; echo "$problem"; else echo ok; fi
 }
 # look: tells what is on a disk. format: erases it and makes it exFAT.
 erase() {
