@@ -107,7 +107,7 @@ Rips are kept on the JellyUpload machine until they are uploaded. If its own dis
 
 **Transfers** shows the speed and the time left. A network cable all the way gives up to about 110 MB/s, and an old 100 Mbit cable or switch about 11 MB/s. Only the four latest finished uploads are shown; press **Show all** to see the rest.
 
-**Space in your library** shows how full the disk is that your movies and shows end up on. If they are on different disks, each has its own bar. It turns orange below 50 GB free and red below 10 GB. A few SFTP servers do not tell, and then it is not shown.
+**Space in your library** shows how full the disk is that your movies and shows end up on. If they are on the same disk, it is counted once; if they are on different disks, each has its own bar. It turns orange below 50 GB free and red below 10 GB. A few SFTP servers do not tell, and then it is not shown.
 
 - A file only appears in your library when it is complete. Until then it is in a `.jellyupload` folder next to your movies and shows.
 - If the connection drops, the upload continues where it left off.

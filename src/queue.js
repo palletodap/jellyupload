@@ -400,13 +400,22 @@ export class Queue {
     this.serverMeasured = Date.now();
     if (!this.settings.ready) return;
     const { target } = this;
-    const disks = new Map();
-    for (const { name, path } of this.settings.libraries()) {
-      const s = await target.space(path).catch(() => null);
+    const libraries = this.settings.libraries();
+    // All at once, so that what is being uploaded does not come between them.
+    const spaces = await Promise.all(libraries.map(({ path }) => target.space(path).catch(() => null)));
+    const disks = [];
+    for (const [i, s] of spaces.entries()) {
       if (!s) continue;
-      if (disks.has(s.id)) disks.get(s.id).names.push(name); else disks.set(s.id, { names: [name], free: s.free, used: s.used });
+      // Shared folders on a NAS look like disks of their own, but have exactly the same room left. With ZFS each only counts
+      // what is in itself.
+      const same = disks.find((d) => d.ids.includes(s.id) || d.free === s.free);
+      if (!same) { disks.push({ names: [libraries[i].name], ids: [s.id], sizes: [s.size], free: s.free, used: s.used }); continue; }
+      same.names.push(libraries[i].name);
+      if (!same.ids.includes(s.id) && !same.sizes.includes(s.size)) same.used += s.used;
+      same.ids.push(s.id);
+      same.sizes.push(s.size);
     }
-    if (target === this.target && !this.closed) this.server = [...disks.values()];
+    if (target === this.target && !this.closed) this.server = disks.map(({ names, free, used }) => ({ names, free, used }));
   }
   // Looks again when the server could not be reached.
   recheck() {

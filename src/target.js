@@ -28,7 +28,7 @@ class LocalTarget {
   // How full the disk with a folder is, or null when the server does not tell. `id` is the same for folders on one disk.
   async space(dir) {
     const [s, { dev }] = await Promise.all([fs.statfs(dir), fs.stat(dir)]);
-    return { id: String(dev), free: s.bavail * s.bsize, used: (s.blocks - s.bfree) * s.bsize };
+    return { id: String(dev), size: s.blocks * s.bsize, free: s.bavail * s.bsize, used: (s.blocks - s.bfree) * s.bsize };
   }
   async home() { return '/'; }
   close() {}
@@ -122,7 +122,7 @@ class SftpTarget {
     try { s = await this.call('ext_openssh_statvfs', dir); } catch (e) { if (/does not support/.test(e.message) || e.code === 8) return null; throw e; }
     const size = Number(s.f_frsize) || Number(s.f_bsize);
     const [free, used] = [Number(s.f_bavail) * size, (Number(s.f_blocks) - Number(s.f_bfree)) * size];
-    return free + used > 0 ? { id: `${s.f_sid}:${s.f_blocks}`, free, used } : null; // some servers answer with nothing
+    return free + used > 0 ? { id: `${s.f_sid}:${s.f_blocks}`, size: Number(s.f_blocks) * size, free, used } : null; // some servers answer with nothing
   }
   async home() { return this.call('realpath', '.'); }
   close() { this.client?.end(); }

@@ -148,6 +148,13 @@ test('how full the library disks are', async (t) => {
   queue.target.space = async (path) => (path.endsWith('film') ? { id: 'a', free: 1, used: 2 } : { id: 'b', free: 3, used: 4 });
   await queue.measureServer();
   assert.deepEqual(queue.server, [{ names: ['Film'], free: 1, used: 2 }, { names: ['Serier'], free: 3, used: 4 }]);
+  // Shared folders on one disk in a NAS: with Btrfs both tell about the whole disk, with ZFS only about themselves.
+  queue.target.space = async (path) => ({ id: path, size: 12, free: 4, used: 8 });
+  await queue.measureServer();
+  assert.deepEqual(queue.server, [{ names: ['Film', 'Serier'], free: 4, used: 8 }]);
+  queue.target.space = async (path) => (path.endsWith('film') ? { id: 'a', size: 9, free: 4, used: 5 } : { id: 'b', size: 7, free: 4, used: 3 });
+  await queue.measureServer();
+  assert.deepEqual(queue.server, [{ names: ['Film', 'Serier'], free: 4, used: 8 }]);
   queue.target.space = async (path) => { if (path.endsWith('film')) throw new Error('gone'); return null; };
   await queue.measureServer();
   assert.deepEqual(queue.server, []);
