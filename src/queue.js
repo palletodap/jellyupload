@@ -812,7 +812,7 @@ export class Queue {
     return {
       server: this.server,
       discs: this.discs.state(), space: this.space ?? null, ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
-      groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
+      groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, details, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (this.away(i) ? { ...i, away: true } : i)).map((i) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
         : i.rip && !i.tracks ? { ...i, discTracks: planTracks(i.discTracks, this.trackRules(this.groups.get(i.group))) } : i)),
     };

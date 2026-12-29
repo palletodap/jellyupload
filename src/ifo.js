@@ -72,6 +72,7 @@ export async function readLayout(path) {
       const video = files.get(`VTS_${String(set).padStart(2, '0')}_1.VOB`);
       if (video) starts.set(set, video.sector);
     }
+    layout.files = [...files].map(([name, f]) => ({ name, ...f }));
     layout.places = { size: (await read(16, SECTOR)).readUInt32LE(80), starts };
     return layout;
   });
@@ -101,3 +102,31 @@ export function shared(cells, others) {
 }
 // Titles that play straight through the disc are the real ones; those that jump around are put together from others.
 export const jumps = (cells) => cells.filter((c, i) => i && (c.set !== cells[i - 1].set || c.first !== cells[i - 1].last + 1)).length;
+
+// Long titles on the disc that MakeMKV did not list, and that are not the same video as one it did. Some discs hide a movie this way.
+export function hidden(layout, titles) {
+  const listed = titles.flatMap((t) => t.cells ?? []);
+  const numbers = new Set(titles.map((t) => t.number));
+  return [...layout].flatMap(([number, parts]) => {
+    const seconds = parts.reduce((sum, p) => sum + p.seconds, 0);
+    const cells = parts.flatMap((p) => p.cells);
+    return seconds >= 600 && !numbers.has(number) && shared(cells, listed) < 0.5 ? [{ number, seconds }] : [];
+  });
+}
+// All there is to know about a disc, as text to copy when something is wrong.
+export function report({ label, drive, said, titles, layout, error }) {
+  const lines = [`Disc: ${label}`, `Drive: ${drive}`, '', 'What MakeMKV says:', ...said.map((s) => `  ${s}`), '', 'Titles from MakeMKV:',
+    ...titles.map((t) => `  ${t.index + 1}: title ${t.number ?? '?'} on the disc, ${t.seconds} s, ${t.bytes} bytes, ${t.cells ? `${t.cells.length} cells` : 'place unknown'}`), ''];
+  if (!layout) return [...lines, `The table of contents could not be read: ${error}`, ''].join('\n');
+  const listed = new Set(titles.map((t) => t.number));
+  lines.push('Titles in the table of contents:');
+  for (const [n, parts] of layout) {
+    if (!parts.length) lines.push(`  ${n}: empty`);
+    for (const p of parts) {
+      const cells = p.cells.map((c) => `${c.first}-${c.last}`);
+      lines.push(`  ${n}: ${p.seconds} s, set ${p.cells[0]?.set ?? '?'}, ${cells.length} cells${listed.has(n) && cells.length > 2 ? `: ${cells[0]} ... ${cells.at(-1)}` : `: ${cells.slice(0, 60).join(' ')}${cells.length > 60 ? ' ...' : ''}`}${listed.has(n) ? '' : ' (not listed by MakeMKV)'}`);
+    }
+  }
+  lines.push('', `Files, of ${layout.places.size} sectors:`, ...layout.files.filter((f) => /\.(VOB|IFO)$/.test(f.name)).map((f) => `  ${f.name}: sector ${f.sector}, ${f.size} bytes`), '');
+  return lines.join('\n');
+}

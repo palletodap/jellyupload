@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { createApp } from '../src/server.js';
 import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, looksLikeSeries, readLabel } from '../src/dvd.js';
 import { gunzipSync } from 'node:zlib';
-import { cellsOf, readLayout } from '../src/ifo.js';
+import { cellsOf, hidden, readLayout, report } from '../src/ifo.js';
 import { whyWait, signature } from '../src/auto.js';
 import { Eta, piecesOf, workOf } from '../src/eta.js';
 import { mockTmdb } from './mock-tmdb.js';
@@ -784,4 +784,18 @@ test('the time left for a disc', () => {
   assert.ok(new Eta(2e6, memory).left([[[0, 1e6]]]) > 0);
   // Where a title is, from the layout of the disc.
   assert.deepEqual(piecesOf({ index: 1, bytes: 1, cells: [{ set: 2, first: 0, last: 9 }, { set: 2, first: 20, last: 29 }] }, titles, { starts: new Map([[2, 1000]]) }), [[1000, 1010], [1020, 1030]]);
+});
+
+test('a movie that MakeMKV leaves out', () => {
+  const part = (seconds, set, first, last) => [{ seconds, cells: [{ set, first, last }] }];
+  const layout = new Map([[1, part(5460, 1, 0, 1e6)], [2, part(5460, 1, 0, 1e6)], [3, part(120, 2, 0, 9000)], [20, part(5400, 3, 0, 9e5)]]);
+  Object.assign(layout, { files: [{ name: 'VTS_03_1.VOB', sector: 5, size: 1000 }, { name: 'VTS_03_0.BUP', sector: 5, size: 1000 }], places: { size: 3e6 } });
+  const titles = [{ index: 0, number: 1, seconds: 5460, bytes: 4e9, cells: layout.get(1)[0].cells }];
+  // Title 2 is title 1 once more, and title 3 is short.
+  assert.deepEqual(hidden(layout, titles), [{ number: 20, seconds: 5400 }]);
+  const text = report({ label: 'FAR_TIL_FIRE', drive: 'Lite-On', said: ['Title #20 was skipped'], titles, layout });
+  assert.match(text, /20: 5400 s, set 3, 1 cells: 0-900000 \(not listed by MakeMKV\)/);
+  assert.match(text, /Title #20 was skipped/);
+  assert.match(text, /VTS_03_1/);
+  assert.match(report({ label: 'X', drive: 'Y', said: [], titles, layout: null, error: 'broken' }), /could not be read: broken/);
 });

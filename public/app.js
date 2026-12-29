@@ -334,6 +334,18 @@ const percentOf = (item) => {
   return ` ${Math.floor(item.ripped * 100)}%${speed && ` at ${speed}`}`;
 };
 // The menus of a disc. Every button is marked with the title it plays, to compare with what the menu says.
+async function openDetails(groupId) {
+  let text;
+  try { ({ text } = await api('GET', `groups/${groupId}/details`)); } catch (e) { notice(e.message); return; }
+  if (!text) { notice('Press Read again on the drive to get the details'); return; }
+  const box = h('textarea', { className: 'details', readOnly: true, value: text, 'aria-label': 'Disc details', spellcheck: false });
+  openDialog('Disc details', h('p', { className: 'soft' }, 'What the disc and MakeMKV say about the titles. Copy it when you ask for help with a disc. It holds nothing about you.'), box,
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', className: 'primary', onclick: () => {
+      box.focus();
+      box.setSelectionRange(0, text.length);
+      notice(document.execCommand('copy') ? 'Copied' : 'Select the text and copy it yourself'); // the newer way needs https
+    } }, 'Copy')));
+}
 async function openMenu(groupId) {
   let menus;
   try { menus = await api('GET', `groups/${groupId}/menus`); } catch (e) { notice(e.message); return; }
@@ -344,7 +356,7 @@ async function openMenu(groupId) {
   const label = (b) => {
     if (b.title !== null) return b.inside ? `Scene in title ${b.title + 1}` : `Title ${b.title + 1}`;
     if (b.menu !== null) return `Menu ${b.menu + 1}`;
-    return b.other ? 'Not in the list' : 'Unknown';
+    return b.other ? 'Skipped by MakeMKV' : 'Unknown';
   };
   const episodeField = (title) => {
     const group = state.groups.find((g) => g.id === groupId);
@@ -404,6 +416,7 @@ async function openMenu(groupId) {
   // Start with the menu that says most about the titles.
   const count = menus.map((m) => new Set(m.buttons.map((b) => b.title).filter((t) => t !== null)).size);
   draw(count.indexOf(Math.max(...count)));
+  box.after(h('p', {}, h('button', { type: 'button', className: 'link', onclick: () => openDetails(groupId) }, 'Disc details')));
 }
 // What TMDB writes about the episodes this file could be, to compare with the video.
 function renderPlots(box, groupId, itemId) {
@@ -679,6 +692,8 @@ function renderCard(group, force) {
           group.menus > 0 && h('button', { type: 'button', className: 'external', onclick: () => openMenu(group.id) }, 'Show disc menu')),
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
+        group.hidden?.length > 0 && h('div', { className: 'pill' }, `MakeMKV skipped ${group.hidden.map((t) => `title ${t.number} on the disc (${minutes(t.seconds)})`).join(' and ')}. Only titles in the list can be ripped. `,
+          h('button', { type: 'button', className: 'link inline', onclick: () => openDetails(group.id) }, 'Disc details')),
         group.onlyMissing && items.some((i) => i.rip === 'pending') && h('p', { className: 'pill' }, 'Only what was missing last time is shown. Press Read again on the drive to see every title'),
         group.unchecked && h('p', { className: 'pill' }, 'The server could not be checked for titles it already has. Trying again'),
         group.existing && group.type === 'movie' && !items.some((i) => i.there) && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),

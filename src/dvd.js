@@ -4,7 +4,7 @@ import { constants, promises as fs } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { cellsOf, jumps, readLayout, shared } from './ifo.js';
+import { cellsOf, hidden, jumps, readLayout, report, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { Speed } from './speed.js';
 import { Eta, piecesOf } from './eta.js';
@@ -221,7 +221,7 @@ export class MakeMkv {
     const all = [...found.values()].sort((a, b) => a.index - b.index);
     if (added.length === all.length && all.every((t, i) => t.seconds === added[i].seconds)) for (const [i, t] of all.entries()) t.part = added[i].part;
     const list = (title, code) => [...streams.values()].filter((s) => s.title === title && s.code1 === code).map((s) => ({ lang: language(s[3]), channels: Number(s[14]) || null, forced: Boolean(s[22] & 4096), commentary: Boolean(s[22] & 3) }));
-    return { name, titles: [...found.values()].map((t) => ({ ...t, tracks: { audio: list(t.index, '6202'), subs: list(t.index, '6203') } })) };
+    return { name, said, titles: [...found.values()].map((t) => ({ ...t, tracks: { audio: list(t.index, '6202'), subs: list(t.index, '6203') } })) };
   }
 
   async rip(source, index, dir, options) {
@@ -457,15 +457,17 @@ class Drive {
     try { await this.readDisc(signal, stopped, () => { heard = performance.now(); }); } finally { clearInterval(watch); }
   }
   async readDisc(signal, stopped, onOutput) {
-    const { name, titles } = await this.makemkv.titles(this.source, { ...this.options, onOutput }).catch((e) => { stopped(); throw e; });
+    const { name, titles, said } = await this.makemkv.titles(this.source, { ...this.options, onOutput }).catch((e) => { stopped(); throw e; });
     onOutput();
     this.places = null;
+    let layout = null;
+    let trouble = null;
     try {
-      const layout = await unless(signal, readLayout(this.device));
+      layout = await unless(signal, readLayout(this.device));
       this.places = layout.places;
       for (const t of titles) t.cells = cellsOf(t, layout);
       console.log(`Disc ${this.label || name}: ${titles.map((t) => `${t.index + 1}=${(t.cells ?? []).map((c) => `${c.set}:${c.first}-${c.last}`).join(',')}`).join(' ')}`);
-    } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
+    } catch (e) { layout = null; trouble = e.message; console.log(`The disc layout could not be read: ${e.message}`); }
     stopped();
     this.titles = titles;
     this.print = discPrint(this.label, titles);
@@ -477,6 +479,9 @@ class Drive {
     this.label ||= '';
     const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles, print: this.print, again });
     this.group = group.id;
+    group.hidden = layout ? hidden(layout, titles) : [];
+    if (group.hidden.length) console.log(`Not listed by MakeMKV: ${group.hidden.map((t) => `title ${t.number}, ${Math.round(t.seconds / 60)} min`).join('; ')}`);
+    group.details = report({ label: this.label || name, drive: this.name, said, titles, layout, error: trouble });
     this.reading = this.readMenu(group, titles);
     this.set('ready');
   }

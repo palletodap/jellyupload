@@ -177,3 +177,4 @@ html{caret-color:transparent}input,textarea,select{caret-color:auto}
 @media(max-width:720px){.go button{flex:1 1 auto}}
 .buttons:not(:has(>:not([hidden]))){display:none}
 .which{display:flex;align-items:center;gap:10px}.which>span>span{display:block}label.which{cursor:pointer;min-height:44px}
+.details{width:100%;height:46vh;margin-top:12px;padding:12px;border:1px solid var(--edge);border-radius:10px;background:var(--fill);color:inherit;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;overflow:auto;resize:vertical}
