@@ -26,6 +26,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 
 **Get through the pile**
 - **Full auto.** Feed the drives all day and look through it in the evening. Scratched discs are tried again, and end up in a list so you can clean them.
+- **Room for more.** See how many DVDs there is space for, and plug in a bigger disk when you need it.
 - **Several drives at once.** Each one rips on its own, and a folded view shows how far they all are.
 - **Uploads while it rips.** Each episode is sent as soon as it is ready.
 - **Nothing twice.** You are told before the rip if a movie or episode is already on your server.

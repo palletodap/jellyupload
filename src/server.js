@@ -1,12 +1,13 @@
 import http from 'node:http';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, statfs } from 'node:fs/promises';
 import { pipeline } from 'node:stream';
 import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execFile, spawn } from 'node:child_process';
 import { mayUpload, rulesOf, signature } from './auto.js';
+import { Disks } from './disks.js';
 import { Idle } from './idle.js';
 import { Updater } from './update.js';
 import { systemInfo } from './system.js';
@@ -24,7 +25,7 @@ const HEADERS = {
 };
 
 // What an open page asks for by itself. It does not count as using the machine.
-const WATCHING = ['GET state', 'GET system', 'GET drives', 'GET update', 'GET items/:id/preview'];
+const WATCHING = ['GET state', 'GET system', 'GET drives', 'GET disks', 'GET update', 'GET items/:id/preview'];
 
 async function json(req) {
   let text = '';
@@ -35,9 +36,10 @@ async function json(req) {
   try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
-export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardware, update }) {
+export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardware, update, disk }) {
   const settings = new Settings(join(dataDir, 'settings.json'));
-  const queue = new Queue({ dataDir, settings, tmdbBase, retryMs });
+  const disks = new Disks({ dataDir, ...disk });
+  const queue = new Queue({ dataDir, settings, tmdbBase, retryMs, disks });
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
     : queue.receiving.size ? 'Wait until the files from your browser have been received' : null) });
@@ -168,7 +170,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET groups/:id/menu-button': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}-${Math.trunc(Number(url.searchParams.get('b'))) || 0}.png`), res, 'image/png');
       case 'GET groups/:id/menu-video': return sendVideo(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.mp4`), req, res);
       case 'POST groups/:id/stop': return queue.stopRip(id);
-      case 'GET system': return systemInfo({ stage: queue.stage, copies: [...queue.items.values()].filter((i) => i.status === 'done' && i.local).flatMap((i) => [queue.stagePath(i), queue.tilesPath(i)]) });
+      case 'GET system': return systemInfo({ stage: queue.stage, copies: [...queue.items.values()].filter((i) => i.status === 'done' && i.local && !i.disk).flatMap((i) => [queue.stagePath(i), queue.tilesPath(i)]) });
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');
       case 'POST restart': return updater.request('restart');
@@ -189,6 +191,20 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         settings.update(settings.merge({ autoRip: rip ? 'on' : 'off', autoUpload: rip && upload ? 'on' : 'off', ...(rip && { autoRules: signature(settings.values) }) }));
         return;
       }
+      case 'GET disks': {
+        const own = await statfs(queue.stage);
+        const files = (d) => [...queue.items.values()].filter((i) => (i.disk ?? '') === d && (i.local || !['pending', 'failed'].includes(i.rip) && i.status !== 'done')).length;
+        const list = (await disks.list()).map((d) => ({ ...d, files: files(d.id) }));
+        const { disk: chosen, diskName: name } = settings.values;
+        return { chosen, name, own: { free: own.bavail * own.bsize, size: own.blocks * own.bsize, files: files('') }, disks: list };
+      }
+      case 'POST disks/:id/use': return queue.useDisk(id === 'own' ? '' : id);
+      case 'POST disks/:id/look': return disks.look(id);
+      case 'POST disks/:id/format': {
+        const { print, confirm } = await json(req);
+        return queue.useDisk(await disks.format(id, String(print), confirm));
+      }
+      case 'POST disks/:id/release': return queue.releaseDisk(id);
       case 'DELETE discs/:id': return queue.discs.drop((d) => d.id === id);
       case 'POST password': {
         const { current, password } = await json(req);

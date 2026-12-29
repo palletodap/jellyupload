@@ -1,7 +1,7 @@
 // The queue: receive files to staging -> find title -> approve -> send -> rename into place -> scan Jellyfin.
 import { discTracks, languageList, planTracks } from './tracks.js';
 import * as fs from 'node:fs/promises';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { kindOf, normalize, parse } from './parse.js';
@@ -9,6 +9,7 @@ import { EXTRAS, clean, episodeFile, findExisting, findSeason, folderName, movie
 import { findCopies, pickTitles } from './dvd.js';
 import { Speed } from './speed.js';
 import { Discs } from './auto.js';
+import { Disks } from './disks.js';
 import { makeTrickplay, trickplayDir } from './trickplay.js';
 import { createTarget, sendFile } from './target.js';
 import { Tmdb } from './tmdb.js';
@@ -22,20 +23,23 @@ const DVD = 7e9; // what a typical disc takes, to tell how many there is room fo
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
 
 export class Queue {
-  constructor({ dataDir, settings, tmdbBase, retryMs = 5000 }) {
-    Object.assign(this, { dataDir, settings, tmdbBase, retryMs });
+  constructor({ dataDir, settings, tmdbBase, retryMs = 5000, disks = new Disks({ dataDir }) }) {
+    Object.assign(this, { dataDir, settings, tmdbBase, retryMs, disks });
     this.stage = join(dataDir, 'stage');
     this.menus = join(dataDir, 'menus');
     this.stateFile = join(dataDir, 'queue.json');
     this.discs = new Discs(join(dataDir, 'discs.json'));
     mkdirSync(this.stage, { recursive: true });
+    this.sweep(this.stage); // rips that were interrupted
     const saved = readJson(this.stateFile, { items: [], groups: [] });
     this.items = new Map(saved.items.map((i) => [i.id, { ...i, status: i.status === 'sending' ? 'queued' : i.status, nextTry: 0 }]));
     // A rip cannot be resumed; the disc is read again after a restart.
     for (const i of this.items.values()) if (i.rip && i.rip !== 'done') this.items.delete(i.id);
     this.groups = new Map(saved.groups.map((g) => [g.id, { ...g, searching: false, ...(g.menus === 'reading' && { menus: 0 }) }]));
     this.needScan = saved.needScan ?? false;
+    this.leftovers = saved.leftovers ?? [];
     this.receiving = new Set();
+    this.present = new Set();
     this.applySettings();
     this.prune();
     this.measure().catch(() => {});
@@ -46,7 +50,7 @@ export class Queue {
 
   save() {
     this.dirty = false;
-    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], needScan: this.needScan });
+    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], needScan: this.needScan, leftovers: this.leftovers });
   }
   applySettings() {
     this.abort?.abort(new Error('The settings were changed'));
@@ -73,19 +77,73 @@ export class Queue {
   group(id) { return this.groups.get(id) ?? this.missing(); }
   missing() { throw new HttpError(404, 'No longer in the queue'); }
   itemsOf(group, status) { return [...this.items.values()].filter((i) => i.group === group.id && (!status || i.status === status)); }
-  stagePath(item) { return join(this.stage, item.id); }
+  // Every file stays on the disk it was made on, also when another disk is chosen later.
+  folderOf(item) { return item.disk ? this.disks.folder(item.disk) : this.stage; }
+  away(item) { return Boolean(item.disk) && !this.disks.connected(item.disk); }
+  // Where new files go. Never somewhere else than chosen: this machine's own disk may be small.
+  async room() {
+    const { disk, diskName } = this.settings.values;
+    if (disk && !this.disks.connected(disk)) throw new HttpError(409, `The disk ${diskName} is not connected. Connect it, or choose another under Settings, Storage`);
+    const folder = disk ? this.disks.folder(disk) : this.stage;
+    const s = await fs.statfs(folder);
+    return { folder, disk: disk || null, total: s.blocks * s.bsize, free: s.bavail * s.bsize - this.promised(disk || null) };
+  }
+  sweep(folder) {
+    for (const n of readdirSync(folder)) if (n.startsWith('rip-') && ![...(this.items?.keys() ?? [])].some((id) => n.endsWith(id))) rmSync(join(folder, n), { recursive: true, force: true });
+  }
+  // Connects the disks in use, and tidies up those that come back.
+  async watchDisks() {
+    const ids = [...new Set([this.settings.values.disk, ...[...this.items.values()].map((i) => i.disk), ...this.leftovers.map((l) => l.disk)].filter(Boolean))];
+    if (ids.length) await this.disks.keep(ids);
+    for (const id of ids) {
+      const now = this.disks.connected(id);
+      if (now && !this.present.has(id)) this.sweep(this.disks.folder(id));
+      if (now) this.present.add(id); else this.present.delete(id);
+    }
+    for (const l of this.leftovers.filter((l) => this.disks.connected(l.disk))) {
+      await this.removeStaged(l);
+      this.leftovers.splice(this.leftovers.indexOf(l), 1);
+      this.dirty = true;
+    }
+  }
+  // Uses a disk for everything from now on. '' is the machine's own.
+  async useDisk(id) {
+    let name = '';
+    if (id) {
+      const disk = (await this.disks.list()).find((d) => d.id === id);
+      if (!disk) throw new HttpError(404, 'The disk is not there');
+      if (disk.problem) throw new HttpError(409, disk.problem);
+      await this.disks.connect(id);
+      name = disk.name;
+    }
+    this.settings.update(this.settings.merge({ disk: id, diskName: name }));
+    await this.measure();
+  }
+  async releaseDisk(id) {
+    const mine = [...this.items.values()].filter((i) => i.disk === id);
+    if (mine.some((i) => ['waiting', 'ripping'].includes(i.rip))) throw new HttpError(409, 'Wait until the discs have been ripped');
+    if (mine.some((i) => this.receiving.has(i.id))) throw new HttpError(409, 'Wait until the files from your browser have been received');
+    if (mine.includes(this.active)) throw new HttpError(409, 'Wait until the upload has finished');
+    if (mine.includes(this.drawing?.item)) throw new HttpError(409, 'Timeline images are being made. Try again in a moment');
+    this.disks.resting.add(id); // nothing new is started from it
+    await this.disks.disconnect(id);
+    if (this.settings.values.disk === id) this.settings.update(this.settings.merge({ disk: '', diskName: '' }));
+    await this.measure();
+  }
+  stagePath(item) { return join(this.folderOf(item), item.id); }
   tilesPath(item) { return `${this.stagePath(item)}.trickplay`; }
   async removeStaged(item) {
+    if (this.away(item)) { this.leftovers.push({ id: item.id, disk: item.disk }); return; } // when the disk is back
     await fs.rm(this.stagePath(item), { force: true });
     await fs.rm(this.tilesPath(item), { recursive: true, force: true });
   }
 
   // The space needed by what is on its way in: from browsers, and from discs that are being ripped.
-  promised() {
+  promised(disk = null) {
     let sum = 0;
     const extra = new Map(); // sorting the tracks needs room for a title twice, for each disc
     for (const i of this.items.values()) {
-      if (i.status === 'done' || ['pending', 'failed', 'done'].includes(i.rip)) continue;
+      if ((i.disk ?? null) !== disk || i.status === 'done' || ['pending', 'failed', 'done'].includes(i.rip)) continue;
       sum += i.rip ? i.size * (1 - i.ripped) : i.size - i.received;
       if (i.rip) extra.set(i.group, Math.max(i.size, extra.get(i.group) ?? 0));
     }
@@ -101,15 +159,15 @@ export class Queue {
     const known = this.items.get(id);
     if (known && known.status !== 'done') return known;
 
-    const disk = await fs.statfs(this.stage);
-    if (disk.bavail * disk.bsize - this.promised() - RESERVE < size) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
-    await fs.writeFile(join(this.stage, id), '');
+    const { folder, disk, free } = await this.room();
+    if (free - RESERVE < size) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
+    await fs.writeFile(join(folder, id), '');
     if (this.items.has(id) && this.items.get(id).status !== 'done') return this.items.get(id);
 
     const info = parse(rel);
     const key = [info.type, normalize(info.title), info.year].join('|');
     let group = [...this.groups.values()].find((g) => g.key === key);
-    const item = { id, rel, name: rel.split('/').at(-1), size, received: 0, sent: 0, status: 'review', ...info, added: Date.now(), attempts: 0, nextTry: 0 };
+    const item = { id, disk, rel, name: rel.split('/').at(-1), size, received: 0, sent: 0, status: 'review', ...info, added: Date.now(), attempts: 0, nextTry: 0 };
     if (!group) {
       group = { id: randomUUID(), key, type: info.type, title: info.title, year: info.year, match: null, candidates: [], certain: false };
       this.groups.set(group.id, group);
@@ -239,9 +297,9 @@ export class Queue {
     const pending = this.itemsOf(group).filter((i) => i.rip === 'pending');
     const items = pending.filter((i) => i.selected);
     if (!items.length) throw new HttpError(400, 'Choose at least one title on the disc');
-    const disk = await fs.statfs(this.stage);
-    if (disk.bavail * disk.bsize - this.promised() - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
-    for (const i of pending) if (i.selected) i.rip = 'waiting'; else this.items.delete(i.id);
+    const { disk, free } = await this.room();
+    if (free - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
+    for (const i of pending) if (i.selected) Object.assign(i, { rip: 'waiting', disk }); else this.items.delete(i.id);
     Object.assign(group, { auto: Boolean(auto), self: Boolean(self), waits: null });
     this.save();
     return items;
@@ -318,13 +376,14 @@ export class Queue {
   // Free space, less what is on its way, and about how many DVDs that is.
   async measure() {
     this.measured = Date.now();
-    const disk = await fs.statfs(this.stage);
-    const free = Math.max(0, disk.bavail * disk.bsize - this.promised());
-    this.space = { free, total: disk.blocks * disk.bsize, discs: Math.max(0, Math.floor((free - RESERVE) / DVD)) };
+    const { diskName: name } = this.settings.values;
+    const room = await this.room().catch(() => null);
+    const free = Math.max(0, room?.free ?? 0);
+    this.space = !room ? { name, away: true } : { name, free, total: room.total, discs: Math.max(0, Math.floor((free - RESERVE) / DVD)) };
   }
   // Looks again when the server could not be reached.
   recheck() {
-    if (!(Date.now() - this.measured < 5000)) this.measure().catch(() => {});
+    if (!(Date.now() - this.measured < 5000)) { this.measure().catch(() => {}); this.watching ??= this.watchDisks().catch((e) => console.error(e.message)).finally(() => { this.watching = null; }); }
     for (const group of this.groups.values()) {
       if (!group.unchecked || group.nextCheck > Date.now()) continue;
       group.nextCheck = Date.now() + 30000;
@@ -541,7 +600,7 @@ export class Queue {
   }
   async expire() {
     for (const item of this.items.values()) {
-      if (item.status !== 'done' || !item.local || this.deleteAt(item) > Date.now()) continue;
+      if (item.status !== 'done' || !item.local || this.away(item) || this.deleteAt(item) > Date.now()) continue;
       item.local = false;
       this.dirty = true;
       await this.removeStaged(item).catch((e) => { item.local = true; console.error(e.message); });
@@ -569,7 +628,7 @@ export class Queue {
 
   // --- Timeline images ---
   // Made one at a time in the background, as soon as a video is here. The upload of that video waits for them.
-  needsTiles(i) { return this.settings.values.trickplay === 'on' && i.kind === 'video' && i.tiles === undefined && ['review', 'queued'].includes(i.status) && i.received === i.size && (!i.rip || i.rip === 'done'); }
+  needsTiles(i) { return this.settings.values.trickplay === 'on' && i.kind === 'video' && !this.away(i) && i.tiles === undefined && ['review', 'queued'].includes(i.status) && i.received === i.size && (!i.rip || i.rip === 'done'); }
   draw() {
     if (this.drawing) return;
     const waiting = [...this.items.values()].filter((i) => this.needsTiles(i));
@@ -603,7 +662,7 @@ export class Queue {
     this.expire();
     this.draw();
     if (this.working) return;
-    const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.needsTiles(i));
+    const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.away(i) && !this.needsTiles(i));
     const work = next ? this.send(next) : this.needScan && ![...this.items.values()].some((i) => i.status === 'queued') ? this.scan() : null;
     if (!work) return;
     this.working = work.catch((e) => console.error(e)).finally(() => { this.working = null; if (next) this.kick(); });
@@ -676,7 +735,7 @@ export class Queue {
     return {
       discs: this.discs.state(), space: this.space ?? null, ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
-      items: [...this.items.values()].map(({ part, cells, ...i }) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
+      items: [...this.items.values()].map(({ part, cells, ...i }) => (this.away(i) ? { ...i, away: true } : i)).map((i) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
         : i.rip && !i.tracks ? { ...i, discTracks: planTracks(i.discTracks, this.trackRules(this.groups.get(i.group))) } : i)),
     };
   }

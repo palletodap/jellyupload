@@ -551,7 +551,7 @@ class Drive {
     await this.ripAll(items);
     if (group.self && !this.closed) {
       // Many errors are gone the second time.
-      const failed = items.filter((i) => i.rip === 'failed' && !i.stalled && i.error !== 'Cancelled');
+      const failed = items.filter((i) => i.rip === 'failed' && !i.stalled && i.error !== 'Cancelled' && !this.queue.away(i));
       for (const i of failed) Object.assign(i, { rip: 'waiting', error: null, ripped: 0 });
       if (failed.length) await this.ripAll(items, true);
     }
@@ -562,12 +562,13 @@ class Drive {
     const missing = [...others, ...bad.map(plan)];
     const removed = items.some((i) => i.rip === 'removed');
     const saved = items.filter((i) => i.rip === 'done').length;
+    const lost = bad.some((i) => this.queue.away(i)) ? 'The disk for rips was disconnected' : null; // not the fault of the disc
     if (missing.length) {
       const failed = items.filter((i) => i.rip === 'failed');
-      this.queue.discs.put(about({ state: saved ? 'partial' : 'failed', missing, reason: failed[0]?.error ?? 'The drive had trouble reading the disc' }));
+      this.queue.discs.put(about({ state: saved ? 'partial' : 'failed', missing, reason: lost ?? failed[0]?.error ?? 'The drive had trouble reading the disc' }));
     } else if (group.self && !removed) this.queue.discs.put(about({ state: 'ok' }));
     else this.queue.discs.drop((d) => d.print === this.print);
-    this.last = bad.length ? { tone: 'bad', label: this.label, count: bad.length, total: items.length } : removed ? null : { tone: 'good', label: this.label };
+    this.last = bad.length ? { tone: 'bad', label: this.label, count: bad.length, total: items.length, reason: lost } : removed ? null : { tone: 'good', label: this.label };
     if (group.self && !removed) await this.maySend(items, group);
     if (saved === items.length || (group.self && !removed)) await this.openTray();
     this.set('finished', { ok: saved === items.length });
@@ -680,7 +681,7 @@ class Drive {
   async ripOne(item) {
     this.begin(item);
     this.abort = new AbortController();
-    const dir = join(this.queue.stage, `rip-${item.id}`);
+    const dir = join(this.queue.folderOf(item), `rip-${item.id}`);
     let from = null; // when saving began, without the time it takes to open the disc
     try {
       const file = await this.makemkv.rip(this.source, item.title, dir, {
@@ -698,7 +699,7 @@ class Drive {
   // Returns false if the rest must be ripped one by one.
   async ripTogether(items) {
     const [first] = items;
-    const dir = join(this.queue.stage, `rip-all-${first.id}`);
+    const dir = join(this.queue.folderOf(first), `rip-all-${first.id}`);
     const wanted = (i) => i.rip === 'waiting' || (i === first && i.rip === 'ripping' && i.phase === 'opening');
     const { signal } = this.abort = new AbortController();
     let waste = 0;
@@ -733,7 +734,7 @@ class Drive {
           if (!item) { if (file) await fs.rm(file, { force: true }); return; }
           done++;
           if (!file) return this.fail(item, 'MakeMKV could not save the title');
-          const own = join(this.queue.stage, `rip-${item.id}`);
+          const own = join(this.queue.folderOf(item), `rip-${item.id}`);
           item.phase = 'tracks'; // from here on it no longer needs the drive
           await fs.mkdir(own, { recursive: true });
           await fs.rename(file, join(own, 'title.mkv'));

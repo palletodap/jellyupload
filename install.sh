@@ -40,7 +40,7 @@ main() {
   say '1/4 Installing packages'
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update -qq
-  apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends ca-certificates curl nodejs npm ffmpeg mkvtoolnix eject avahi-daemon \
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends ca-certificates curl nodejs npm ffmpeg mkvtoolnix eject exfatprogs fdisk avahi-daemon \
     build-essential pkg-config libssl-dev libexpat1-dev libavcodec-dev zlib1g-dev >/dev/null
 
   work=$(mktemp -d)
@@ -152,9 +152,126 @@ PathExists=$DATA/request-restart
 [Install]
 WantedBy=multi-user.target
 UNIT
+  # Other disks to keep rips on: the app asks for one by its ID, and this script connects or disconnects it.
+  cat > /usr/local/sbin/jellyupload-disk.new <<'SCRIPT'
+#!/bin/bash
+# Started by jellyupload-disk.path when the web UI asks to use another disk. Nothing on the disk is changed,
+# except that it gets a folder called JellyUpload. Only `format` erases, and it refuses any disk that is in use,
+# that works as it is, or that is not exactly as it was when the user was shown what is on it.
+main() {
+  local request=/var/lib/jellyupload/request-disk base=/media/jellyupload what= id= token= seen= answer
+  read -r what id token seen < "$request"
+  rm -f "$request"
+  [[ $token =~ ^[0-9]{1,20}$ && $id =~ ^[0-9A-Za-z-]{3,64}$ ]] || return
+  case $what in
+    look|format) answer=$(erase "$what" "$id" "$seen" 2>/dev/null) ;;
+    *) answer=$(work "$what" "$base/$id" "$id" 2>/dev/null) ;;
+  esac
+  echo "$token ${answer:-The disk could not be used}" > /run/jellyupload-disk/answer.new
+  chmod 644 /run/jellyupload-disk/answer.new
+  mv /run/jellyupload-disk/answer.new /run/jellyupload-disk/answer
+}
+work() {
+  local at=$2 id=$3 device type options=nosuid,nodev,noexec,noatime owner
+  if [ "$1" = disconnect ]; then
+    sync -f "$at"
+    if mountpoint -q "$at" && ! umount "$at"; then echo 'The disk is in use. Try again in a moment'; return; fi
+    rmdir "$at"
+    echo ok
+    return
+  fi
+  [ "$1" = connect ] || return
+  while mountpoint -q "$at"; do umount -l "$at" || return; done # left from a disk that was pulled out
+  device=$(blkid -U "$id") || { echo 'The disk is not there'; return; }
+  if findmnt -rn -S "$device" >/dev/null; then echo 'The disk is used by something else on this machine'; return; fi
+  type=$(blkid -o value -s TYPE "$device")
+  owner=uid=$(id -u jellyupload),gid=$(id -g jellyupload)
+  case $type in
+    ext4|xfs|btrfs) ;;
+    exfat) options+=,$owner,umask=077 ;;
+    ntfs) type=ntfs3; options+=,$owner,umask=077 ;;
+    *) echo 'JellyUpload cannot use this format'; return ;;
+  esac
+  mkdir -p "$at"
+  if ! mount -t "$type" -o "$options" "$device" "$at"; then
+    rmdir "$at"
+    if [ "$type" = ntfs3 ]; then echo 'Windows did not finish with the disk. Connect it to Windows, choose Eject, and try again'; else echo 'The disk could not be opened. It may need a repair on another computer'; fi
+    return
+  fi
+  if [ -L "$at/JellyUpload" ] || ! mkdir -p "$at/JellyUpload" || { [ "$type" != exfat ] && ! chown jellyupload: "$at/JellyUpload"; } ||
+    ! setpriv --reuid=jellyupload --regid=jellyupload --clear-groups test -w "$at/JellyUpload"; then
+    umount "$at"
+    echo 'The disk cannot be written to'
+    return
+  fi
+  echo ok
+}
+# look: tells what is on a disk. format: erases it and makes it exFAT.
+erase() {
+  local disk=/dev/$2 print part parts type at=/run/jellyupload-disk/look
+  [[ $2 =~ ^(sd[a-z]{1,3}|nvme[0-9]{1,3}n[0-9]{1,3}|mmcblk[0-9]{1,3})$ && -b $disk && $(lsblk -dno TYPE "$disk") = disk ]] || { echo 'The disk is not there'; return; }
+  # In use: mounted, swap, or part of something bigger, such as RAID, LVM or encryption.
+  if lsblk -nro MOUNTPOINTS "$disk" | grep -q . || lsblk -nro TYPE "$disk" | grep -qvE '^(disk|part)$' ||
+    lsblk -nro FSTYPE "$disk" | grep -qE '_member$|^crypto_|^swap$'; then echo 'The disk is used by something else and cannot be formatted'; return; fi
+  if lsblk -bnro SIZE,FSTYPE "$disk" | awk '$1 >= 4e9 && $2 ~ /^(ext4|xfs|btrfs|exfat|ntfs)$/ {found=1} END {exit !found}'; then echo 'The disk can be used as it is'; return; fi
+  if [ "$(lsblk -dnro RO "$disk")" != 0 ]; then echo 'The disk is write protected'; return; fi
+  print=$(lsblk -bnro NAME,SIZE,MODEL,SERIAL,FSTYPE,UUID,PARTUUID "$disk" | sha256sum | cut -d' ' -f1)
+  if [ "$1" = look ]; then
+    echo ok
+    echo "print $print"
+    mkdir -p "$at"
+    while read -r part type; do
+      [ -n "$type" ] || continue
+      if mount -o ro,nosuid,nodev,noexec "$part" "$at"; then
+        echo "used $(df -B1 --output=used "$at" | tail -1)"
+        LC_ALL=C.UTF-8 ls -Aq "$at" | head -200 | sed 's/^/file /'
+        umount "$at" || umount -l "$at"
+      else
+        echo "unknown $type"
+      fi
+    done < <(lsblk -nrpo NAME,FSTYPE "$disk")
+    rmdir "$at"
+    return
+  fi
+  if [ "$print" != "$3" ]; then echo 'The disk is not the same as before. Nothing was erased'; return; fi
+  # One partition of the kind that Windows and Mac also use.
+  if ! echo 'type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' | sfdisk --quiet --label gpt --wipe always --wipe-partitions always "$disk" >/dev/null; then echo 'The disk could not be formatted'; return; fi
+  udevadm settle -t 20
+  parts=$(lsblk -nrpo NAME,TYPE "$disk" | awk '$2 == "part" {print $1}')
+  if [[ $parts != /dev/* || $parts = *$'\n'* ]] || ! mkfs.exfat -L JellyUpload "$parts" >/dev/null; then echo 'The disk could not be formatted'; return; fi
+  sync
+  udevadm trigger --settle "$parts"
+  echo ok
+}
+main
+exit
+SCRIPT
+  chmod 755 /usr/local/sbin/jellyupload-disk.new
+  mv /usr/local/sbin/jellyupload-disk.new /usr/local/sbin/jellyupload-disk
+  cat > /etc/systemd/system/jellyupload-disk.service <<'UNIT'
+[Unit]
+Description=Connect or disconnect a disk for JellyUpload
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RuntimeDirectory=jellyupload-disk
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/sbin/jellyupload-disk
+UNIT
+  cat > /etc/systemd/system/jellyupload-disk.path <<UNIT
+[Unit]
+Description=Connect a disk when JellyUpload asks for it
+
+[Path]
+PathExists=$DATA/request-disk
+
+[Install]
+WantedBy=multi-user.target
+UNIT
   systemctl daemon-reload
   systemctl enable --quiet jellyupload avahi-daemon
-  systemctl enable --quiet --now jellyupload-update.path
+  systemctl enable --quiet --now jellyupload-update.path jellyupload-disk.path
   systemctl restart jellyupload
   systemctl start avahi-daemon || true
 

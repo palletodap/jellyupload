@@ -692,7 +692,7 @@ function transferRow(item) {
   const type = state.groups.find((g) => g.id === item.group)?.type;
   const until = item.deleteAt && new Date(item.deleteAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const status = {
-    queued: receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : 'Waiting',
+    queued: item.away ? 'Waiting: connect the disk it is on' : receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : 'Waiting',
     sending: `Uploading, ${percent}% of ${bytes(item.size)}${speedText(item)}`,
     conflict: 'The file already exists on the server',
     done: `Done${item.tilesSent ? ', with timeline images' : ''}${!item.local ? '' : until ? `. Local copy is deleted on ${until}` : '. Local copy is kept'}`,
@@ -737,6 +737,7 @@ function lastText(last) {
   const name = last.label || 'The disc';
   if (last.tone === 'good') return `${name} is done. Insert the next disc`;
   if (last.tone === 'skip') return `${name} was skipped: ${last.reason.toLowerCase()}`;
+  if (last.reason) return `${name} was not finished: ${last.reason.toLowerCase()}`;
   return `${last.count && last.count < last.total ? `${name}: ${last.count} of ${last.total} titles had errors` : `${name} could not be read`}. Put it aside for cleaning`;
 }
 function renderDrives() {
@@ -770,7 +771,7 @@ let autoLook = '';
 function renderAuto() {
   const { auto, space } = state;
   $('auto').hidden = !state.drives.length && !auto.rip;
-  const look = JSON.stringify([auto, space && [Math.round(space.free / 1e9), space.discs, space.total]]);
+  const look = JSON.stringify([auto, space && [Math.round(space.free / 1e9), space.discs, space.total, space.name, space.away]]);
   if (look === autoLook) return;
   autoLook = look;
   const paused = auto.rip && auto.upload && !auto.accepted;
@@ -779,16 +780,17 @@ function renderAuto() {
     await act(() => api('PUT', 'auto', { rip: false }));
     notice('Full auto is off. A disc that is being ripped is finished first');
   };
-  const used = space ? 1 - space.free / space.total : 0;
+  const used = space && !space.away ? 1 - space.free / space.total : 0;
   $('auto').className = `panel${auto.rip ? ' on' : ''}`;
   $('auto').replaceChildren(h('span', { className: 'badge', icon: 'bolt' }),
     h('div', { className: 'grow' }, h('h2', {}, 'Full auto'),
       h('p', { className: paused ? 'warn' : 'soft' }, !auto.rip ? 'Just insert discs. The rest happens by itself.' : paused ? 'Your language settings have changed. Movies wait until you accept them. '
         : auto.upload ? 'On. Insert discs. Movies are uploaded when everything fits.' : 'On. Insert discs, and look through them when you like.', ' ',
       auto.rip && h('button', { type: 'button', className: 'link inline', onclick: openAuto }, paused ? 'Look at them' : 'How it works'))),
-    space && h('div', { className: 'room' }, h('p', {}, h('strong', {}, space.discs ? `Room for about ${space.discs} DVD${space.discs === 1 ? '' : 's'}` : 'No room for more DVDs')),
+    space?.away && h('p', { className: 'room bad' }, `The disk ${space.name} is not connected`),
+    space && !space.away && h('div', { className: 'room' }, h('p', {}, h('strong', {}, space.discs ? `Room for about ${space.discs} DVD${space.discs === 1 ? '' : 's'}` : 'No room for more DVDs')),
       h('div', { className: `gauge${space.discs < 1 ? ' full' : space.discs < 4 ? ' low' : ''}`, role: 'img', 'aria-label': `${bytes(space.free)} free of ${bytes(space.total)}` }, h('i', { style: `width:${(used * 100).toFixed(1)}%` })),
-      h('p', { className: 'soft' }, `${bytes(space.free)} free of ${bytes(space.total)}`)),
+      h('p', { className: 'soft' }, `${bytes(space.free)} free of ${bytes(space.total)}${space.name ? ` on ${space.name}` : ''}`)),
     h('input', { type: 'checkbox', role: 'switch', id: 'auto-switch', checked: auto.rip, 'aria-label': 'Full auto', onchange: change }));
 }
 // Explains it with pictures and few words, and starts only when the user says so.
@@ -949,6 +951,65 @@ function drivePicker(value, changed) {
   const timer = setInterval(() => { if (!box.isConnected) clearInterval(timer); else if (box.offsetParent) refresh(); }, 3000);
   return h('div', {}, input, box);
 }
+// Where rips and files are kept until they are uploaded. Takes effect at once.
+function diskPicker() {
+  const box = h('div', { className: 'panel group', role: 'radiogroup', 'aria-label': 'Where to keep files', oninput: (e) => e.stopPropagation(), onchange: (e) => e.stopPropagation() }); // not part of what Save changes saves
+  let drawn = '';
+  let working = null;
+  const run = async (text, path, done, body) => {
+    working = text;
+    drawn = '';
+    await refresh();
+    try { await api('POST', path, body); notice(done); } catch (e) { notice(e.message); }
+    working = null;
+    drawn = '';
+    await refresh();
+  };
+  // Shows what is on the disk, and erases it only when the user has typed the word.
+  async function ask(disk, title) {
+    working = `Looking at what is on ${title} ...`;
+    drawn = '';
+    refresh();
+    let seen;
+    try { seen = await api('POST', `disks/${disk}/look`); } catch (e) { notice(e.message); return; } finally { working = null; drawn = ''; refresh(); }
+    const go = h('button', { type: 'submit', className: 'erase', disabled: true, icon: 'trash' }, 'Erase');
+    const word = h('input', { id: 'erase-word', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, oninput: () => { go.disabled = word.value.trim().toUpperCase() !== 'ERASE'; } });
+    const { files } = seen;
+    openDialog('Erase this disk?',
+      h('div', { className: 'victim' }, h('span', { className: 'big red', icon: 'warn' }), h('div', {}, h('p', { className: 'name' }, `${seen.name} · ${bytes(seen.size)}`), h('p', { className: 'bad' }, 'Everything on it is deleted and cannot be brought back.'))),
+      files.length ? h('div', {}, h('p', {}, h('strong', {}, `On the disk now${seen.used ? ` (${bytes(seen.used)})` : ''}:`)), h('ul', { className: 'contents' }, files.slice(0, 12).map((f) => h('li', {}, icon('folder'), h('span', {}, f)))), files.length > 12 && h('p', { className: 'soft' }, `and ${files.length > 199 ? 'many' : files.length - 12} more`)) : null,
+      seen.unknown && h('p', { className: 'warn' }, 'There is something on the disk that JellyUpload cannot read. Look at it on another computer first if you are not sure.'),
+      !files.length && !seen.unknown && h('p', { className: 'soft' }, 'No files were found on it.'),
+      h('p', { className: 'soft' }, 'The disk becomes exFAT, which Windows and Mac can also read, and new files are kept on it.'),
+      h('form', { onsubmit: (e) => { e.preventDefault(); if (go.disabled) return; closeDialog(); run(`Formatting ${title}. Do not unplug it ...`, `disks/${disk}/format`, 'The disk is formatted and in use', { print: seen.print, confirm: 'ERASE' }); } },
+        h('label', { htmlFor: 'erase-word' }, 'Type ERASE to go on'), word,
+        h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go)));
+    word.focus();
+  }
+  function draw({ chosen, name, own, disks }) {
+    const signature = JSON.stringify([chosen, own.files, Math.round(own.free / 1e8), disks.map((d) => ({ ...d, free: Math.round(d.free / 1e8) })), working]);
+    if (signature === drawn) return;
+    drawn = signature;
+    const files = (n) => n > 0 && `${n} file${n === 1 ? '' : 's'} here`;
+    const row = (id, title, text, { tone = 'soft', off, release, format } = {}) => h('div', { className: 'drive' }, h('label', { className: 'pick' },
+      h('input', { type: 'radio', name: 'disk-choice', value: id, checked: chosen === id, disabled: off || working !== null, onchange: () => run(`Connecting ${title} ...`, `disks/${id || 'own'}/use`, `New files are kept on ${id ? title : "this machine's own disk"}`) }),
+      h('span', { className: 'badge', icon: id ? 'server' : 'system' }),
+      h('span', { className: 'grow' }, h('span', { className: 'name' }, title), h('span', { className: tone }, text.filter(Boolean).join(' · ')))),
+    release && h('button', { type: 'button', disabled: working !== null, onclick: () => run(`Disconnecting ${title} ...`, `disks/${id}/release`, `You can unplug ${title} now`) }, 'Disconnect'),
+    format && h('button', { type: 'button', className: 'danger', disabled: working !== null, onclick: () => ask(format, title) }, 'Format'));
+    box.replaceChildren(...[
+      row('', "This machine's own disk", [`${bytes(own.free)} free of ${bytes(own.size)}`, files(own.files)]),
+      ...disks.map((d) => row(d.id ?? d.device, d.name, d.problem ? [bytes(d.size), d.problem] : d.connected ? [`${bytes(d.free ?? 0)} free of ${bytes(d.size)}`, files(d.files)]
+        : [bytes(d.size), d.usb && 'USB', d.resting ? 'Can be unplugged' : 'Ready to use'], { tone: d.problem ? 'warn' : 'soft', off: Boolean(d.problem), release: d.connected, format: d.format && d.disk })),
+      chosen && !disks.some((d) => d.id === chosen) && row(chosen, name, ['Not connected. Nothing is ripped until it is back, or you choose another'], { tone: 'warn' }),
+      working && h('p', { className: 'drive soft', role: 'status' }, working),
+    ].filter(Boolean));
+  }
+  const refresh = async () => { try { draw(await api('GET', 'disks')); } catch { /* the next try is in a moment */ } };
+  refresh();
+  const timer = setInterval(() => { if (!box.isConnected) clearInterval(timer); else if (box.offsetParent && working === null) refresh(); }, 3000);
+  return box;
+}
 function libraryList(saved, changed, browse) {
   const rows = [];
   const list = h('div', {});
@@ -1101,7 +1162,7 @@ async function showSettings() {
   pane('titles', 'Titles', 'Titles and posters are looked up on TMDB. Here you also choose what folders and files are called.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-tmdbKey' }, 'TMDB key', h('p', { className: 'soft' }, 'Free. Create it on ', h('a', { href: 'https://www.themoviedb.org/settings/api', target: '_blank', rel: 'noreferrer' }, 'TMDB'), ' after logging in.')), secret('tmdbKey')), row('Title language', choice('language', Object.fromEntries(Object.entries(LOCALES).map(([locale, code]) => [locale, langName(code)]))))),
     group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders)), row('Episode files', choice('episodeTitles', { on: 'Show (year) S01E02 - Episode title', off: 'Show (year) S01E02' }))), tester('tmdb', 'Test TMDB')),
-  pane('dvd', 'DVD', 'Drives are found automatically. Nothing is ripped until you press Rip.',
+  pane('dvd', 'DVD', 'Drives are found automatically. Nothing is ripped until you press Rip, unless full auto is on.',
     h('div', { className: 'panel group' }, drivePicker(v.dvdDrive, changed)),
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-makemkvKey' }, 'MakeMKV key', h('p', { className: 'soft' }, 'Get the free beta key on the ', h('a', { href: 'https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053', target: '_blank', rel: 'noreferrer' }, 'MakeMKV forum'), '. It changes now and then.')), secret('makemkvKey'))),
     tester('dvd', 'Test drive'),
@@ -1112,7 +1173,9 @@ async function showSettings() {
   pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when an upload has finished. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
-  pane('copies', 'Local copies', 'How long a file stays on this machine after a successful upload. This also applies to copies already here.',
+  pane('copies', 'Storage', 'Where rips and files are kept until they are uploaded. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyUpload.',
+    diskPicker(), h('p', { className: 'soft' }, 'Files stay on the disk they are on, so you can change disk at any time. Press Disconnect before you unplug one.'),
+    h('h3', {}, 'After the upload'), h('p', { className: 'soft' }, 'How long a file is kept here after a successful upload. This also applies to copies already here.'),
     group(row('Delete the copy', choice('keepDays', { 0: 'Immediately', 1: 'After 1 day', 3: 'After 3 days', 7: 'After 7 days', 14: 'After 14 days', 30: 'After 30 days', forever: 'Never' })))),
   save);
   const passwords = h('form', { onsubmit: async (e) => {
@@ -1148,7 +1211,7 @@ async function showSettings() {
     for (const el of $('settings').querySelectorAll('.pane')) el.hidden = el.dataset.tab !== id;
     for (const el of tabs.children) el.toggleAttribute('aria-current', el.dataset.tab === id);
   };
-  tabs.append(...[['connection', 'server', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'clock', 'Local copies'], ['password', 'lock', 'Password'], ['system', 'system', 'System']]
+  tabs.append(...[['connection', 'upload', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'server', 'Storage'], ['password', 'lock', 'Password'], ['system', 'system', 'System']]
     .map(([id, name, text]) => h('button', { type: 'button', icon: name, 'data-tab': id, onclick: () => pick(id) }, text)));
   $('settings').replaceChildren(tabs, h('div', {}, form, passwords, updating));
   pick(tab);

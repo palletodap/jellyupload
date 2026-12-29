@@ -2,7 +2,7 @@
 
 What JellyUpload can do, one thing at a time. Not installed yet? Start with the [installation guide](install.md).
 
-**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Full auto](#full-auto) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [The machine](#the-machine)
+**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Full auto](#full-auto) · [A bigger disk](#a-bigger-disk) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [The machine](#the-machine)
 
 ## Adding files
 
@@ -88,7 +88,20 @@ For the days when you just want to feed the drives and look through it all later
 
 **Your languages** are shown in the window, because tracks you have chosen to remove cannot be brought back without ripping again. If you change them later, movies wait until you have accepted the new choice.
 
-**Disk space:** the front page shows about how many DVDs there is room for. When it is full, the drives wait until something has been uploaded or deleted.
+**Disk space:** the front page shows about how many DVDs there is room for. When it is full, the drives wait until something has been uploaded or deleted. If you want more room, [use a bigger disk](#a-bigger-disk).
+
+## A bigger disk
+
+Rips are kept on the JellyUpload machine until they are uploaded. If its own disk is small, plug in another one, such as a USB SSD, even if it is only for a while.
+
+1. Plug it in, and go to **Settings, Storage**.
+2. Choose the disk. From then on, new rips and files go in a folder called `JellyUpload` on it. Nothing else on the disk is touched.
+3. Press **Disconnect** before you unplug it.
+
+- **The format** should be exFAT, NTFS (Windows) or ext4 (Linux). FAT32 does not work, as it cannot hold files over 4 GB.
+- **Format** is shown only for a disk that cannot be used as it is: a new one, or one with FAT32. It **erases everything** on the disk. You see what is on it first, and must type `ERASE`. The disk becomes exFAT. The disk Debian runs from can never be chosen.
+- **Files stay on the disk they are on.** You can change disk at any time. If you unplug one with files on it, they wait, and go on when it is back.
+- **If the chosen disk is missing**, nothing is ripped until it is back or you choose another. It is found again by itself, also after a restart.
 
 ## Uploads
 
@@ -98,7 +111,7 @@ For the days when you just want to feed the drives and look through it all later
 - If the connection drops, the upload continues where it left off.
 - If a file with the same name exists, you are asked before it is replaced.
 - Jellyfin can be asked to scan the library afterwards. Set it up under **Settings, Jellyfin**.
-- Finished files are deleted from the JellyUpload machine right away. Under **Settings, Local copies** you can keep them longer.
+- Finished files are deleted from the JellyUpload machine right away. Under **Settings, Storage** you can keep them longer.
 
 ## Names and folders
 

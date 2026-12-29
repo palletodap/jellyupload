@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { dirname } from 'node:path';
 import { languageList } from './tracks.js';
+import { isId } from './disks.js';
 
 export function writeJson(file, value) {
   mkdirSync(dirname(file), { recursive: true });
@@ -18,6 +19,7 @@ const DEFAULTS = {
   dvdDrive: 'auto', makemkvKey: '',
   audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto',
   keepDays: '0', trickplay: 'on', idleOff: '0',
+  disk: '', diskName: '',
   autoRip: 'off', autoUpload: 'off', autoRules: '',
 };
 const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
@@ -61,6 +63,7 @@ export class Settings {
     if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
     for (const key of ['trickplay', 'episodeTitles']) if (next[key] !== 'off') next[key] = 'on';
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
+    if (!isId(next.disk)) next.disk = next.diskName = '';
     for (const key of ['autoRip', 'autoUpload']) if (next[key] !== 'on') next[key] = 'off';
     if (input.libraries) next.libraries = cleanLibraries(input.libraries);
     for (const key of input.clear ?? []) if (SECRETS.includes(key)) next[key] = '';
