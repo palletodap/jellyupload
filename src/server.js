@@ -204,6 +204,11 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         const { print, confirm } = await json(req);
         return queue.formatDisk(id, String(print), confirm);
       }
+      case 'GET disks/:id/contents': return queue.contents(id === 'own' ? '' : id);
+      case 'POST disks/:id/clean': {
+        const { ids } = await json(req);
+        return queue.clean(id === 'own' ? '' : id, Array.isArray(ids) ? ids : []);
+      }
       case 'POST disks/:id/release': return queue.releaseDisk(id);
       case 'DELETE discs/:id': return queue.discs.drop((d) => d.id === id);
       case 'POST password': {

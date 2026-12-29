@@ -159,3 +159,33 @@ test('how full the library disks are', async (t) => {
   await queue.measureServer();
   assert.deepEqual(queue.server, []);
 });
+
+test('what is kept on a disk, and cleaning up', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-kept-'));
+  const { queue } = createApp({ dataDir: join(root, 'data'), retryMs: 1e6 });
+  t.after(async () => { await queue.close(); await fs.rm(root, { recursive: true }); });
+  const put = async (name) => { const path = join(queue.stage, name); await fs.mkdir(join(path, '..'), { recursive: true }); await fs.writeFile(path, 'x'.repeat(5000)); };
+  for (const n of ['aaaa', 'aaaa.trickplay/0.jpg', 'bbbb', 'cccc', 'dddd', 'dddd.trickplay/0.jpg', 'rip-all-aaaa/title_t00.mkv']) await put(n);
+  const item = (id, more) => queue.items.set(id, { id, group: 'g', kind: 'video', name: `${id}.mkv`, size: 5000, received: 5000, ...more });
+  item('aaaa', { status: 'review', rip: 'done' });
+  item('bbbb', { status: 'done', local: true, finished: Date.now(), dest: '/film/Heat (1995)/Heat (1995).mkv' });
+  item('cccc', { status: 'review', rip: 'ripping', ripped: 0.5 });
+  const kinds = async () => Object.fromEntries((await queue.contents('')).files.map((f) => [f.id, f.kind]));
+  assert.deepEqual(await kinds(), { aaaa: 'review', bbbb: 'copy', cccc: 'review', dddd: 'left', 'rip-all-aaaa': 'ripping' });
+  assert.equal((await queue.contents('')).files.find((f) => f.id === 'bbbb').name, 'Heat (1995).mkv');
+
+  // Only what is left over goes, whatever is asked for.
+  await queue.clean('', ['aaaa', 'bbbb', 'rip-all-aaaa', '../settings.json', '..']);
+  assert.equal(Object.keys(await kinds()).length, 5);
+  await queue.clean('', ['dddd', 'aaaa']);
+  assert.deepEqual((await fs.readdir(queue.stage)).sort(), ['aaaa', 'aaaa.trickplay', 'bbbb', 'cccc', 'rip-all-aaaa']);
+
+  // The first title of an interrupted rip is safe, and the rest of the rip is not kept because of it.
+  queue.sweep(queue.stage);
+  assert.ok((await kinds())['rip-all-aaaa']);
+  queue.items.delete('cccc');
+  assert.equal((await kinds())['rip-all-aaaa'], 'left');
+  queue.sweep(queue.stage);
+  assert.deepEqual((await fs.readdir(queue.stage)).sort(), ['aaaa', 'aaaa.trickplay', 'bbbb', 'cccc']);
+  await assert.rejects(queue.contents('1234-5678'), /not connected/);
+});

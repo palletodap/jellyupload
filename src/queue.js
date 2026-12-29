@@ -14,6 +14,7 @@ import { makeTrickplay, trickplayDir } from './trickplay.js';
 import { createTarget, sendFile } from './target.js';
 import { Tmdb } from './tmdb.js';
 import { readJson, writeJson } from './settings.js';
+import { sizeOf } from './system.js';
 
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -90,8 +91,43 @@ export class Queue {
     const s = await fs.statfs(folder);
     return { folder, disk: disk || null, total: s.blocks * s.bsize, free: s.bavail * s.bsize - this.promised(disk || null) };
   }
-  sweep(folder) {
-    for (const n of readdirSync(folder)) if (n.startsWith('rip-') && ![...(this.items?.keys() ?? [])].some((id) => n.endsWith(id))) rmSync(join(folder, n), { recursive: true, force: true });
+  rippingTo(disk) { return [...(this.items?.values() ?? [])].some((i) => (i.disk ?? '') === disk && ['waiting', 'ripping'].includes(i.rip)); }
+  // Half finished rips. Nothing can go on from them.
+  sweep(folder, disk = '') {
+    if (this.rippingTo(disk)) return;
+    for (const n of readdirSync(folder)) if (n.startsWith('rip-')) rmSync(join(folder, n), { recursive: true, force: true });
+  }
+  // What is in JellyUpload's folder on a disk, and why. '' is the machine's own.
+  async contents(disk) {
+    if (disk && !this.disks.connected(disk)) throw new HttpError(409, 'The disk is not connected');
+    const folder = disk ? this.disks.folder(disk) : this.stage;
+    const found = new Map();
+    for (const name of (await fs.readdir(folder)).sort()) {
+      const id = name.replace(/\.trickplay$/, '');
+      if (found.has(id)) found.get(id).names.push(name); else found.set(id, { names: [name] });
+    }
+    const files = await Promise.all([...found].map(async ([id, { names }]) => {
+      const size = (await Promise.all(names.map((n) => sizeOf(join(folder, n))))).reduce((a, b) => a + b, 0);
+      const item = this.items.get(id);
+      if (item && (item.disk ?? '') === disk && (item.status !== 'done' || item.local)) {
+        const deleteAt = item.status === 'done' ? this.deleteAt(item) : null;
+        return { id, size, kind: item.status === 'done' ? 'copy' : item.status === 'review' ? 'review' : 'queued', name: item.dest ? posix.basename(item.dest) : item.name, ...(item.status === 'done' && { deleteAt: Number.isFinite(deleteAt) ? deleteAt : null }) };
+      }
+      const rip = id.startsWith('rip-');
+      if (rip && this.rippingTo(disk)) return { id, size, kind: 'ripping' };
+      const changed = await fs.stat(join(folder, names[0])).then((s) => s.mtimeMs, () => null);
+      return { id, size, kind: 'left', rip, changed, names };
+    }));
+    const s = await fs.statfs(folder);
+    const used = (s.blocks - s.bfree) * s.bsize;
+    return { files: files.sort((a, b) => b.size - a.size), used, other: Math.max(0, used - files.reduce((sum, f) => sum + f.size, 0)) };
+  }
+  // Deletes only what nothing in JellyUpload uses any more, and only what the user has seen.
+  async clean(disk, ids) {
+    const { files } = await this.contents(disk);
+    const folder = disk ? this.disks.folder(disk) : this.stage;
+    for (const f of files) if (f.kind === 'left' && ids.includes(f.id) && !this.items.has(f.id)) for (const n of f.names) await fs.rm(join(folder, n), { recursive: true, force: true });
+    await this.measure();
   }
   // Connects the disks in use, and tidies up those that come back.
   async watchDisks() {
@@ -99,7 +135,7 @@ export class Queue {
     if (ids.length) await this.disks.keep(ids);
     for (const id of ids) {
       const now = this.disks.connected(id);
-      if (now && !this.present.has(id)) this.sweep(this.disks.folder(id));
+      if (now && !this.present.has(id)) this.sweep(this.disks.folder(id), id);
       if (now) this.present.add(id); else this.present.delete(id);
     }
     for (const l of this.leftovers.filter((l) => this.disks.connected(l.disk))) {

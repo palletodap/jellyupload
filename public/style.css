@@ -172,3 +172,6 @@ html{caret-color:transparent}input,textarea,select{caret-color:auto}
 .ends{display:flex;justify-content:space-between;align-items:baseline;gap:4px 16px}.ends>:last-child{flex:none;white-space:nowrap}.small{font-size:13.5px}
 @media(max-width:720px){.ends{flex-wrap:wrap}}
 #server-space{display:grid;gap:16px;padding:14px 20px;margin-bottom:14px}#server-space[hidden]{display:none}
+.kept{list-style:none;margin:0;padding:0;max-height:50vh;overflow:auto}.kept li{padding:10px 0;border-bottom:1px solid var(--line)}.kept li:last-child{border:0}.kept strong{overflow-wrap:anywhere;min-width:0}.kept .ends{flex-wrap:nowrap}
+@media(max-width:720px){.drive:has(.pick){flex-wrap:wrap}.drive .pick{flex:1 0 100%}.drive>button{flex:1}}
+@media(max-width:720px){.go button{flex:1 1 auto}}

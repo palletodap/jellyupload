@@ -100,6 +100,7 @@ Rips are kept on the JellyUpload machine until they are uploaded. If its own dis
 
 - **The format** should be exFAT, NTFS (Windows) or ext4 (Linux). FAT32 does not work, as it cannot hold files over 4 GB.
 - **Format** clears a disk and makes it exFAT. New disks and those with FAT32 need it; for others it is only if you want to start over. It **erases everything** on the disk. You see what is on it first, type `ERASE`, and press **Format as exFAT**. Press **Disconnect** first if the disk is in use, and upload or remove the files that wait on it. The disk Debian runs from can never be chosen.
+- **Show files** lists what JellyUpload keeps on a disk, and why: waiting for you, waiting to be uploaded, or a copy that is kept for a while. If something was left behind, for example by a rip that was interrupted, you can delete it there. An empty disk still shows a little used space, which it needs itself.
 - **Files stay on the disk they are on.** You can change disk at any time. If you unplug one with files on it, they wait, and go on when it is back.
 - **If the chosen disk is missing**, nothing is ripped until it is back or you choose another. It is found again by itself, also after a restart.
 

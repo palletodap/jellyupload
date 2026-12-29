@@ -1028,6 +1028,32 @@ function diskPicker() {
         h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go)));
     word.focus();
   }
+  // What JellyUpload keeps on a disk, and why it is still there.
+  async function showFiles(id, title) {
+    let seen;
+    try { seen = await api('GET', `disks/${id || 'own'}/contents`); } catch (e) { notice(e.message); return; }
+    const left = seen.files.filter((f) => f.kind === 'left');
+    const date = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const why = (f) => ({
+      review: 'Ready for review. Upload or remove it on the front page', queued: 'Waiting to be uploaded', ripping: 'Being ripped now',
+      copy: f.deleteAt ? (f.deleteAt <= Date.now() ? 'Uploaded. The copy is deleted in a moment' : `Uploaded. The copy is deleted ${date(f.deleteAt)}`) : 'Uploaded. The copy is kept until you remove it',
+      left: `Not used by JellyUpload any more${f.changed ? `. From ${date(f.changed)}` : ''}`,
+    })[f.kind];
+    const name = (f) => f.name ?? (f.kind === 'ripping' || f.rip ? (f.kind === 'left' ? 'A rip that was interrupted' : 'Rip in progress') : `Left over file ${f.id.slice(0, 8)}`);
+    const clean = async (e) => {
+      e.target.disabled = true;
+      try { await api('POST', `disks/${id || 'own'}/clean`, { ids: left.map((f) => f.id) }); notice('Deleted'); } catch (err) { notice(err.message); }
+      drawn = '';
+      refresh();
+      showFiles(id, title);
+    };
+    openDialog(`Files on ${id ? title : "this machine's own disk"}`,
+      seen.files.length ? h('ul', { className: 'kept' }, seen.files.map((f) => h('li', {}, h('div', { className: 'ends' }, h('strong', {}, name(f)), h('span', {}, bytes(f.size))), h('p', { className: f.kind === 'left' ? 'warn' : 'soft' }, why(f)))))
+        : h('p', {}, 'JellyUpload has no files here.'),
+      id && seen.other > 0 && h('p', { className: 'soft' }, seen.other < 1e9 ? `The disk itself uses ${bytes(seen.other)} to keep track of its files. That is normal.` : `${bytes(seen.other)} is used by other things on the disk, outside JellyUpload's folder.`),
+      h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Close'),
+        left.length > 0 && h('button', { type: 'button', className: 'danger', onclick: clean }, `Delete unused (${bytes(left.reduce((sum, f) => sum + f.size, 0))})`)));
+  }
   function draw({ chosen, name, own, disks }) {
     const signature = JSON.stringify([chosen, own.files, Math.round(own.free / 1e8), disks.map((d) => ({ ...d, free: Math.round(d.free / 1e8) })), working]);
     if (signature === drawn) return;
@@ -1035,16 +1061,17 @@ function diskPicker() {
     const types = { ntfs: 'NTFS', exfat: 'exFAT', vfat: 'FAT32' };
     const about = (d) => [d.usb ? 'USB' : 'Built-in', d.model !== d.name && d.model, types[d.type] ?? d.type];
     const files = (n) => n > 0 && `${n} file${n === 1 ? '' : 's'} here`;
-    const row = (id, title, text, { tone = 'soft', off, release, format } = {}) => h('div', { className: 'drive' }, h('label', { className: 'pick' },
+    const row = (id, title, text, { tone = 'soft', off, release, format, files: look } = {}) => h('div', { className: 'drive' }, h('label', { className: 'pick' },
       h('input', { type: 'radio', name: 'disk-choice', value: id, checked: chosen === id, disabled: off || working !== null, onchange: () => run(`Connecting ${title} ...`, `disks/${id || 'own'}/use`, `New files are kept on ${id ? title : "this machine's own disk"}`) }),
       h('span', { className: 'badge', icon: id ? 'server' : 'system' }),
       h('span', { className: 'grow' }, h('span', { className: 'name' }, title), h('span', { className: tone }, text.filter(Boolean).join(' · ')))),
+    look && h('button', { type: 'button', disabled: working !== null, onclick: () => showFiles(id, title) }, 'Show files'),
     release && h('button', { type: 'button', disabled: working !== null, onclick: () => run(`Disconnecting ${title} ...`, `disks/${id}/release`, `You can unplug ${title} now`) }, 'Disconnect'),
     format && h('button', { type: 'button', className: 'danger', disabled: working !== null, onclick: () => ask(format, title) }, 'Format'));
     box.replaceChildren(...[
-      row('', "This machine's own disk", [`${bytes(own.free)} free of ${bytes(own.size)}`, 'Debian runs from this one', own.model, files(own.files)]),
+      row('', "This machine's own disk", [`${bytes(own.free)} free of ${bytes(own.size)}`, 'Debian runs from this one', own.model, files(own.files)], { files: true }),
       ...disks.map((d) => row(d.id ?? d.device, d.name, d.problem ? [bytes(d.size), ...about(d), d.problem] : d.connected ? [`${bytes(d.free ?? 0)} free of ${bytes(d.size)}`, ...about(d), files(d.files)]
-        : [bytes(d.size), ...about(d), d.resting ? 'Can be unplugged' : 'Ready to use'], { tone: d.problem ? 'warn' : 'soft', off: Boolean(d.problem), release: d.connected, format: d.format && !d.connected && d.disk })),
+        : [bytes(d.size), ...about(d), d.resting ? 'Can be unplugged' : 'Ready to use'], { tone: d.problem ? 'warn' : 'soft', off: Boolean(d.problem), release: d.connected, files: d.connected, format: d.format && !d.connected && d.disk })),
       chosen && !disks.some((d) => d.id === chosen) && row(chosen, name, ['Not connected. Nothing is ripped until it is back, or you choose another'], { tone: 'warn' }),
       working && h('p', { className: 'drive soft', role: 'status' }, working),
     ].filter(Boolean));
