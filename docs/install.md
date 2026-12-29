@@ -125,7 +125,7 @@ If you need it, [connect with SSH](#connect-with-ssh) and run this once:
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/dvdcss.sh | sudo bash
 ```
 
-It adds libdvdcss from VideoLAN, the makers of VLC. Getting around copy protection is restricted in some countries, so check the rules where you live. Press **Read again** at the drive afterwards. It is kept when you update. To remove it, type `sudo rm /usr/local/bin/jellyupload-dvdcss`.
+It adds libdvdcss from VideoLAN, the makers of VLC. Getting around copy protection is restricted in some countries, so check the rules where you live. Press **Read again** at the drive afterwards. It is kept, and renewed when needed, when you update. To remove it, type `sudo rm /usr/local/bin/jellyupload-dvdcss`.
 
 Some discs may still not open, for example when the region of the drive does not match the disc.
 

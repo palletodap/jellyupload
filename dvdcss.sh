@@ -33,6 +33,9 @@ main() {
 #include <stdlib.h>
 #include <dvdcss/dvdcss.h>
 
+/* install.sh builds the program again when it does not find this text in it. */
+__attribute__((used)) static const char edition[] = "jellyupload-dvdcss edition 2";
+
 int main(int argc, char **argv) {
   static unsigned char block[64 * DVDCSS_BLOCK_SIZE];
   char line[100];
@@ -43,8 +46,9 @@ int main(int argc, char **argv) {
     int got = 0;
     if (sscanf(line, "%d %d %d", &start, &sector, &count) != 3 || start < 0 || sector < start || count < 1) return 2;
     if (count > 64) count = 64;
+    /* One key covers the whole file. Asking for it at every seek (DVDCSS_SEEK_MPEG) makes the drive several times slower. */
     if (start != current) { dvdcss_seek(disc, start, DVDCSS_SEEK_KEY); current = start; }
-    if (dvdcss_seek(disc, sector, DVDCSS_SEEK_MPEG) == sector) got = dvdcss_read(disc, block, count, DVDCSS_READ_DECRYPT);
+    if (dvdcss_seek(disc, sector, DVDCSS_NOFLAGS) == sector) got = dvdcss_read(disc, block, count, DVDCSS_READ_DECRYPT);
     if (got < 0) got = 0;
     for (int i = 0; i < 4; i++) putchar(got >> (8 * i) & 255);
     fwrite(block, DVDCSS_BLOCK_SIZE, got, stdout);

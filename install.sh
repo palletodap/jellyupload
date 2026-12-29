@@ -73,6 +73,11 @@ main() {
   mv "$work/app" "$APP"
   chown -R root:root "$APP"
   rm -rf "$APP.old"
+  # Those who have added support for copy protected discs get the new edition of it too.
+  local reader=/usr/local/bin/jellyupload-dvdcss
+  if [ -x "$reader" ] && ! grep -aqF "$(grep -oE 'jellyupload-dvdcss edition [0-9]+' "$APP/dvdcss.sh")" "$reader"; then
+    bash "$APP/dvdcss.sh" </dev/null || note="${note:+$note. }Support for copy protected discs could not be updated, and works as before"
+  fi
 
   say '4/4 Automatic start'
   echo sg > /etc/modules-load.d/jellyupload.conf # MakeMKV talks to the drive through sg

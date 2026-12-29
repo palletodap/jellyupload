@@ -31,15 +31,23 @@ export async function unlock(path, { program = process.env.JELLYUPLOAD_DVDCSS ||
   };
   return {
     async read(start, sector, count) {
-      const parts = [];
-      for (let done = 0; done < count;) {
-        child.stdin.write(`${start} ${sector + done} ${Math.min(MOST, count - done)}\n`);
-        const got = (await take(4)).readUInt32LE(0);
-        if (!got) throw new Error('The protected part could not be read');
-        parts.push(await take(got * SECTOR));
-        done += got;
+      // Everything is asked for at once, so that the drive never waits for the next question.
+      const parts = new Map();
+      let left = [];
+      for (let done = 0; done < count; done += MOST) left.push([done, Math.min(MOST, count - done)]);
+      while (left.length) {
+        child.stdin.write(left.map(([at, size]) => `${start} ${sector + at} ${size}\n`).join(''));
+        const again = [];
+        let failed = false;
+        for (const [at, size] of left) { // all answers are taken, also after an error, so that the next question gets its own
+          const got = (await take(4)).readUInt32LE(0);
+          if (got) parts.set(at, await take(got * SECTOR)); else failed = true;
+          if (got < size) again.push([at + got, size - got]);
+        }
+        if (failed) throw new Error('The protected part could not be read');
+        left = again;
       }
-      return Buffer.concat(parts);
+      return Buffer.concat([...parts].sort(([a], [b]) => a - b).map(([, part]) => part));
     },
     close() { child.stdin.end(); },
   };

@@ -7,7 +7,8 @@ import { unlock } from './unlock.js';
 import { toRgb } from './menu.js';
 
 const SECTOR = 2048;
-const CHUNK = 64; // sectors at a time
+const CHUNK = 512; // sectors at a time
+const STEP = 64;
 const BLOCK = 16; // what a DVD stores together, so an error takes at least this much
 const MOST_LOST = 0.02; // more than this, and it is not a film any more
 const LOCKED = 'The title is copy protected. See "Copy protected discs" in the install guide';
@@ -143,14 +144,19 @@ export async function copyTitle(path, title, starts, dir, { signal, program, cac
         const count = Math.min(CHUNK, c.last - at + 1);
         const parts = [];
         try { parts.push(await source.read(at, count)); } catch {
-          // Somewhere in here is a scratch, or a trap. Keep what can be read.
-          for (let n = 0; n < count; n += BLOCK) {
-            signal?.throwIfAborted();
-            const size = Math.min(BLOCK, count - n);
-            try { parts.push(await source.read(at + n, size)); } catch { lost += size; }
+          // Somewhere in here is a scratch, or a trap. Keep what can be read, and take small steps only where it is.
+          for (let n = 0; n < count; n += STEP) {
+            const size = Math.min(STEP, count - n);
+            const piece = await source.read(at + n, size).catch(() => null);
+            if (piece) { parts.push(piece); continue; }
+            for (let k = 0; k < size; k += BLOCK) {
+              signal?.throwIfAborted();
+              const small = Math.min(BLOCK, size - k);
+              try { parts.push(await source.read(at + n + k, small)); } catch { lost += small; }
+            }
           }
           signal?.throwIfAborted();
-          if (lost > Math.max(CHUNK * 4, total * MOST_LOST)) throw new Error(source.keyed ? 'Too much of the title could not be read' : `The title could not be read. It may be copy protected. See "Copy protected discs" in the install guide`);
+          if (lost > Math.max(256, total * MOST_LOST)) throw new Error(source.keyed ? 'Too much of the title could not be read' : `The title could not be read. It may be copy protected. See "Copy protected discs" in the install guide`);
         }
         const kept = parts.flatMap((p) => join1.add(p));
         if (join1.locked) throw new Error(source.keyed ? 'The copy protection of the title could not be opened' : LOCKED);

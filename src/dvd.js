@@ -293,6 +293,14 @@ export class MakeMkv {
   }
 }
 
+// The first edition of jellyupload-dvdcss kept a file for every small piece it read. There should be one for each video file on a disc.
+async function tidyKeys(dir) {
+  for (const name of await fs.readdir(dir)) {
+    const disc = join(dir, name);
+    if ((await fs.readdir(disc).catch(() => [])).length > 500) await fs.rm(disc, { recursive: true, force: true });
+  }
+}
+
 // Finds the drives and keeps one Drive for each.
 export class Drives {
   constructor({ pollMs = 3000, ...options }) {
@@ -302,6 +310,7 @@ export class Drives {
     // What is known about each drive, also those that are not connected now.
     this.memoryFile = join(options.dataDir, 'drives.json');
     this.memories = readJson(this.memoryFile, {});
+    tidyKeys(join(options.dataDir, 'dvdcss')).catch(() => {});
     this.timer = setInterval(() => this.poll(), pollMs);
     this.timer.unref();
     options.queue.onRemove = (item) => { for (const d of this.all.values()) d.removed(item); };
