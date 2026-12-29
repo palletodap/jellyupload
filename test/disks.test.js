@@ -3,12 +3,17 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Disks, usable } from '../src/disks.js';
+import { Disks, ownModel, usable } from '../src/disks.js';
 import { Settings } from '../src/settings.js';
 import { Queue } from '../src/queue.js';
 
 const part = (name, uuid, fstype, more = {}) => ({ name, uuid, fstype, label: null, size: 1e12, type: 'part', mountpoints: [null], ro: false, ...more });
 const disk = (name, model, children, more = {}) => ({ name, uuid: null, fstype: null, label: null, size: 1e12, model, type: 'disk', mountpoints: [null], ro: false, tran: 'usb', children, ...more });
+
+test('the disk Debian runs from', () => {
+  assert.equal(ownModel([disk('sdb', 'Other', [part('sdb1', 'x', 'ntfs')]), disk('sda', 'THNSNJ256G8NY_256GB', [part('sda1', 'y', 'ext4', { mountpoints: ['/'] })])]), 'THNSNJ256G8NY 256GB');
+  assert.equal(ownModel([]), null);
+});
 
 test('which disks can be chosen', () => {
   const found = usable([

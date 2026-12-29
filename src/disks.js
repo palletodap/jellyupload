@@ -10,23 +10,26 @@ const problem = (d) => (!d.fstype ? 'Not formatted yet'
   : d.fstype === 'vfat' ? 'FAT32 cannot hold files over 4 GB'
     : !GOOD.includes(d.fstype) ? `JellyUpload cannot use this format (${d.fstype})` : d.ro ? 'The disk is write protected' : null);
 
+const model = (disk) => (disk.model ?? '').replace(/_/g, ' ').trim() || null;
+const parts = (disk) => [disk, ...(disk.children ?? []).flatMap(parts)];
+// The model of the disk that Debian runs from, so that it can be told from the others.
+export const ownModel = (devices) => { const own = devices.find((d) => d.type === 'disk' && parts(d).some((p) => p.mountpoints?.includes('/'))); return own ? model(own) : null; };
+
 // The disks to choose from in the output of lsblk. A disk the system itself uses is left out with all its parts.
 export function usable(devices, base) {
   const found = [];
   for (const disk of devices) {
     if (disk.type !== 'disk' || !disk.size || /^(zram|loop|ram|fd|mmcblk\d+boot)/.test(disk.name)) continue;
-    const all = [];
-    const walk = (d) => { all.push(d); d.children?.forEach(walk); };
-    walk(disk);
+    const all = parts(disk);
     if (all.some((d) => d.mountpoints?.some((m) => m && !m.startsWith(`${base}/`)))) continue;
     // The biggest part that works is the one people think of. The others are for starting the computer.
     const [part] = all.filter((d) => (d === disk ? !disk.children?.length || disk.fstype : d.type === 'part')).sort((a, b) => Boolean(problem(a)) - Boolean(problem(b)) || b.size - a.size);
     if (!part || disk.size < 4e9 || (!problem(part) && part.size < 4e9)) continue;
     const id = part.uuid && isId(part.uuid) ? part.uuid : null;
-    const name = part.label || (disk.model ?? '').replace(/_/g, ' ').trim() || 'Disk';
+    const name = part.label || model(disk) || 'Disk';
     // Only for a disk that cannot be used otherwise, and that is not a piece of something bigger.
     const format = Boolean(problem(part)) && !all.some((d) => d.ro || !['disk', 'part'].includes(d.type) || /_member$|^crypto_|^swap$/.test(d.fstype ?? '')) && /^(sd[a-z]{1,3}|nvme\d+n\d+|mmcblk\d+)$/.test(disk.name);
-    found.push({ id, disk: disk.name, format, device: part.name, name, size: Number((format ? disk : part).size), usb: disk.tran === 'usb', problem: problem(part) ?? (id ? null : 'The disk has no ID') });
+    found.push({ id, disk: disk.name, format, device: part.name, name, size: Number((format ? disk : part).size), usb: disk.tran === 'usb', model: model(disk), type: part.fstype, problem: problem(part) ?? (id ? null : 'The disk has no ID') });
   }
   return found;
 }
@@ -57,6 +60,7 @@ export class Disks {
       return { ...d, connected, resting: this.resting.has(d.id), free: s ? s.bavail * s.bsize : null };
     }));
   }
+  async own() { return ownModel(await this.lsblk().catch(() => [])); }
   // Asks for it and waits for the answer.
   request(what, id, print = '') {
     const work = (this.asking ?? Promise.resolve()).then(async () => {

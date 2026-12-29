@@ -997,6 +997,8 @@ function diskPicker() {
     const signature = JSON.stringify([chosen, own.files, Math.round(own.free / 1e8), disks.map((d) => ({ ...d, free: Math.round(d.free / 1e8) })), working]);
     if (signature === drawn) return;
     drawn = signature;
+    const types = { ntfs: 'NTFS', exfat: 'exFAT', vfat: 'FAT32' };
+    const about = (d) => [d.usb ? 'USB' : 'Built-in', d.model !== d.name && d.model, types[d.type] ?? d.type];
     const files = (n) => n > 0 && `${n} file${n === 1 ? '' : 's'} here`;
     const row = (id, title, text, { tone = 'soft', off, release, format } = {}) => h('div', { className: 'drive' }, h('label', { className: 'pick' },
       h('input', { type: 'radio', name: 'disk-choice', value: id, checked: chosen === id, disabled: off || working !== null, onchange: () => run(`Connecting ${title} ...`, `disks/${id || 'own'}/use`, `New files are kept on ${id ? title : "this machine's own disk"}`) }),
@@ -1005,9 +1007,9 @@ function diskPicker() {
     release && h('button', { type: 'button', disabled: working !== null, onclick: () => run(`Disconnecting ${title} ...`, `disks/${id}/release`, `You can unplug ${title} now`) }, 'Disconnect'),
     format && h('button', { type: 'button', className: 'danger', disabled: working !== null, onclick: () => ask(format, title) }, 'Format'));
     box.replaceChildren(...[
-      row('', "This machine's own disk", [`${bytes(own.free)} free of ${bytes(own.size)}`, files(own.files)]),
-      ...disks.map((d) => row(d.id ?? d.device, d.name, d.problem ? [bytes(d.size), d.problem] : d.connected ? [`${bytes(d.free ?? 0)} free of ${bytes(d.size)}`, files(d.files)]
-        : [bytes(d.size), d.usb && 'USB', d.resting ? 'Can be unplugged' : 'Ready to use'], { tone: d.problem ? 'warn' : 'soft', off: Boolean(d.problem), release: d.connected, format: d.format && d.disk })),
+      row('', "This machine's own disk", [`${bytes(own.free)} free of ${bytes(own.size)}`, 'Debian runs from this one', own.model, files(own.files)]),
+      ...disks.map((d) => row(d.id ?? d.device, d.name, d.problem ? [bytes(d.size), ...about(d), d.problem] : d.connected ? [`${bytes(d.free ?? 0)} free of ${bytes(d.size)}`, ...about(d), files(d.files)]
+        : [bytes(d.size), ...about(d), d.resting ? 'Can be unplugged' : 'Ready to use'], { tone: d.problem ? 'warn' : 'soft', off: Boolean(d.problem), release: d.connected, format: d.format && d.disk })),
       chosen && !disks.some((d) => d.id === chosen) && row(chosen, name, ['Not connected. Nothing is ripped until it is back, or you choose another'], { tone: 'warn' }),
       working && h('p', { className: 'drive soft', role: 'status' }, working),
     ].filter(Boolean));

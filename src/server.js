@@ -196,7 +196,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         const files = (d) => [...queue.items.values()].filter((i) => (i.disk ?? '') === d && (i.local || !['pending', 'failed'].includes(i.rip) && i.status !== 'done')).length;
         const list = (await disks.list()).map((d) => ({ ...d, files: files(d.id) }));
         const { disk: chosen, diskName: name } = settings.values;
-        return { chosen, name, own: { free: own.bavail * own.bsize, size: own.blocks * own.bsize, files: files('') }, disks: list };
+        return { chosen, name, own: { free: own.bavail * own.bsize, size: own.blocks * own.bsize, files: files(''), model: await disks.own() }, disks: list };
       }
       case 'POST disks/:id/use': return queue.useDisk(id === 'own' ? '' : id);
       case 'POST disks/:id/look': return disks.look(id);

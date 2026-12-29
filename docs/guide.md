@@ -95,7 +95,7 @@ For the days when you just want to feed the drives and look through it all later
 Rips are kept on the JellyUpload machine until they are uploaded. If its own disk is small, plug in another one, such as a USB SSD, even if it is only for a while.
 
 1. Plug it in, and go to **Settings, Storage**.
-2. Choose the disk. From then on, new rips and files go in a folder called `JellyUpload` on it. Nothing else on the disk is touched.
+2. Choose the disk. Model, format and USB or built-in are shown, so you can tell two of the same size apart. From then on, new rips and files go in a folder called `JellyUpload` on it. Nothing else on the disk is touched.
 3. Press **Disconnect** before you unplug it.
 
 - **The format** should be exFAT, NTFS (Windows) or ext4 (Linux). FAT32 does not work, as it cannot hold files over 4 GB.
