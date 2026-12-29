@@ -41,8 +41,9 @@ export async function withDisc(path, work) {
 const bcd = (n) => (n >> 4) * 10 + (n & 15);
 // Returns Map(title number → [{ seconds, cells: [{ set, first, last }] }]). Cells are in playing order, and sectors count from the
 // start of the title set. Most titles have one part, but "Play all" can have one for each episode, in the order they are on the disc.
+// `places` tells where on the disc the video of each title set starts, and the size of the disc, in sectors.
 export async function readLayout(path) {
-  return withDisc(path, async ({ open }) => {
+  return withDisc(path, async ({ read, open, files }) => {
     const main = await open('VIDEO_TS.IFO');
     const titles = main.subarray(main.readUInt32BE(0xc4) * SECTOR);
     const sets = new Map();
@@ -66,6 +67,12 @@ export async function readLayout(path) {
         };
       }));
     }
+    const starts = new Map();
+    for (const set of sets.keys()) {
+      const video = files.get(`VTS_${String(set).padStart(2, '0')}_1.VOB`);
+      if (video) starts.set(set, video.sector);
+    }
+    layout.places = { size: (await read(16, SECTOR)).readUInt32LE(80), starts };
     return layout;
   });
 }

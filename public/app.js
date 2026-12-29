@@ -314,11 +314,14 @@ function menuTimeline(video) {
   show();
   return h('div', { className: 'timeline' }, button, line);
 }
+const timeLeft = (seconds) => `${seconds < 60 ? 'less than a minute' : `about ${seconds < 5400 ? minutes(seconds) : `${Math.floor(seconds / 3600)} h ${Math.round(seconds % 3600 / 60)} min`}`} left`;
 const atSpeed = (speed, left) => {
   if (!speed) return speed === 0 ? '0 MB/s' : '';
-  const seconds = left / speed;
-  return `${bytes(speed)}/s, ${seconds < 60 ? 'less than a minute' : `about ${seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`}`} left`;
+  return `${bytes(speed)}/s, ${timeLeft(left / speed)}`;
 };
+// For the whole disc, with the time on the clock when the drive needs the next one.
+const discLeft = (seconds) => (seconds === null || seconds === undefined || seconds > 86400 ? null
+  : `${timeLeft(seconds)}${seconds < 60 ? '' : `, done at ${new Date(Date.now() + seconds * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`}`);
 // The title in the drive. The one before it may still be having its tracks sorted.
 const nowRipping = (items) => { const at = items.findIndex((i) => i.rip === 'ripping' && i.phase !== 'tracks'); return at < 0 ? items.findIndex((i) => i.rip === 'ripping') : at; };
 const percentOf = (item) => {
@@ -604,7 +607,7 @@ function summary(group, items) {
   if (!all.some((i) => ['waiting', 'ripping'].includes(i.rip))) return { text: [`${count(all.filter((i) => i.rip === 'done').length, 'title')} ripped`, uploaded, !group.auto && 'waiting for you to press Upload'].filter(Boolean).join(' · '), warnings, part: null };
   const size = all.reduce((sum, i) => sum + i.size, 0);
   const part = size ? all.reduce((sum, i) => sum + i.size * (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped : 0), 0) / size : 0;
-  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, all[at - 1] && !all[at - 1].phase && atSpeed(driveOf(group)?.speed, size * (1 - part)), uploaded].filter(Boolean).join(' · '), warnings, part };
+  return { text: [at ? `Ripping ${at} of ${all.length}` : 'Waiting for the drive', `${Math.floor(part * 100)}% of the disc`, all[at - 1] && !all[at - 1].phase && driveOf(group)?.speed > 0 && `${bytes(driveOf(group).speed)}/s`, at > 0 && discLeft(driveOf(group)?.left), uploaded].filter(Boolean).join(' · '), warnings, part };
 }
 function foldedCard(group, items) {
   const m = group.match;
@@ -742,14 +745,14 @@ function lastText(last) {
 }
 function renderDrives() {
   for (const [id, p] of drivePanels) if (!state.drives.some((d) => d.id === id)) { p.el.remove(); drivePanels.delete(id); }
-  for (const { id, name, status, label, group, error, ok, open, last, note } of state.drives) {
+  for (const { id, name, status, label, group, error, ok, open, last, note, left } of state.drives) {
     if (!drivePanels.has(id)) { drivePanels.set(id, drivePanel(id)); $('sources').append(drivePanels.get(id).el); }
     const p = drivePanels.get(id);
     const titles = state.items.filter((i) => i.group === group && i.rip);
     const at = nowRipping(titles) + 1;
     const text = {
       empty: lastText(last) ?? 'Insert a disc', scanning: `Reading ${label || 'the disc'} ...`, ready: note ?? `${label || 'The disc'} is ready to rip`,
-      ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at} of ${titles.length}` : ''}`, finished: lastText(last) ?? (ok ? 'Done. Insert the next disc' : 'Some titles were not ripped'), error,
+      ripping: `Ripping ${label || 'the disc'}${at && titles.length > 1 ? `, ${at} of ${titles.length}` : ''}${discLeft(left) ? ` · ${discLeft(left)}` : ''}`, finished: lastText(last) ?? (ok ? 'Done. Insert the next disc' : 'Some titles were not ripped'), error,
     }[status] ?? '';
     p.name.textContent = name;
     if (p.text.textContent !== text) p.text.textContent = text;

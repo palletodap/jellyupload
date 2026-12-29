@@ -10,6 +10,7 @@ import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, loo
 import { gunzipSync } from 'node:zlib';
 import { cellsOf, readLayout } from '../src/ifo.js';
 import { whyWait, signature } from '../src/auto.js';
+import { Eta, piecesOf, workOf } from '../src/eta.js';
 import { mockTmdb } from './mock-tmdb.js';
 
 test('disc labels', () => {
@@ -666,4 +667,44 @@ test('full auto', async (t) => {
   assert.equal(await feed('HOME_ALONE_2_LOST_IN_NEW_YORK'), true);
   assert.equal([...app.queue.groups.values()].filter((g) => g.type === 'movie' && g.auto === false).length, 1);
   assert.deepEqual(await fs.readdir(film), []);
+});
+
+test('the time left for a disc', () => {
+  // One second at a time through a disc with two layers, in a drive that starts at 4.5 MB/s, with a break between titles.
+  const size = 3900000;
+  const titles = Array.from({ length: 6 }, (_, index) => ({ index, bytes: 650000 * 2048 }));
+  const pieces = titles.map((t) => piecesOf(t, titles, null));
+  const start = 4.5e6 / 2048 / 24;
+  const total = workOf(pieces.flat(), size) / start;
+  const eta = new Eta(size);
+  let now = 0;
+  let read = 0; // seconds of reading
+  const speeds = [];
+  pieces.forEach((p, n) => {
+    eta.begin(p);
+    const all = workOf(p, size);
+    let part = 0;
+    while (part < 1) {
+      let [low, high] = [part, 1];
+      for (let i = 0; i < 40; i++) { const mid = (low + high) / 2; if (workOf(p, size, mid) - workOf(p, size, part) < start) low = mid; else high = mid; }
+      speeds.push((high - part) * 650000 * 2048 / 1e6);
+      part = high > 0.999999 ? 1 : high;
+      now += 1000; read++;
+      eta.add(part, now);
+      const left = eta.left(pieces.slice(n + 1), now);
+      if (read <= 10) assert.equal(left, null);
+      else if (part < 1) assert.ok(Math.abs(left - (total - read)) < 12, `${left} is not ${total - read}`);
+    }
+    assert.ok(all > 0);
+    now += 60000;
+  });
+  // Slow, fast and slow again, as real drives are.
+  assert.ok(speeds[0] < 4.7 && Math.max(...speeds) > 9 && speeds.at(-2) < 4.8, `${speeds[0]} ${Math.max(...speeds)} ${speeds.at(-2)}`);
+  // When nothing comes through, the time left grows.
+  const stuck = new Eta(size);
+  stuck.begin(pieces[0]);
+  for (let s = 0; s <= 20; s++) stuck.add(s / 1000, s * 1000);
+  assert.ok(stuck.left([], 60000) > stuck.left([], 20000) * 2);
+  // Where a title is, from the layout of the disc.
+  assert.deepEqual(piecesOf({ index: 1, bytes: 1, cells: [{ set: 2, first: 0, last: 9 }, { set: 2, first: 20, last: 29 }] }, titles, { starts: new Map([[2, 1000]]) }), [[1000, 1010], [1020, 1030]]);
 });

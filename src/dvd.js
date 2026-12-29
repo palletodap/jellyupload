@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { cellsOf, jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { Speed } from './speed.js';
+import { Eta, piecesOf } from './eta.js';
 import { discPrint, lengthFits, mayUpload, whyWait } from './auto.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
@@ -326,7 +327,7 @@ export class Drives {
   }
   get ripping() { return [...this.all.values()].some((d) => d.state.status === 'ripping'); }
   get working() { return [...this.all.values()].some((d) => ['scanning', 'ripping'].includes(d.state.status) || d.readingMenu || d.starting); }
-  state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, speed: d.speed?.value() ?? null, last: d.last ?? null, ...d.state })); }
+  state() { return [...this.all.values()].filter((d) => d.state.status !== 'none').map((d) => ({ id: d.id, name: d.name, speed: d.speed?.value() ?? null, last: d.last ?? null, left: d.left(), ...d.state })); }
   async list() {
     return Promise.all((await findDrives(this.options.hardware)).map(async (d) => {
       const used = this.all.get(d.device);
@@ -449,8 +450,10 @@ class Drive {
   async readDisc(signal, stopped, onOutput) {
     const { name, titles } = await this.makemkv.titles(this.source, { ...this.options, onOutput }).catch((e) => { stopped(); throw e; });
     onOutput();
+    this.places = null;
     try {
       const layout = await unless(signal, readLayout(this.device));
+      this.places = layout.places;
       for (const t of titles) t.cells = cellsOf(t, layout);
       console.log(`Disc ${this.label || name}: ${titles.map((t) => `${t.index + 1}=${(t.cells ?? []).map((c) => `${c.set}:${c.first}-${c.last}`).join(',')}`).join(' ')}`);
     } catch (e) { console.log(`The disc layout could not be read: ${e.message}`); }
@@ -547,6 +550,8 @@ class Drive {
     const others = (before?.missing ?? []).filter((m) => !items.some((i) => i.title === m.title));
     const about = (more) => ({ print: this.print, label: this.label, title: group.match?.title ?? null, match: group.certain ? group.match : null, group: group.id, drive: this.name, total, ...more });
     this.queue.discs.put(about({ state: 'ripping', missing: [...others, ...items.map(plan)] }));
+    this.plan = items;
+    this.eta = new Eta(this.places?.size || this.titles.reduce((sum, t) => sum + t.bytes, 0) / 2048);
     const guard = group.self ? this.guard() : null;
     await this.ripAll(items);
     if (group.self && !this.closed) {
@@ -651,7 +656,8 @@ class Drive {
   }
   async ripAll(items, alone = false) {
     for (let left; (left = items.filter((i) => i.rip === 'waiting')).length && !this.closed;) {
-      if (alone || !this.together(left)) await this.ripOne(left[0]);
+      this.oneGo = !alone && this.together(left);
+      if (!this.oneGo) await this.ripOne(left[0]);
       else alone = !(await this.ripTogether(left));
     }
     await this.sorted;
@@ -667,7 +673,20 @@ class Drive {
     }
     return false;
   }
+  // Seconds until everything chosen has been read, or null when it cannot be told yet.
+  left() {
+    if (this.state.status !== 'ripping' || !this.eta) return null;
+    const waiting = this.plan.filter((i) => i.rip === 'waiting').map((i) => i.title);
+    const at = this.current?.title ?? -1;
+    // In one go, also those in between are read.
+    const last = Math.max(...waiting);
+    const next = this.titles.filter((t) => waiting.includes(t.index) || (this.oneGo && t.index > at && t.index < last));
+    const pieces = (t) => piecesOf(t, this.titles, this.places);
+    return this.eta.left(next.map(pieces));
+  }
   begin(item) {
+    const title = item && this.titles.find((t) => t.index === item.title);
+    if (title) this.eta?.begin(piecesOf(title, this.titles, this.places)); else this.eta?.end();
     this.current = item;
     this.speed = null;
     if (item) Object.assign(item, { rip: 'ripping', phase: null });
@@ -676,6 +695,7 @@ class Drive {
     item.ripped = Math.min(1, Math.max(0, part));
     this.speed ??= new Speed(item.ripped * item.size);
     this.speed.add(item.ripped * item.size);
+    this.eta?.add(item.ripped);
   }
   fail(item, message) { if (!['removed', 'failed'].includes(item.rip)) Object.assign(item, { rip: 'failed', phase: null, error: message }); }
   async ripOne(item) {
