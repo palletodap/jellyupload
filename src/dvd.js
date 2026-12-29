@@ -8,6 +8,7 @@ import { cellsOf, jumps, readLayout, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
 import { Speed } from './speed.js';
 import { Eta, piecesOf } from './eta.js';
+import { readJson, writeJson } from './settings.js';
 import { discPrint, lengthFits, mayUpload, whyWait } from './auto.js';
 import { applyTracks, language, languageList } from './tracks.js';
 
@@ -295,6 +296,9 @@ export class Drives {
     this.options = { motor: spin, trayState, ...options };
     this.all = new Map();
     this.makemkv = new MakeMkv(options);
+    // What is known about each drive, also those that are not connected now.
+    this.memoryFile = join(options.dataDir, 'drives.json');
+    this.memories = readJson(this.memoryFile, {});
     this.timer = setInterval(() => this.poll(), pollMs);
     this.timer.unref();
     options.queue.onRemove = (item) => { for (const d of this.all.values()) d.removed(item); };
@@ -320,9 +324,13 @@ export class Drives {
       this.all.delete(device);
       d.leave();
     }
-    for (const { device, name } of found) {
+    for (const { id, device, name } of found) {
       if (!this.all.has(device)) this.all.set(device, new Drive({ ...this.options, device }));
-      this.all.get(device).name = name;
+      const d = this.all.get(device);
+      d.name = name;
+      if (d.busy) continue;
+      d.memory = this.memories[id ?? device] ??= {};
+      d.remember = () => writeJson(this.memoryFile, this.memories);
     }
   }
   get ripping() { return [...this.all.values()].some((d) => d.state.status === 'ripping'); }
@@ -551,7 +559,7 @@ class Drive {
     const about = (more) => ({ print: this.print, label: this.label, title: group.match?.title ?? null, match: group.certain ? group.match : null, group: group.id, drive: this.name, total, ...more });
     this.queue.discs.put(about({ state: 'ripping', missing: [...others, ...items.map(plan)] }));
     this.plan = items;
-    this.eta = new Eta(this.places?.size || this.titles.reduce((sum, t) => sum + t.bytes, 0) / 2048, this.gaps ??= {});
+    this.eta = new Eta(this.places?.size || this.titles.reduce((sum, t) => sum + t.bytes, 0) / 2048, this.memory ??= {});
     const guard = group.self ? this.guard() : null;
     await this.ripAll(items);
     if (group.self && !this.closed) {
@@ -561,6 +569,8 @@ class Drive {
       if (failed.length) await this.ripAll(items, true);
     }
     clearInterval(guard);
+    this.eta.remember();
+    this.remember?.();
     if (this.closed) return; // the disc is taken up again after the restart
     await this.settle(items, group);
     const bad = items.filter((i) => i.rip === 'failed' || (i.rip === 'done' && i.readError));

@@ -743,6 +743,30 @@ test('the time left for a disc', () => {
   });
   assert.ok(Math.abs(gaps.single.time - 41000) < 1500, String(gaps.single.time));
   for (let i = 1; i < seen.length; i++) if (seen[i][0] > 1) assert.ok(seen[i][1] - seen[i - 1][1] <= 2, `${seen[i - 1]} became ${seen[i]}`);
+  // A drive that is held back and reads at the same speed everywhere. The first disc teaches it, and the next is right at once.
+  const memory = {};
+  const wholeDisc = (whole) => {
+    const flat = new Eta(size, whole);
+    let ms = 0;
+    const off = [];
+    pieces.forEach((p, n) => {
+      flat.begin(p, ms);
+      for (let s = 0; s <= 400; s++) {
+        flat.add(s / 400, ms += 1000);
+        const left = flat.left(pieces.slice(n + 1), ms);
+        if (left !== null) off.push(Math.abs(left - ((5 - n) * 402 + 400 - s)) / 2400);
+      }
+      flat.end(ms);
+      ms += 1000;
+    });
+    assert.ok(flat.remember());
+    return { off: Math.max(...off), all: off.length };
+  };
+  const one = wholeDisc(memory);
+  const two = wholeDisc(JSON.parse(JSON.stringify(memory)));
+  assert.ok(one.off > 0.1 && two.off < 0.03 && two.all > one.all, JSON.stringify([one, two]));
+  // Other discs, and those with one layer, get a time at once too.
+  assert.ok(new Eta(2e6, memory).left([[[0, 1e6]]]) > 0);
   // Where a title is, from the layout of the disc.
   assert.deepEqual(piecesOf({ index: 1, bytes: 1, cells: [{ set: 2, first: 0, last: 9 }, { set: 2, first: 20, last: 29 }] }, titles, { starts: new Map([[2, 1000]]) }), [[1000, 1010], [1020, 1030]]);
 });
