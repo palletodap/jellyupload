@@ -34,10 +34,10 @@ for (const el of document.querySelectorAll('[data-icon]')) el.append(icon(el.dat
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const bytes = (n) => (n >= 1e12 ? `${(n / 1e12).toFixed(2)} TB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`);
 
-async function api(method, path, body, raw) {
+async function api(method, path, body, raw, signal) {
   const res = await fetch(`/api/${path}`, {
     method, headers: { 'x-jellyupload': '1', ...(body && !raw && { 'content-type': 'application/json' }) },
-    body: raw ? body : body && JSON.stringify(body),
+    body: raw ? body : body && JSON.stringify(body), signal,
   });
   const data = await res.json().catch(() => ({ error: `The server responded with ${res.status}` }));
   if (res.ok) return data;
@@ -921,22 +921,38 @@ function render() {
   $('scan').textContent = state.scan ? (state.scan.ok ? 'Jellyfin has been asked to scan the library.' : `Jellyfin scan failed: ${state.scan.error}`) : '';
 }
 let offline = false;
+let failing = null; // since when nothing has come through
 let build = null; // the version of this page
+let asked = 0;
+let shown = 0;
+let asking = 0;
+const PATIENCE = 8000; // a phone often loses a request or two, for example when it wakes up
 async function poll() {
-  if (view !== 'queue') return;
+  if (view !== 'queue') { failing = null; if (offline) { offline = false; notice(); } return; }
+  const turn = ++asked;
+  asking++;
   try {
-    state = await api('GET', 'state');
+    const fresh = await api('GET', 'state', null, false, AbortSignal.timeout(10000));
+    failing = null;
     if (offline) { offline = false; notice(); }
-    build ??= state.build;
-    // JellyUpload has been updated. On a home screen there is no button for loading the page again.
-    if (state.build !== build && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select')) { location.reload(); return; }
-    render();
+    if (turn < shown) return; // a newer answer came first
+    shown = turn;
+    state = fresh;
   } catch (e) {
-    if (!e.status) { offline = true; notice(state?.power.off ? OFF : 'No connection to JellyUpload. Retrying ...', { sticky: true }); }
-  }
+    if (e.status || document.hidden) return;
+    failing ??= Date.now();
+    if (!state?.power.off && Date.now() - failing < PATIENCE) return;
+    offline = true;
+    notice(state?.power.off ? OFF : 'No connection to JellyUpload. Retrying ...', { sticky: true });
+    return;
+  } finally { asking--; }
+  build ??= state.build;
+  // JellyUpload has been updated. On a home screen there is no button for loading the page again.
+  if (state.build !== build && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select')) { location.reload(); return; }
+  render();
 }
-setInterval(poll, 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); // a phone stops the clock meanwhile
+setInterval(() => { if (!asking) poll(); }, 1000);
+document.addEventListener('visibilitychange', () => { failing = null; if (!document.hidden) poll(); }); // a phone stops the clock meanwhile
 
 // --- Settings ---
 const LANGUAGES = ['da', 'en', 'sv', 'no', 'fi', 'is', 'de', 'fr', 'es', 'it', 'nl', 'pt', 'pl', 'cs', 'hu', 'el', 'tr', 'ru', 'ar', 'ja', 'ko', 'zh'];

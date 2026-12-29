@@ -175,3 +175,4 @@ html{caret-color:transparent}input,textarea,select{caret-color:auto}
 .kept{list-style:none;margin:0;padding:0;max-height:50vh;overflow:auto}.kept li{padding:10px 0;border-bottom:1px solid var(--line)}.kept li:last-child{border:0}.kept strong{overflow-wrap:anywhere;min-width:0}.kept .ends{flex-wrap:nowrap}
 @media(max-width:720px){.drive:has(.pick){flex-wrap:wrap}.drive .pick{flex:1 0 100%}.drive>button{flex:1}}
 @media(max-width:720px){.go button{flex:1 1 auto}}
+.buttons:not(:has(>:not([hidden]))){display:none}
