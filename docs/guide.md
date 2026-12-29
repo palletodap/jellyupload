@@ -105,7 +105,7 @@ Rips are kept on the JellyUpload machine until they are uploaded. If its own dis
 
 ## Uploads
 
-**Transfers** shows the speed and the time left. A network cable all the way gives up to about 110 MB/s, and an old 100 Mbit cable or switch about 11 MB/s.
+**Transfers** shows the speed and the time left. A network cable all the way gives up to about 110 MB/s, and an old 100 Mbit cable or switch about 11 MB/s. Only the four latest finished uploads are shown; press **Show all** to see the rest.
 
 - A file only appears in your library when it is complete. Until then it is in a `.jellyupload` folder next to your movies and shows.
 - If the connection drops, the upload continues where it left off.

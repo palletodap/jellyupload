@@ -841,6 +841,8 @@ function renderAgain() {
 }
 
 let lastTransfers = '';
+let allDone = false; // whether every finished upload is shown, or only the latest
+const LATEST = 4;
 const OFF = 'The machine has been turned off. Press its power button to use it again.';
 function renderPower({ off, left }) {
   const show = !off && left !== null;
@@ -866,11 +868,16 @@ function render() {
 
   const order = { sending: 0, conflict: 1, queued: 2, done: 3 };
   const moving = state.items.filter((i) => i.status !== 'review').sort((a, b) => order[a.status] - order[b.status] || (b.finished ?? 0) - (a.finished ?? 0));
-  const signature = JSON.stringify([moving, state.drawing, state.speed]);
+  const signature = JSON.stringify([moving, state.drawing, state.speed, allDone]);
   if (signature !== lastTransfers) {
     const focused = document.activeElement.dataset;
     const { act: action, id } = focused ?? {};
-    $('transfers').replaceChildren(...moving.map(transferRow));
+    const done = moving.filter((i) => i.status === 'done');
+    const hide = done.length > LATEST;
+    const shown = hide && !allDone ? moving.slice(0, moving.length - done.length + LATEST) : moving;
+    $('transfers').replaceChildren(...shown.map(transferRow), ...(hide ? [h('li', { className: 'more' },
+      h('button', { type: 'button', className: 'link', 'data-act': 'all-done', 'data-id': 'all', 'aria-expanded': String(allDone), onclick: () => { allDone = !allDone; render(); } },
+        icon(allDone ? 'up' : 'down'), allDone ? `Show only the latest ${LATEST}` : `Show all ${done.length} finished`))] : []));
     if (action) $('transfers').querySelector(`[data-act="${action}"][data-id="${id}"]`)?.focus();
     lastTransfers = signature;
   }
