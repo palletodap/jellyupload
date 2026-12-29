@@ -350,9 +350,10 @@ async function openMenu(groupId) {
     const group = state.groups.find((g) => g.id === groupId);
     const item = itemOf(title);
     if (item?.extra && item.status === 'review' && (item.rip !== 'pending' || item.selected)) return extraName(item, `menu-title-${title}`);
-    if (!item || group?.type !== 'tv') return h('span', { className: 'soft' }, item ? '' : 'Not in the list');
-    if (item.status !== 'review') return h('span', { className: 'soft' }, item.dest ? base(item.dest) : '');
+    if (!item) return h('span', { className: 'soft' }, state.items.some((i) => i.group === groupId && i.rip && i.rip !== 'pending') || !group ? 'Not ripped, as it was not chosen' : 'Removed from the list');
     if (item.rip === 'pending' && !item.selected) return h('span', { className: 'soft' }, 'Not chosen for ripping');
+    if (group?.type !== 'tv') return h('span', { className: 'soft' }, item.rip === 'pending' ? 'Chosen for ripping' : item.status !== 'review' ? 'Under Transfers' : item.rip === 'done' ? 'Ripped' : item.rip === 'failed' ? 'Could not be ripped' : 'Being ripped');
+    if (item.status !== 'review') return h('span', { className: 'soft' }, item.dest ? base(item.dest) : '');
     const episodes = episodesOf(group, item.season);
     const change = (e) => act(() => api('PATCH', `items/${item.id}`, { episode: e.target.value, episodeEnd: e.target.value }));
     const id = `menu-title-${title}`;
@@ -360,6 +361,14 @@ async function openMenu(groupId) {
     const select = h('select', { id, 'aria-label': `Episode for title ${title + 1}`, onchange: change }, h('option', { value: '' }, 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}`)));
     select.value = item.episode ?? '';
     return select;
+  };
+  // How long a title is, and a box to choose it with while nothing has been ripped yet.
+  const titleRow = (t, again) => {
+    const known = state.groups.find((g) => g.id === groupId)?.titles?.find((x) => x.index === t);
+    const item = itemOf(t);
+    const pending = item?.rip === 'pending';
+    const box = pending && h('input', { type: 'checkbox', id: `menu-pick-${t}`, checked: item.selected, onchange: async (e) => { await act(() => api('PATCH', `items/${item.id}`, { selected: e.target.checked })); again(); } });
+    return h('li', {}, h(pending ? 'label' : 'span', { className: 'which', ...(pending && { htmlFor: `menu-pick-${t}` }) }, box, h('span', {}, `Title ${t + 1}`, known && h('span', { className: 'soft small' }, known.seconds < 90 ? `${known.seconds} s` : minutes(known.seconds)))), episodeField(t));
   };
   let marks = true;
   const draw = (n) => {
@@ -389,7 +398,7 @@ async function openMenu(groupId) {
         h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: marks, onchange: (e) => { marks = e.target.checked; picture.classList.toggle('plain', !marks); } }), 'Show titles')),
       !screen && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`,
         menu.protected && !menu.tried && [' ', h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-disc-menus', target: '_blank', rel: 'noreferrer' }, 'How to show it')]),
-      here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => h('li', {}, h('span', {}, `Title ${t + 1}`), episodeField(t)))),
+      here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => titleRow(t, () => draw(n)))),
     ].filter(Boolean));
   };
   // Start with the menu that says most about the titles.

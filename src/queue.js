@@ -260,7 +260,9 @@ export class Queue {
   // `again` is what is known about a disc that was not finished: only what is missing is suggested, with the numbers it had.
   addDisc({ title, season, disc, label, type, titles, print = null, again = null }) {
     const old = again && this.groups.get(again.group);
+    const all = titles.map(({ index, seconds, bytes }) => ({ index, seconds, bytes })); // also those that are not ripped
     if (old) {
+      old.titles = all;
       for (const i of this.itemsOf(old)) if (i.rip === 'failed' && again.missing.some((m) => m.title === i.title)) this.items.delete(i.id);
       this.addTitles(old, titles.filter((t) => again.missing.some((m) => m.title === t.index)), titles, label);
       this.restore(old, again);
@@ -268,7 +270,7 @@ export class Queue {
       this.identify(old, !old.match);
       return old;
     }
-    const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc, print } };
+    const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc, print }, titles: all };
     this.groups.set(group.id, group);
     this.addTitles(group, titles, titles, label);
     this.chooseTitles(group);
