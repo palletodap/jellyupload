@@ -321,7 +321,8 @@ const atSpeed = (speed, left) => {
 };
 // For the whole disc: how long, and the time on the clock when the drive needs the next one.
 const discLeft = (seconds) => {
-  if (seconds === null || seconds === undefined || seconds > 86400) return null;
+  if (seconds === null || seconds === undefined) return { left: 'Calculating time left', done: '' };
+  if (seconds > 86400) return { left: 'The disc is hard to read', done: '' };
   const left = timeLeft(seconds);
   return { left: left[0].toUpperCase() + left.slice(1), done: seconds < 60 ? '' : `Done at ${new Date(Date.now() + seconds * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` };
 };
@@ -611,9 +612,10 @@ function summary(group, items) {
   const size = all.reduce((sum, i) => sum + i.size, 0);
   const part = size ? all.reduce((sum, i) => sum + i.size * (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped : 0), 0) / size : 0;
   const drive = driveOf(group);
-  const left = at > 0 ? discLeft(drive?.left) : null;
-  return { warnings, part, time: left?.left ?? (at ? `${Math.floor(part * 100)}%` : ''), done: left?.done ?? '',
-    text: [!at ? 'Waiting for the drive' : all.length > 1 ? `Title ${at} of ${all.length}` : 'Ripping', at > 0 && !all[at - 1].phase && drive?.speed > 0 && `${bytes(drive.speed)}/s`, uploaded, state.drives.length > 1 && drive?.name].filter(Boolean).join(' · ') };
+  const busy = drive?.status === 'ripping'; // also between two titles
+  const left = busy ? discLeft(drive.left) : null;
+  return { warnings, part, time: left?.left ?? '', done: left?.done ?? '',
+    text: [`${Math.floor(part * 100)}%`, !at ? (busy ? 'Finding the next title' : 'Waiting for the drive') : all.length > 1 ? `Title ${at} of ${all.length}` : 'Ripping', at > 0 && !all[at - 1].phase && drive?.speed > 0 && `${bytes(drive.speed)}/s`, uploaded, state.drives.length > 1 && drive?.name].filter(Boolean).join(' · ') };
 }
 function foldedCard(group, items) {
   const m = group.match;

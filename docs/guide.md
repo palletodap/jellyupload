@@ -65,7 +65,7 @@ Before each rip you can also untick what you do not want from that disc, such as
 Connect two or three cheap USB drives, and each rips on its own while you change the disc in another.
 
 - Each drive has its own box. Press **Eject** to see which is which.
-- Fold a disc to see just the time left, a bar for the whole disc, how much is uploaded, and whether it needs you. With more than one disc, it folds by itself when you press **Rip**.
+- Fold a disc to see just the time left, a bar and percentage for the whole disc, how much is uploaded, and whether it needs you. With more than one disc, it folds by itself when you press **Rip**.
 - Connect the drives directly to the machine, or through a hub with its own power supply.
 - Expect up to 9 GB of disk space for each disc until it has been uploaded.
 - To use only one of them, pick it under **Settings, DVD**.

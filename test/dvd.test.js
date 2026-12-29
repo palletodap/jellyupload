@@ -705,6 +705,17 @@ test('the time left for a disc', () => {
   stuck.begin(pieces[0]);
   for (let s = 0; s <= 20; s++) stuck.add(s / 1000, s * 1000);
   assert.ok(stuck.left([], 60000) > stuck.left([], 20000) * 2);
+  // It never disappears once it is known: not between titles, while the next one starts, or when the drive stands still.
+  const steady = new Eta(size);
+  steady.begin(pieces[0]);
+  for (let s = 0; s <= 20; s++) steady.add(s / 200, s * 1000);
+  const known = steady.left([pieces[1]], 20000);
+  steady.end();
+  assert.ok(steady.left([pieces[1]], 25000) > 0);
+  steady.begin(pieces[1]);
+  for (let s = 0; s <= 40; s++) { steady.add(0, 30000 + s * 1000); assert.ok(Math.abs(steady.left([], 30000 + s * 1000) - known) < known); }
+  for (let s = 0; s <= 20; s++) steady.add(s / 200, 71000 + s * 1000);
+  for (let s = 0; s <= 200; s++) { steady.add(0.1, 92000 + s * 1000); assert.ok(steady.left([], 92000 + s * 1000) > 0); }
   // Where a title is, from the layout of the disc.
   assert.deepEqual(piecesOf({ index: 1, bytes: 1, cells: [{ set: 2, first: 0, last: 9 }, { set: 2, first: 20, last: 29 }] }, titles, { starts: new Map([[2, 1000]]) }), [[1000, 1010], [1020, 1030]]);
 });

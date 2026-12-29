@@ -38,20 +38,27 @@ const ENOUGH = 10000;
 export class Eta {
   constructor(size) { this.size = size; this.rate = null; }
   // The next title. The time between titles does not count.
-  begin(pieces) { this.pieces = pieces; this.part = 0; this.marks = []; }
+  begin(pieces) { this.pieces = pieces; this.part = 0; this.marks = []; this.moved = false; }
   add(part, now = performance.now()) {
     if (!this.pieces) return;
     this.part = part;
-    if (this.marks.length && now - this.marks.at(-1)[0] < 500) return;
-    this.marks.push([now, workOf(this.pieces, this.size, part)]);
+    const work = workOf(this.pieces, this.size, part);
+    // Finding the start of a title is not reading.
+    if (!this.moved) { this.moved = this.marks.length > 0 && work > this.marks[0][1]; if (!this.moved) { this.marks = [[now, work]]; return; } }
+    if (now - this.marks.at(-1)[0] < 500) return;
+    this.marks.push([now, work]);
     while (this.marks.length > 2 && now - this.marks[1][0] >= WINDOW) this.marks.shift();
   }
   end() { this.pieces = null; }
-  // Seconds for the rest of this title and `others`, or null until enough has been read.
+  // Seconds for the rest of this title and `others`, or null until enough has been read. Once known, it stays known: while a
+  // new title starts or the drive stands still, the last measured rate is used.
   left(others, now = performance.now()) {
     const first = this.marks?.[0];
-    if (this.pieces && first && now - first[0] >= ENOUGH) this.rate = (workOf(this.pieces, this.size, this.part) - first[1]) / (now - first[0]) * 1000;
-    if (!this.rate || this.rate < 0) return null;
+    if (this.pieces && this.moved && now - first[0] >= ENOUGH) {
+      const rate = (workOf(this.pieces, this.size, this.part) - first[1]) / (now - first[0]) * 1000;
+      if (rate > 0) this.rate = rate;
+    }
+    if (!this.rate) return null;
     const work = (this.pieces ? workOf(this.pieces, this.size) - workOf(this.pieces, this.size, this.part) : 0) + others.reduce((sum, p) => sum + workOf(p, this.size), 0);
     return Math.round(work / this.rate);
   }
