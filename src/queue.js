@@ -258,13 +258,13 @@ export class Queue {
 
   // --- DVD ---
   // `again` is what is known about a disc that was not finished: only what is missing is suggested, with the numbers it had.
-  addDisc({ title, season, disc, label, type, titles, print = null, again = null }) {
+  addDisc({ title, season, disc, label, type, titles, extra = [], print = null, again = null }) {
     const old = again && this.groups.get(again.group);
-    const all = titles.map(({ index, seconds, bytes }) => ({ index, seconds, bytes })); // also those that are not ripped
+    const all = [...titles, ...extra].map(({ index, label, seconds, bytes }) => ({ index, label, seconds, bytes })); // also those that are not ripped
     if (old) {
       old.titles = all;
       for (const i of this.itemsOf(old)) if (i.rip === 'failed' && again.missing.some((m) => m.title === i.title)) this.items.delete(i.id);
-      this.addTitles(old, titles.filter((t) => again.missing.some((m) => m.title === t.index)), titles, label);
+      this.addTitles(old, [...titles, ...extra].filter((t) => again.missing.some((m) => m.title === t.index)), titles, label);
       this.restore(old, again);
       Object.assign(old, { auto: false, waits: null, onlyMissing: true });
       this.identify(old, !old.match);
@@ -272,7 +272,7 @@ export class Queue {
     }
     const group = { id: randomUUID(), key: `dvd|${randomUUID()}`, type, title, year: null, match: null, candidates: [], certain: false, auto: type === 'movie', disc: { label, season, number: disc, print }, titles: all };
     this.groups.set(group.id, group);
-    this.addTitles(group, titles, titles, label);
+    this.addTitles(group, [...titles, ...extra], titles, label);
     this.chooseTitles(group);
     if (again?.missing.length) {
       this.restore(group, again);
@@ -293,7 +293,7 @@ export class Queue {
     for (const t of titles) {
       const id = randomUUID().replaceAll('-', '').slice(0, 24);
       this.items.set(id, {
-        id, group: group.id, rel: `${label}, title ${t.index + 1}`, name: 'title.mkv', kind: 'video', title: t.index, cells: t.cells, copyOf: copies.get(t.index) ?? null, seconds: t.seconds,
+        id, group: group.id, rel: `${label}, title ${t.label ?? t.index + 1}`, label: t.label, hidden: t.hidden, name: 'title.mkv', kind: 'video', title: t.index, cells: t.cells, copyOf: copies.get(t.index) ?? null, seconds: t.seconds,
         size: t.bytes, received: 0, sent: 0, status: 'review', rip: 'pending', ripped: 0, number: t.number, selected: false, resolution: null,
         discTracks: t.tracks, season: null, episode: null, episodeEnd: null, added: Date.now(), attempts: 0, nextTry: 0,
       });
@@ -301,7 +301,7 @@ export class Queue {
   }
   chooseTitles(group) {
     const items = this.itemsOf(group).filter((i) => i.rip === 'pending');
-    const picked = pickTitles(items.map((i) => ({ index: i.title, seconds: i.seconds, cells: i.cells })), group.type);
+    const picked = pickTitles(items.filter((i) => !i.hidden).map((i) => ({ index: i.title, seconds: i.seconds, cells: i.cells })), group.type);
     for (const i of items) Object.assign(i, { selected: picked.includes(i.title), extra: null, season: null });
     this.numberEpisodes(group, group.disc.season ?? 1, group.disc.number > 1 ? null : 1);
   }

@@ -9,6 +9,9 @@ import { drawSelected } from './subpicture.js';
 
 const SECTOR = 2048;
 const MAX_MENUS = 40;
+// "Play the movie" often shows an advert first. A button is said to play the film when it comes right after a clip.
+const CLIP = 300;
+const FILM = 1800;
 const MAX_VIDEO = (40 << 20) / SECTOR; // about a minute
 const setName = (n) => (n ? `VTS_${String(n).padStart(2, '0')}_0` : 'VIDEO_TS');
 
@@ -242,10 +245,12 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
       };
 
       let how = start.jump ? follow(start.jump, start.cell) : start;
+      let clip = null; // an advert or a logo that was passed. It is the answer when no film follows
+      const answer = (found) => (clip && !(found?.title && found.seconds >= FILM) ? clip : clip ? { ...found, after: clip.title } : found);
       for (let steps = 0; how && steps < 200; steps++) {
         signal?.throwIfAborted();
         const c = get();
-        if (!c) return null;
+        if (!c) return answer(null);
         if (how.from === 'pre') {
           const jump = run(c.pre);
           how = jump ? follow(jump, 1) : { from: 'cell', n: 1 };
@@ -256,10 +261,14 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
           const cell = c.cells[how.n - 1];
           if (place.kind === 'title') {
             // A very short title is often only a stop on the way to the real one.
-            if (c.seconds >= 60) return { title: { set: place.set, inSet: place.title, chain: place.chain, sector: cell.first } };
+            if (c.seconds >= 60) {
+              const found = { title: { set: place.set, inSet: place.title, chain: place.chain, sector: cell.first }, seconds: c.seconds };
+              if (c.seconds >= CLIP) return answer(found);
+              clip ??= found;
+            }
           } else {
             const found = await buttonsIn(place.set, cell);
-            if (found) return { menu: { place: { ...place }, cell: how.n, ...found, palette: c.palette, streams: c.streams } };
+            if (found) return answer({ menu: { place: { ...place }, cell: how.n, ...found, palette: c.palette, streams: c.streams } });
           }
           how = { from: 'after', n: how.n };
           continue;
@@ -273,7 +282,7 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
         const jump = run(c.post);
         how = jump ? follow(jump, c.cells.length) : c.next ? go({ ...place, chain: c.next }) : null;
       }
-      return null;
+      return answer(null);
     };
 
     // What is shown while nobody presses anything: the rest of the cell and the next ones with the same buttons.
@@ -328,18 +337,19 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
           own.system[8] = (i + 1) << 10;
           const jump = execute(b.command, own)?.jump;
           const target = jump ? await player({ ...m.place }, own, { jump, cell: m.cell }) : null;
-          if (target?.title) b.title = target.title;
+          if (target?.title) { b.title = target.title; b.after = target.after ?? null; }
           else if (target?.menu) b.menu = add(target.menu, own);
         }
       }
     }
 
     const numbers = new Map(tables.titles.map((t) => [`${t.set}/${t.inSet}`, t.number]));
+    const numberOf = (t) => numbers.get(`${t.set}/${t.inSet}`) ?? null;
     return Promise.all(menus.map(async (m) => {
       const { height } = tables.sets.get(m.place.set);
       const result = { buttons: m.buttons.map((b) => ({
         x: b.x[0] / 720, y: b.y[0] / height, width: (b.x[1] - b.x[0]) / 720, height: (b.y[1] - b.y[0]) / height,
-        title: b.title ? { set: b.title.set, sector: b.title.sector, number: numbers.get(`${b.title.set}/${b.title.inSet}`) ?? null } : null, menu: b.menu >= 0 ? b.menu : null,
+        title: b.title ? { set: b.title.set, sector: b.title.sector, number: numberOf(b.title), ...(b.after && { after: numberOf(b.after) }) } : null, menu: b.menu >= 0 ? b.menu : null,
       })), palette: m.palette, video: null, protected: false };
       return [m, result];
     })).then(async (list) => {
@@ -392,7 +402,7 @@ export async function readMenus(path, { languages = ['en'], signal, limit = 6000
 const lengthOf = (path) => new Promise((resolve) => {
   execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path], (e, out) => resolve(Number(out) || 0));
 });
-const toRgb = ([y, cr, cb]) => {
+export const toRgb = ([y, cr, cb]) => {
   const l = 1.164 * (y - 16);
   return [l + 1.596 * (cr - 128), l - 0.813 * (cr - 128) - 0.391 * (cb - 128), l + 2.018 * (cb - 128)].map((v) => Math.max(0, Math.min(255, Math.round(v))));
 };

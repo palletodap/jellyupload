@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { createApp } from '../src/server.js';
-import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, looksLikeSeries, readLabel } from '../src/dvd.js';
+import { MakeMkv, findCopies, findDrives, parseLabel, parseLine, pickTitles, looksLikeSeries, readLabel, titleOf } from '../src/dvd.js';
 import { gunzipSync } from 'node:zlib';
-import { cellsOf, hidden, readLayout, report } from '../src/ifo.js';
+import { cellsOf, hidden, nameTitles, readLayout, report } from '../src/ifo.js';
+import { copyTitle, Joiner, needsKey } from '../src/copy.js';
 import { whyWait, signature } from '../src/auto.js';
 import { Eta, piecesOf, workOf } from '../src/eta.js';
 import { mockTmdb } from './mock-tmdb.js';
@@ -787,15 +789,101 @@ test('the time left for a disc', () => {
 });
 
 test('a movie that MakeMKV leaves out', () => {
-  const part = (seconds, set, first, last) => [{ seconds, cells: [{ set, first, last }] }];
-  const layout = new Map([[1, part(5460, 1, 0, 1e6)], [2, part(5460, 1, 0, 1e6)], [3, part(120, 2, 0, 9000)], [20, part(5400, 3, 0, 9e5)]]);
-  Object.assign(layout, { files: [{ name: 'VTS_03_1.VOB', sector: 5, size: 1000 }, { name: 'VTS_03_0.BUP', sector: 5, size: 1000 }], places: { size: 3e6 } });
+  const part = (seconds, set, first, last) => [{ seconds, cells: [{ set, first, last }], chapters: [1], mixed: [false], streams: { audio: [{ id: 0x80, lang: 'da', channels: 6, forced: false, commentary: false }], subs: [] } }];
+  const layout = new Map([[1, part(5460, 1, 0, 1e6)], [2, part(5460, 1, 0, 1e6)], [3, part(120, 2, 0, 9000)], [17, part(5203, 6, 0, 86719)], [18, part(5400, 3, 0, 2e6)], [20, part(5400, 3, 0, 9e5)]]);
+  Object.assign(layout, { files: [{ name: 'VTS_03_1.VOB', sector: 5, size: 1000 }, { name: 'VTS_03_0.BUP', sector: 5, size: 1000 }], places: { size: 3e6, starts: new Map([[1, 0], [2, 0], [3, 0], [6, 0]]), ends: new Map([[1, 1e6 + 1], [2, 9001], [3, 9e5 + 1], [6, 86720]]) } });
   const titles = [{ index: 0, number: 1, seconds: 5460, bytes: 4e9, cells: layout.get(1)[0].cells }];
-  // Title 2 is title 1 once more, and title 3 is short.
-  assert.deepEqual(hidden(layout, titles), [{ number: 20, seconds: 5400 }]);
-  const text = report({ label: 'FAR_TIL_FIRE', drive: 'Lite-On', said: ['Title #20 was skipped'], titles, layout });
-  assert.match(text, /20: 5400 s, set 3, 1 cells: 0-900000 \(not listed by MakeMKV\)/);
+  // Title 2 is title 1 once more, title 3 is short, 17 has too little video for its length, and 18 goes on after the end of the disc.
+  const extra = hidden(layout, titles);
+  assert.deepEqual(extra.map(({ index, number, seconds, tracks }) => [index, number, seconds, tracks.audio]), [[1020, 20, 5400, [{ lang: 'da', channels: 6, forced: false, commentary: false }]]]);
+  // The button that plays it is found by its number.
+  assert.deepEqual(titleOf({ number: 20, set: 3, sector: 0 }, titles, extra), { title: 1020, inside: false });
+  const text = report({ label: 'FAR_TIL_FIRE', drive: 'Lite-On', said: ['Title #20 was skipped'], titles, layout, extra });
+  assert.match(text, /20: 5400 s, set 3, 1 cells: 0-900000 \(not listed by MakeMKV, read by JellyUpload\)/);
+  assert.match(text, /17: .*\(not listed by MakeMKV\)/);
   assert.match(text, /Title #20 was skipped/);
   assert.match(text, /VTS_03_1/);
   assert.match(report({ label: 'X', drive: 'Y', said: [], titles, layout: null, error: 'broken' }), /could not be read: broken/);
+});
+
+test('titles have the numbers of the disc', () => {
+  const names = (titles) => { nameTitles(titles); return titles.map((t) => t.label); };
+  assert.deepEqual(names([{ index: 0, number: 3 }, { index: 1, number: 7 }]), ['3', '7']);
+  assert.deepEqual(names([{ index: 0, number: 1, part: 0 }, { index: 1, number: 1, part: 1 }]), ['1', '1/1']);
+  // Not when they are unknown or say the same.
+  assert.deepEqual(names([{ index: 0 }, { index: 1, number: 7 }]), ['1', '2']);
+  assert.deepEqual(names([{ index: 0, number: 4 }, { index: 1, number: 4 }]), ['1', '2']);
+});
+
+// Made with dvdauthor: a title of two parts, 3 and 2 seconds, each with a clock that starts from the beginning, two sounds and a subtitle.
+const twoParts = async (root) => {
+  const image = join(root, 'parts.iso');
+  await fs.writeFile(image, gunzipSync(await fs.readFile(new URL('parts.iso.gz', import.meta.url))));
+  const layout = await readLayout(image);
+  const [part] = layout.get(1);
+  const cells = part.cells.map((c, i) => ({ ...c, ...(part.chapters.includes(i + 1) && { chapter: true }) }));
+  return { image, layout, title: { index: 1001, number: 1, label: '1', seconds: 5, bytes: 1e6, cells, streams: part.streams, tracks: { audio: [], subs: [] }, hidden: true } };
+};
+const noMkvmerge = spawnSync('mkvmerge', ['--version']).error ? 'mkvmerge is not installed' : false;
+
+test('joining the parts of a title', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-join-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const { image, layout, title } = await twoParts(root);
+  assert.deepEqual(title.streams.audio.map((a) => [a.id, a.lang]), [[0x80, 'da'], [0x81, 'en']]);
+  assert.deepEqual(title.streams.subs.map((s) => [s.id, s.lang]), [[0x20, 'sv']]);
+  const disc = await fs.readFile(image);
+  const joiner = new Joiner([0xe0, 0x80, 0x20]);
+  const begun = joiner.now;
+  for (const c of title.cells) {
+    const start = layout.places.starts.get(c.set);
+    const kept = joiner.add(Buffer.from(disc.subarray((start + c.first) * 2048, (start + c.last + 1) * 2048)));
+    assert.ok(kept.length);
+    assert.ok(kept.every((p) => p[0x11] === 0xe0 || (p[0x11] === 0xbd && p[0x17 + p[0x16]] === 0x80))); // the English sound is left out
+  }
+  assert.ok(Math.abs((joiner.now - begun) / 90000 - 5) < 0.1);
+  // The subtitle after one second, in both parts.
+  const [first, second] = joiner.subs.get(0x20).times.map((s) => (s.time - begun) / 90000);
+  assert.ok(Math.abs(first - 1) < 0.1 && Math.abs(second - 4) < 0.1, `${first} ${second}`);
+});
+
+test('reading a title without MakeMKV', { skip: noMkvmerge }, async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-copy-'));
+  const { image, layout, title } = await twoParts(root);
+  const app = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
+  const { settings, queue, drives } = app;
+  t.after(async () => { await drives.close(); await queue.close(); await fs.rm(root, { recursive: true, force: true }); });
+  const seen = [];
+  const program = join(root, 'none');
+  const file = await copyTitle(image, title, layout.places.starts, join(root, 'out'), { program, onProgress: (p) => seen.push(p) });
+  assert.equal(seen.at(-1), 1);
+  assert.deepEqual(await fs.readdir(join(root, 'out')), ['title.mkv']);
+  const info = JSON.parse(spawnSync('mkvmerge', ['-J', file]).stdout);
+  assert.deepEqual(info.tracks.map((x) => [x.type, x.properties.language]), [['video', 'und'], ['audio', 'dan'], ['audio', 'eng'], ['subtitles', 'swe']]);
+  assert.ok(Math.abs(info.container.properties.duration / 1e9 - 5) < 0.2);
+
+  // Copy protected, and nothing to open it with.
+  const locked = await fs.readFile(image);
+  for (let at = 0; at < locked.length; at += 2048) if (locked.readUInt32BE(at) === 0x1ba && locked[at + 0x11] === 0xe0) locked[at + 0x14] |= 0x30;
+  await fs.writeFile(join(root, 'locked.iso'), locked);
+  await assert.rejects(copyTitle(join(root, 'locked.iso'), title, layout.places.starts, join(root, 'out2'), { program }), /copy protected/);
+  assert.deepEqual([await needsKey(image, title, layout.places.starts, { program }), await needsKey(join(root, 'locked.iso'), title, layout.places.starts, { program })], [false, true]);
+
+  // The whole way through a drive, next to titles from MakeMKV.
+  settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', path: root }], dvdDrive: image, trickplay: 'off' }));
+  queue.applySettings();
+  const until = async (check) => { for (let i = 0; i < 500; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`Timed out: ${JSON.stringify(queue.state().items)}`); };
+  await drives.poll();
+  const drive = [...drives.all.values()][0];
+  await until(() => drive.state.status === 'ready');
+  await drive.reading;
+  const group = queue.groups.get(drive.group);
+  drive.extra = [title];
+  queue.addTitles(group, [title], drive.titles, 'PARTS');
+  const items = [...queue.items.values()];
+  for (const i of items) i.selected = [0, 1001].includes(i.title);
+  await drive.start(group.id, { auto: false });
+  await until(() => drive.state.status === 'finished');
+  const mine = [...queue.items.values()].map((i) => [i.title, i.rip, i.error ?? null]).sort();
+  assert.deepEqual(mine, [[0, 'done', null], [1001, 'done', null]]);
 });

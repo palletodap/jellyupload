@@ -4,8 +4,9 @@ import { constants, promises as fs } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { cellsOf, hidden, jumps, readLayout, report, shared } from './ifo.js';
+import { cellsOf, hidden, jumps, nameTitles, readLayout, report, shared } from './ifo.js';
 import { drawMenu, readMenus } from './menu.js';
+import { copyTitle, needsKey } from './copy.js';
 import { Speed } from './speed.js';
 import { Eta, piecesOf } from './eta.js';
 import { readJson, writeJson } from './settings.js';
@@ -129,7 +130,9 @@ export function findCopies(titles) {
 }
 
 // Which title in the list a menu button plays: { title: index, inside: true when it starts in the middle }.
-export function titleOf({ number, set, sector }, titles) {
+export function titleOf({ number, set, sector }, titles, extra = []) {
+  const own = extra.find((t) => t.number === number);
+  if (own) return { title: own.index, inside: own.cells[0].set !== set || own.cells[0].first !== sector };
   const copies = findCopies(titles);
   const starts = (t) => t.cells?.[0]?.set === set && t.cells[0].first === sector;
   const named = titles.find((t) => t.number === number);
@@ -375,7 +378,7 @@ export class Drives {
 
 class Drive {
   constructor({ dataDir, settings, queue, command, hardware, motor, trayState, patience = 300000, watchMs = 3000, stall = { ms: 600000, bytes: 100e6, open: 900000 }, device }) {
-    Object.assign(this, { settings, queue, hardware, motor, trayState, patience, watchMs, stall, device, id: basename(device), resting: false, mark: null, group: null, titles: [], sorting: new Map(), sorted: Promise.resolve() });
+    Object.assign(this, { settings, queue, hardware, motor, trayState, patience, watchMs, stall, device, id: basename(device), resting: false, mark: null, group: null, titles: [], extra: [], sorting: new Map(), sorted: Promise.resolve() });
     this.makemkv = new MakeMkv({ dataDir: join(dataDir, 'drives', this.id), command }); // MakeMKV keeps files of its own, which two rips should not share
     this.state = { status: 'none' };
   }
@@ -470,6 +473,9 @@ class Drive {
     } catch (e) { layout = null; trouble = e.message; console.log(`The disc layout could not be read: ${e.message}`); }
     stopped();
     this.titles = titles;
+    this.extra = layout ? hidden(layout, titles) : [];
+    nameTitles(titles);
+    for (const t of this.extra) t.label = titles.every((x) => x.label !== String(t.number)) ? String(t.number) : `${t.number} on the disc`;
     this.print = discPrint(this.label, titles);
     this.queue.discs.drop((d) => !d.print && d.label && d.label === this.label); // it can be read now
     const known = this.queue.discs.find(this.print);
@@ -477,11 +483,11 @@ class Drive {
     this.wantsAll = false;
     const parsed = parseLabel(this.label || name);
     this.label ||= '';
-    const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles, print: this.print, again });
+    const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles, extra: this.extra, print: this.print, again });
     this.group = group.id;
-    group.hidden = layout ? hidden(layout, titles) : [];
-    if (group.hidden.length) console.log(`Not listed by MakeMKV: ${group.hidden.map((t) => `title ${t.number}, ${Math.round(t.seconds / 60)} min`).join('; ')}`);
-    group.details = report({ label: this.label || name, drive: this.name, said, titles, layout, error: trouble });
+    group.hidden = this.extra.map((t) => ({ index: t.index, number: t.number, label: t.label, seconds: t.seconds }));
+    if (this.extra.length) console.log(`Not listed by MakeMKV: ${this.extra.map((t) => `title ${t.number}, ${Math.round(t.seconds / 60)} min`).join('; ')}`);
+    group.details = report({ label: this.label || name, drive: this.name, said, titles, layout, error: trouble, extra: this.extra });
     this.reading = this.readMenu(group, titles);
     this.set('ready');
   }
@@ -503,18 +509,23 @@ class Drive {
       const menus = await readMenus(this.device, { languages: [...languageList(audioLangs), 'en'], signal: abort.signal, onMenu, cache: join(this.queue.dataDir, 'dvdcss') });
       const list = [];
       for (const [i, m] of menus.entries()) {
-        list.push({ picture: false, video: false, ...shown[i], protected: m.protected, tried: m.tried, buttons: m.buttons.map((b) => ({ ...b, other: Boolean(b.title), ...(b.title && titleOf(b.title, titles)), ...(!b.title && { title: null }) })) });
+        list.push({ picture: false, video: false, ...shown[i], protected: m.protected, tried: m.tried, buttons: m.buttons.map((b) => ({ ...b, other: Boolean(b.title), ...(b.title && { ...titleOf(b.title, titles, this.extra), number: b.title.number, after: b.title.after }), ...(!b.title && { title: null }) })) });
       }
       for (const b of list.flatMap((m) => m.buttons)) if (typeof b.title === 'object') b.title = null; // plays something that is not in the list
       await fs.writeFile(join(dir, 'menus.json'), JSON.stringify(list));
+      const played = new Set(list.flatMap((m) => m.buttons).filter((b) => b.title !== null && !b.inside).map((b) => b.title));
+      for (const t of group.hidden) t.played = played.has(t.index);
+      group.details += `\nMenus, and what the buttons play:\n${list.map((m, i) => `  ${i + 1}: ${m.buttons.map((b) => (b.number ? `title ${b.after ? `${b.after} and then ` : ''}${b.number}${b.inside ? ' (a scene)' : ''}` : b.menu !== null ? `menu ${b.menu + 1}` : 'unknown')).join(', ')}`).join('\n')}\n`;
       count = list.length;
       console.log(`Disc menus: ${list.map((m, i) => `${i + 1}${m.protected ? ` (protected${m.tried ? ', no key' : ''})` : list[i].video ? ' (video)' : ''}=${m.buttons.map((b) => (b.title !== null ? `t${b.title + 1}` : b.menu !== null ? `m${b.menu + 1}` : '?')).join(',')}`).join(' ')}`);
     } catch (e) { if (!abort.signal.aborted) console.log(`The disc menus could not be read: ${e.message}`); }
+    if (this.extra.length && !abort.signal.aborted) group.locked = await needsKey(this.device, this.extra[0], this.places.starts, this.keyOptions(abort.signal)).catch(() => false);
     this.readingMenu = false;
     group.menus = count;
     if (!this.queue.groups.has(group.id)) await fs.rm(dir, { recursive: true, force: true });
     this.queue.save();
   }
+  keyOptions(signal) { return { signal, cache: join(this.queue.dataDir, 'dvdcss') }; }
   async idle() {
     await (['scanning', 'ripping'].includes(this.state.status) ? null : this.busy); // a routine check is over quickly
     if (this.busy) throw Object.assign(new Error('The drive is busy. Try again in a moment'), { status: 409 });
@@ -562,7 +573,7 @@ class Drive {
     await this.reading;
     const group = this.queue.groups.get(items[0].group);
     const before = this.queue.discs.find(this.print);
-    const plan = (i) => ({ title: i.title, season: i.season, episode: i.episode, episodeEnd: i.episodeEnd, extra: i.extra, extraName: i.extraName });
+    const plan = (i) => ({ title: i.title, season: i.season, episode: i.episode, episodeEnd: i.episodeEnd, extra: i.extra, extraName: i.extraName, label: i.label });
     const total = before?.missing.length ? before.total : items.length;
     const others = (before?.missing ?? []).filter((m) => !items.some((i) => i.title === m.title));
     const about = (more) => ({ print: this.print, label: this.label, title: group.match?.title ?? null, match: group.certain ? group.match : null, group: group.id, drive: this.name, total, ...more });
@@ -675,9 +686,11 @@ class Drive {
   }
   async ripAll(items, alone = false) {
     for (let left; (left = items.filter((i) => i.rip === 'waiting')).length && !this.closed;) {
+      const own = left.filter((i) => this.extra.some((t) => t.index === i.title));
+      left = left.filter((i) => !own.includes(i));
       this.oneGo = !alone && this.together(left);
       this.eta.mode = this.oneGo ? 'oneGo' : 'single';
-      if (!this.oneGo) await this.ripOne(left[0]);
+      if (!this.oneGo) await this.ripOne(left[0] ?? own[0]);
       else alone = !(await this.ripTogether(left));
     }
     await this.sorted;
@@ -698,13 +711,13 @@ class Drive {
     if (this.state.status !== 'ripping' || !this.eta) return null;
     const waiting = this.plan.filter((i) => i.rip === 'waiting' || (i.rip === 'ripping' && i.phase === 'opening')).map((i) => i.title);
     // In one go, also those in between are read.
-    const last = Math.max(...waiting);
-    const next = this.titles.filter((t) => waiting.includes(t.index) || (this.oneGo && t.index > this.readAt && t.index < last));
+    const last = Math.max(...waiting.filter((n) => this.titles.some((t) => t.index === n)));
+    const next = [...this.titles, ...this.extra].filter((t) => waiting.includes(t.index) || (this.oneGo && t.index > this.readAt && t.index < last));
     const pieces = (t) => piecesOf(t, this.titles, this.places);
     return this.eta.left(next.map(pieces));
   }
   begin(item) {
-    const title = item && this.titles.find((t) => t.index === item.title);
+    const title = item && [...this.titles, ...this.extra].find((t) => t.index === item.title);
     if (title) this.eta?.begin(piecesOf(title, this.titles, this.places)); else this.eta?.end();
     this.current = item;
     this.speed = null;
@@ -722,8 +735,10 @@ class Drive {
     this.abort = new AbortController();
     const dir = join(this.queue.folderOf(item), `rip-${item.id}`);
     let from = null; // when saving began, without the time it takes to open the disc
+    const own = this.extra.find((t) => t.index === item.title);
+    const rip = own ? (options) => copyTitle(this.device, own, this.places.starts, dir, { ...options, ...this.keyOptions(this.abort.signal) }) : (options) => this.makemkv.rip(this.source, item.title, dir, options);
     try {
-      const file = await this.makemkv.rip(this.source, item.title, dir, {
+      const file = await rip({
         ...this.options,
         onProgress: (p) => { from ??= performance.now(); this.onProgress(item, p); },
         onPhase: (p) => { item.phase = p; this.speed = from = null; },
@@ -800,7 +815,7 @@ class Drive {
   // Sorting the tracks does not need the drive, so the next title can be ripped meanwhile.
   finish(item, file, from) {
     const seconds = (performance.now() - from) / 1000;
-    if (from && seconds > 1) console.log(`Ripped title ${item.title + 1} of ${this.label || 'the disc'} in ${this.name}: ${(item.size / 1e9).toFixed(1)} GB in ${Math.round(seconds / 60)} min, ${(item.size / 1e6 / seconds).toFixed(1)} MB/s${item.readError ? ', with read errors' : ''}`);
+    if (from && seconds > 1) console.log(`Ripped title ${item.label ?? item.title + 1} of ${this.label || 'the disc'} in ${this.name}: ${(item.size / 1e9).toFixed(1)} GB in ${Math.round(seconds / 60)} min, ${(item.size / 1e6 / seconds).toFixed(1)} MB/s${item.readError ? ', with read errors' : ''}`);
     Object.assign(item, { phase: 'tracks', ripped: 1 });
     const dir = dirname(file);
     const abort = new AbortController();

@@ -112,9 +112,14 @@ You only need this for troubleshooting. SSH lets you type commands on the upload
 
 When the line starts with something like `jelly@jellyupload:~$`, you are connected. Everything you type now happens on the upload machine.
 
-## Copy protected disc menus
+## Copy protected discs
 
-Optional. On many bought discs the picture of the menu is copy protected. JellyUpload then only shows where the buttons are and which title each one plays, which is often enough. To see the pictures too, [connect with SSH](#connect-with-ssh) and run this once:
+Optional. MakeMKV takes care of copy protected movies by itself, but two things need more:
+
+- **The picture of the disc menu.** Without it, JellyUpload only shows where the buttons are and which title each one plays, which is often enough.
+- **Titles that MakeMKV skips.** JellyUpload reads those by itself, and cannot open protected ones without help.
+
+If you need it, [connect with SSH](#connect-with-ssh) and run this once:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/dvdcss.sh | sudo bash
@@ -122,7 +127,7 @@ wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/dvdcss.s
 
 It adds libdvdcss from VideoLAN, the makers of VLC. Getting around copy protection is restricted in some countries, so check the rules where you live. Press **Read again** at the drive afterwards. It is kept when you update. To remove it, type `sudo rm /usr/local/bin/jellyupload-dvdcss`.
 
-Some discs may still not show the picture, for example when the region of the drive does not match the disc.
+Some discs may still not open, for example when the region of the drive does not match the disc.
 
 ## Later
 

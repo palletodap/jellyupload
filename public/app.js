@@ -353,8 +353,9 @@ async function openMenu(groupId) {
   const box = h('div', { className: 'menus' });
   openDialog('Disc menu', box);
   const itemOf = (title) => state.items.find((i) => i.group === groupId && i.title === title);
+  const named = (t) => state.groups.find((g) => g.id === groupId)?.titles?.find((x) => x.index === t)?.label ?? t + 1;
   const label = (b) => {
-    if (b.title !== null) return b.inside ? `Scene in title ${b.title + 1}` : `Title ${b.title + 1}`;
+    if (b.title !== null) return b.inside ? `Scene in title ${named(b.title)}` : `Title ${named(b.title)}`;
     if (b.menu !== null) return `Menu ${b.menu + 1}`;
     return b.other ? 'Skipped by MakeMKV' : 'Unknown';
   };
@@ -369,8 +370,8 @@ async function openMenu(groupId) {
     const episodes = episodesOf(group, item.season);
     const change = (e) => act(() => api('PATCH', `items/${item.id}`, { episode: e.target.value, episodeEnd: e.target.value }));
     const id = `menu-title-${title}`;
-    if (!episodes.length) return h('input', { id, inputMode: 'numeric', 'aria-label': `Episode for title ${title + 1}`, placeholder: 'Episode', value: item.episode ?? '', onchange: change });
-    const select = h('select', { id, 'aria-label': `Episode for title ${title + 1}`, onchange: change }, h('option', { value: '' }, 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}`)));
+    if (!episodes.length) return h('input', { id, inputMode: 'numeric', 'aria-label': `Episode for title ${named(title)}`, placeholder: 'Episode', value: item.episode ?? '', onchange: change });
+    const select = h('select', { id, 'aria-label': `Episode for title ${named(title)}`, onchange: change }, h('option', { value: '' }, 'Choose episode'), episodes.map((e) => h('option', { value: e.number }, `${e.number}. ${e.name}`)));
     select.value = item.episode ?? '';
     return select;
   };
@@ -380,7 +381,7 @@ async function openMenu(groupId) {
     const item = itemOf(t);
     const pending = item?.rip === 'pending';
     const box = pending && h('input', { type: 'checkbox', id: `menu-pick-${t}`, checked: item.selected, onchange: async (e) => { await act(() => api('PATCH', `items/${item.id}`, { selected: e.target.checked })); again(); } });
-    return h('li', {}, h(pending ? 'label' : 'span', { className: 'which', ...(pending && { htmlFor: `menu-pick-${t}` }) }, box, h('span', {}, `Title ${t + 1}`, known && h('span', { className: 'soft small' }, known.seconds < 90 ? `${known.seconds} s` : minutes(known.seconds)))), episodeField(t));
+    return h('li', {}, h(pending ? 'label' : 'span', { className: 'which', ...(pending && { htmlFor: `menu-pick-${t}` }) }, box, h('span', {}, `Title ${named(t)}`, known && h('span', { className: 'soft small' }, known.seconds < 90 ? `${known.seconds} s` : minutes(known.seconds)))), episodeField(t));
   };
   let marks = true;
   const draw = (n) => {
@@ -409,7 +410,7 @@ async function openMenu(groupId) {
       screen && h('div', { className: 'menu-tools' }, video && menuTimeline(video),
         h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: marks, onchange: (e) => { marks = e.target.checked; picture.classList.toggle('plain', !marks); } }), 'Show titles')),
       !screen && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`,
-        menu.protected && !menu.tried && [' ', h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-disc-menus', target: '_blank', rel: 'noreferrer' }, 'How to show it')]),
+        menu.protected && !menu.tried && [' ', h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'How to show it')]),
       here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => titleRow(t, () => draw(n)))),
     ].filter(Boolean));
   };
@@ -501,17 +502,18 @@ function fileRow(group, item, alone) {
     episode = headed(select, 'wide');
   }
   const isDouble = item.episodeEnd > item.episode;
-  const source = item.seconds ? `Title ${item.title + 1}, ${minutes(item.seconds)}, ${bytes(item.size)}` : `${base(item.rel)}, ${bytes(item.size)}`;
+  const source = item.seconds ? `Title ${item.label ?? item.title + 1}, ${minutes(item.seconds)}, ${bytes(item.size)}` : `${base(item.rel)}, ${bytes(item.size)}`;
   const status = item.phase === 'tracks' ? 'Sorting audio and subtitles' : item.phase === 'opening' ? 'Opening the disc' : { waiting: 'Waiting for the drive', ripping: 'Ripping', done: 'Ripped' }[item.rip];
   const tracks = item.tracks ?? item.discTracks;
   return h('li', { className: `file${on ? '' : ' off'}` },
-    pending && h('input', { type: 'checkbox', id: `pick-${item.id}`, 'aria-label': `Rip title ${item.title + 1}`, checked: item.selected, onchange: (e) => patch({ selected: e.target.checked }) }),
+    pending && h('input', { type: 'checkbox', id: `pick-${item.id}`, 'aria-label': `Rip title ${item.label ?? item.title + 1}`, checked: item.selected, onchange: (e) => patch({ selected: e.target.checked }) }),
     h('div', { className: 'grow' },
       h('p', { className: 'name', title: item.dest }, !on ? source : item.dest ? base(item.dest) : group.match ? 'Choose season and episode' : source),
       on && (item.dest || group.match) && h('p', { className: 'soft' }, status, item.rip === 'ripping' && h('span', { id: `rip-text-${item.id}` }, percentOf(item)), status && ' · ', source),
       item.there && h('p', { className: on ? 'warn' : 'soft' }, !on ? `Already on the server: ${item.there}` : item.dest && base(item.dest) === item.there ? 'Already on the server. You will be asked before it is replaced.' : `Already on the server as ${item.there}. Both files would be kept.`),
       item.readError && h('p', { className: 'warn' }, 'The drive had trouble reading the disc, which may be dirty or scratched. Watch the video before you upload it.'),
-      pending && item.copyOf && h('p', { className: 'soft' }, `${Math.round(item.copyOf.part * 100)}% repeats other titles, mostly title ${item.copyOf.title + 1}`),
+      pending && item.hidden && h('p', { className: 'soft' }, group.hidden?.find((t) => t.index === item.title)?.played ? 'Skipped by MakeMKV, but the disc menu plays it' : 'Skipped by MakeMKV'),
+      pending && item.copyOf && h('p', { className: 'soft' }, `${Math.round(item.copyOf.part * 100)}% repeats other titles, mostly title ${group.titles?.find((t) => t.index === item.copyOf.title)?.label ?? item.copyOf.title + 1}`),
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
       item.rip === 'failed' && h('p', { className: 'bad' }, `Rip failed: ${item.error}`),
       item.trackNote && h('p', { className: 'warn' }, item.trackNote),
@@ -670,7 +672,7 @@ function renderCard(group, force) {
     return placeCard(group, foldedCard(group, items), look);
   }
   if (old && !force && !old.el.classList.contains('folded')) {
-    for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; $(`rip-text-${i.id}`).textContent = percentOf(i); }
+    for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; const text = $(`rip-text-${i.id}`); if (text) text.textContent = percentOf(i); }
     if (old.signature === signature) return;
     const active = document.activeElement;
     if (old.el.contains(active) && active.matches('input:not([type=checkbox])') && active.value !== active.defaultValue) return; // do not disturb typing
@@ -692,8 +694,9 @@ function renderCard(group, force) {
           group.menus > 0 && h('button', { type: 'button', className: 'external', onclick: () => openMenu(group.id) }, 'Show disc menu')),
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
-        group.hidden?.length > 0 && h('div', { className: 'pill' }, `MakeMKV skipped ${group.hidden.map((t) => `title ${t.number} on the disc (${minutes(t.seconds)})`).join(' and ')}. Only titles in the list can be ripped. `,
-          h('button', { type: 'button', className: 'link inline', onclick: () => openDetails(group.id) }, 'Disc details')),
+        group.hidden?.length > 0 && items.some((i) => i.rip === 'pending' && i.hidden) && h('div', { className: 'pill' },
+          `MakeMKV skipped ${group.hidden.length === 1 ? 'a long title' : `${group.hidden.length} long titles`}. JellyUpload can read ${group.hidden.length === 1 ? 'it' : 'them'} by itself${group.locked ? ', but this disc is copy protected' : ': tick the one you want'}. `,
+          group.locked ? h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'What to do') : h('button', { type: 'button', className: 'link inline', onclick: () => openDetails(group.id) }, 'Disc details')),
         group.onlyMissing && items.some((i) => i.rip === 'pending') && h('p', { className: 'pill' }, 'Only what was missing last time is shown. Press Read again on the drive to see every title'),
         group.unchecked && h('p', { className: 'pill' }, 'The server could not be checked for titles it already has. Trying again'),
         group.existing && group.type === 'movie' && !items.some((i) => i.there) && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
@@ -870,7 +873,7 @@ function renderAgain() {
   $('again-section').querySelector('h2').textContent = bad.length ? `Try ${bad.length === 1 ? 'this disc' : `these ${bad.length} discs`} again` : 'Skipped discs';
   const row = (d) => {
     const skipped = d.state === 'skipped';
-    const which = d.missing.map((m) => (m.episode ? `S${String(m.season).padStart(2, '0')}E${String(m.episode).padStart(2, '0')}` : `title ${m.title + 1}`)).join(', ');
+    const which = d.missing.map((m) => (m.episode ? `S${String(m.season).padStart(2, '0')}E${String(m.episode).padStart(2, '0')}` : `title ${m.label ?? m.title + 1}`)).join(', ');
     const what = skipped ? `Skipped: ${d.reason.toLowerCase()}` : !d.missing.length ? 'The disc could not be read' : `${d.missing.length} of ${d.total} ${d.total === 1 ? 'title' : 'titles'} missing or damaged: ${which}`;
     const when = new Date(d.time).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     return h('li', { className: 'disc' }, h('span', { className: `big ${skipped ? 'green' : 'red'}`, icon: skipped ? 'check' : 'scratched' }),
