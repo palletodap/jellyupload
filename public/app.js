@@ -679,6 +679,7 @@ function renderCard(group, force) {
           group.menus > 0 && h('button', { type: 'button', className: 'external', onclick: () => openMenu(group.id) }, 'Show disc menu')),
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
+        group.onlyMissing && items.some((i) => i.rip === 'pending') && h('p', { className: 'pill' }, 'Only what was missing last time is shown. Press Read again on the drive to see every title'),
         group.unchecked && h('p', { className: 'pill' }, 'The server could not be checked for titles it already has. Trying again'),
         group.existing && group.type === 'movie' && !items.some((i) => i.there) && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
         !state.ready ? h('p', { className: 'pill' }, 'Set up the connection and libraries under Settings first')

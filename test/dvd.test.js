@@ -631,6 +631,21 @@ test('full auto', async (t) => {
   assert.deepEqual(discs(), [['THE_BEAR_S2_D3', 'partial', [1]]]);
   assert.match(app.queue.discs.state()[0].reason, /stuck/);
 
+  // Without full auto only the missing title is shown, until the user asks to see all. There may be another movie on the disc.
+  app.settings.update(app.settings.merge({ autoRip: 'off' }));
+  assert.equal(await feed('THE_BEAR_S2_D3', 20), false);
+  const pending = () => [...app.queue.items.values()].filter((i) => i.rip === 'pending').map((i) => i.title);
+  assert.deepEqual(pending(), [1]);
+  assert.ok(app.queue.groups.get(drive().group).onlyMissing);
+  await drive().rescan(true);
+  for (let i = 0; i < 100 && pending().length !== 4; i++) { await app.drives.poll(); await new Promise((r) => setTimeout(r, 5)); }
+  assert.deepEqual(pending(), [0, 1, 2, 3]);
+  assert.ok(!app.queue.groups.get(drive().group).onlyMissing);
+  app.settings.update(app.settings.merge({ autoRip: 'on' }));
+  await fs.writeFile(device, '');
+  await app.drives.poll();
+  assert.deepEqual(pending(), []);
+
   // A disc that cannot be read at all comes out after two tries. A key that has expired is not the fault of the disc.
   process.env.FAKE_SCAN = 'bad';
   assert.equal(await feed('SCRATCHED'), true);

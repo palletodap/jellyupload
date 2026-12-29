@@ -266,7 +266,7 @@ export class Queue {
       for (const i of this.itemsOf(old)) if (i.rip === 'failed' && again.missing.some((m) => m.title === i.title)) this.items.delete(i.id);
       this.addTitles(old, titles.filter((t) => again.missing.some((m) => m.title === t.index)), titles, label);
       this.restore(old, again);
-      Object.assign(old, { auto: false, waits: null });
+      Object.assign(old, { auto: false, waits: null, onlyMissing: true });
       this.identify(old, !old.match);
       return old;
     }

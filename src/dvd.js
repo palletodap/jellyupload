@@ -416,6 +416,7 @@ class Drive {
       this.dropDisc();
       this.label = null;
       this.tries = 0;
+      this.wantsAll = false;
       this.handled = false;
       if (label === undefined) return this.set('none');
       return this.set('empty', { open: await this.trayState(this.device) === 'open' });
@@ -470,7 +471,8 @@ class Drive {
     this.print = discPrint(this.label, titles);
     this.queue.discs.drop((d) => !d.print && d.label && d.label === this.label); // it can be read now
     const known = this.queue.discs.find(this.print);
-    const again = ['partial', 'failed'].includes(known?.state) && known.missing.length ? known : null;
+    const again = ['partial', 'failed'].includes(known?.state) && known.missing.length && !this.wantsAll ? known : null;
+    this.wantsAll = false;
     const parsed = parseLabel(this.label || name);
     this.label ||= '';
     const group = this.queue.addDisc({ ...parsed, label: this.label || name || 'DVD', type: looksLikeSeries(titles, parsed.season) ? 'tv' : 'movie', titles, print: this.print, again });
@@ -512,10 +514,12 @@ class Drive {
     await (['scanning', 'ripping'].includes(this.state.status) ? null : this.busy); // a routine check is over quickly
     if (this.busy) throw Object.assign(new Error('The drive is busy. Try again in a moment'), { status: 409 });
   }
-  async rescan() {
+  // `all` is when the user asks for it: then every title is shown, also on a disc where only some are missing.
+  async rescan(all = false) {
     await this.idle();
     this.handled = false;
     this.dropDisc();
+    this.wantsAll = all && !this.auto;
     this.label = null;
     this.mark = null;
     this.poll();

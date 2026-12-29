@@ -181,7 +181,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'POST poweroff': return idle.turnOff();
       case 'POST awake': return; // asking is enough
       case 'GET drives': return drives.list();
-      case 'POST drives/:id/rescan': return drives.get(id).rescan();
+      case 'POST drives/:id/rescan': return drives.get(id).rescan(true);
       case 'POST drives/:id/eject': return drives.get(id).eject();
       case 'POST groups/:id/approve': return queue.approve(id);
       case 'DELETE groups/:id': return queue.removeGroup(id);
