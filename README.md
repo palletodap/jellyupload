@@ -34,6 +34,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 **Get the episodes right**
 - **See the disc's own menu**, with each button marked with the title it plays.
 - **Finds hidden movies.** Some discs are made so that a movie is skipped. JellyUpload can read it anyway.
+- **Copies for browsers (beta).** Turn a film in your library into one that plays in a browser without Jellyfin converting it, with the DVD subtitles as text. [How it works](docs/guide.md#copies-for-browsers-beta)
 - **Watch what you ripped** in the browser, next to what TMDB says about the episode.
 - **Get a warning** when the length does not match the episode you picked.
 

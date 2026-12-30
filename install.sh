@@ -41,6 +41,7 @@ main() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update -qq
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends ca-certificates curl nodejs npm ffmpeg mkvtoolnix eject exfatprogs fdisk avahi-daemon \
+    tesseract-ocr tesseract-ocr-{dan,eng,nor,swe,fin,isl,deu,fra,spa,ita,nld} \
     build-essential pkg-config libssl-dev libexpat1-dev libavcodec-dev zlib1g-dev >/dev/null
 
   work=$(mktemp -d)

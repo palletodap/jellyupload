@@ -113,6 +113,7 @@ export class Queue {
         const deleteAt = item.status === 'done' ? this.deleteAt(item) : null;
         return { id, size, kind: item.status === 'done' ? 'copy' : item.status === 'review' ? 'review' : 'queued', name: item.dest ? posix.basename(item.dest) : item.name, ...(item.status === 'done' && { deleteAt: Number.isFinite(deleteAt) ? deleteAt : null }) };
       }
+      if (this.keeps?.(id)) return { id, size, kind: 'reformat', name: 'A copy for browsers, under Reformat' };
       const rip = id.startsWith('rip-');
       if (rip && this.rippingTo(disk)) return { id, size, kind: 'ripping' };
       const changed = await fs.stat(join(folder, names[0])).then((s) => s.mtimeMs, () => null);
@@ -175,6 +176,7 @@ export class Queue {
     if (mine.some((i) => this.receiving.has(i.id))) throw new HttpError(409, 'Wait until the files from your browser have been received');
     if (mine.includes(this.active)) throw new HttpError(409, 'Wait until the upload has finished');
     if (mine.includes(this.drawing?.item)) throw new HttpError(409, 'Timeline images are being made. Try again in a moment');
+    if (this.keeps?.(null, id)) throw new HttpError(409, 'A film is being reformatted on this disk. Finish it under Reformat first');
     this.disks.resting.add(id); // nothing new is started from it
     await this.disks.disconnect(id);
     if (this.settings.values.disk === id) this.settings.update(this.settings.merge({ disk: '', diskName: '' }));

@@ -15,6 +15,7 @@ import { systemInfo } from './system.js';
 import { Settings } from './settings.js';
 import { HttpError, Queue, jellyfin } from './queue.js';
 import { Drives } from './dvd.js';
+import { Reformat } from './reformat.js';
 import { createTarget } from './target.js';
 import { Tmdb } from './tmdb.js';
 
@@ -45,9 +46,10 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
   const disks = new Disks({ dataDir, ...disk });
   const queue = new Queue({ dataDir, settings, tmdbBase, retryMs, disks });
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
+  const reformat = new Reformat({ dataDir, settings, queue });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
-    : queue.receiving.size ? 'Wait until the files from your browser have been received' : null) });
-  const idle = new Idle({ settings, queue, drives, updater });
+    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? 'Wait until the film under Reformat is done, or cancel it' : null) });
+  const idle = new Idle({ settings, queue, drives, updater, reformat });
 
   async function withTarget(draft, work) {
     const target = createTarget(draft);
@@ -152,7 +154,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     if (!WATCHING.includes(route)) idle.used();
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
-      case 'GET state': return { ...queue.state(), build: BUILD, drives: drives.state(), power: idle.state(), auto: { rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
+      case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), drives: drives.state(), power: idle.state(), auto: { rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
@@ -175,6 +177,17 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET groups/:id/menu-button': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}-${Math.trunc(Number(url.searchParams.get('b'))) || 0}.png`), res, 'image/png');
       case 'GET groups/:id/menu-video': return sendVideo(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.mp4`), req, res);
       case 'POST groups/:id/stop': return queue.stopRip(id);
+      case 'GET reformat': return { job: reformat.state(), list: await reformat.list(url.searchParams.get('path')) };
+      case 'POST reformat': return reformat.start(await json(req));
+      case 'DELETE reformat': return reformat.drop();
+      case 'POST reformat/:id': if (id !== 'send') break; return reformat.send();
+      case 'GET reformat/:id': {
+        if (id === 'video') return sendVideo(reformat.video(), req, res);
+        if (id !== 'subtitles') break;
+        res.setHeader('content-type', 'text/vtt; charset=utf-8');
+        res.end(await reformat.track(Math.trunc(Number(url.searchParams.get('n'))) || 0));
+        return res;
+      }
       case 'GET system': return systemInfo({ stage: queue.stage, copies: [...queue.items.values()].filter((i) => i.status === 'done' && i.local && !i.disk).flatMap((i) => [queue.stagePath(i), queue.tilesPath(i)]) });
       case 'GET update': return updater.state(url.searchParams.has('check'));
       case 'POST update': return updater.request('update');
@@ -262,7 +275,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     }
   });
   server.requestTimeout = 0; // large chunks over slow wifi
-  return { server, queue, settings, drives, idle };
+  return { server, queue, settings, drives, idle, reformat };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -274,6 +287,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       app.server.close();
       app.server.closeAllConnections();
       await app.drives.close();
+      await app.reformat.close();
       await app.queue.close();
       process.exit(0);
     });

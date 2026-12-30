@@ -5,8 +5,8 @@ const WARNING = 5 * 60000; // how long before, the page tells about it
 
 export class Idle {
   // `now` is a clock that never jumps: a machine with an old battery can start with the wrong date.
-  constructor({ settings, queue, drives, updater, sessions = '/run/systemd/sessions', now = () => performance.now(), every = 5000 }) {
-    Object.assign(this, { settings, queue, drives, updater, sessions, now, playing: 0, off: false });
+  constructor({ settings, queue, drives, updater, reformat = null, sessions = '/run/systemd/sessions', now = () => performance.now(), every = 5000 }) {
+    Object.assign(this, { settings, queue, drives, updater, reformat, sessions, now, playing: 0, off: false });
     this.used();
     this.timer = setInterval(() => this.check(), every);
     this.timer.unref();
@@ -18,7 +18,7 @@ export class Idle {
   async busy() {
     const { queue } = this;
     const items = [...queue.items.values()];
-    return Boolean(this.drives.working || queue.receiving.size || queue.working || queue.drawing || queue.needScan || this.playing
+    return Boolean(this.drives.working || queue.receiving.size || queue.working || queue.drawing || queue.needScan || this.playing || this.reformat?.working
       || items.some((i) => ['queued', 'sending'].includes(i.status) || ['waiting', 'ripping'].includes(i.rip))
       || [...queue.groups.values()].some((g) => g.disc && g.auto && g.match && queue.itemsOf(g, 'review').some((i) => i.rip === 'done')) // about to be uploaded
       || await this.updater.running()

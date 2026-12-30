@@ -130,6 +130,25 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 - Folders you already have are reused, also when they are named a little differently.
 - Under **Settings, Titles** you choose whether folders carry an id, and whether episode files carry the title. Jellyfin goes by the season and episode number and finds the title itself.
 
+## Copies for browsers (beta)
+
+Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Reformat** you can let the JellyUpload machine do it once instead:
+
+1. Find a film or an episode in your library, and press **Start**. It takes a while, often between a quarter and all of the length of the film. You can close the page, and rip discs meanwhile, but everything goes a little slower.
+2. Press **Watch it here**. This plays the copy itself, just as a browser gets it from Jellyfin.
+3. Press **Put it next to the original**, or delete the copy.
+
+<img src="reformat.png" width="700" alt="A finished copy compared with the original">
+
+**The original is never changed.** The copy is an MP4 file with H.264 video and AAC audio, called *Name - Browser.mp4*. For movies, Jellyfin shows it under **Version**. Jellyfin may show an episode twice, so delete the one you do not want.
+
+Good to know:
+
+- **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. What browsers can play already is copied without any change.
+- **Subtitles become text**, in the languages you have chosen under **Settings, DVD**, or all of them when none of those are there. The machine reads the pictures, and makes mistakes now and then, such as *I* for *l*. You are told how many were hard to read. They are saved next to the film as `.srt` files, which you can correct in any text editor.
+- **Space.** The machine needs room for the film twice while it works.
+- **One film at a time.** If the machine is restarted, it has to start over.
+
 ## Timeline images
 
 JellyUpload makes the small preview images for Jellyfin's timeline (trickplay). To use them, turn on these three for each library in Jellyfin:

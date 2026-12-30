@@ -59,9 +59,9 @@ async function act(work) {
 let view = null;
 function show(name) {
   view = name;
-  for (const id of ['auth', 'queue', 'settings']) $(id).hidden = id !== name;
+  for (const id of ['auth', 'queue', 'reformat', 'settings']) $(id).hidden = id !== name;
   $('top').hidden = name === 'auth';
-  for (const id of ['queue', 'settings']) $(`nav-${id}`).toggleAttribute('aria-current', id === name);
+  for (const id of ['queue', 'reformat', 'settings']) $(`nav-${id}`).toggleAttribute('aria-current', id === name);
 }
 function showAuth(setup) {
   if (view === 'auth') return;
@@ -956,7 +956,7 @@ let shown = 0;
 let asking = 0;
 const PATIENCE = 8000; // a phone often loses a request or two, for example when it wakes up
 async function poll() {
-  if (view !== 'queue') { failing = null; if (offline) { offline = false; notice(); } return; }
+  if (view !== 'queue' && view !== 'reformat') { failing = null; if (offline) { offline = false; notice(); } return; }
   const turn = ++asked;
   asking++;
   try {
@@ -977,7 +977,7 @@ async function poll() {
   build ??= state.build;
   // JellyUpload has been updated. On a home screen there is no button for loading the page again.
   if (state.build !== build && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select')) { location.reload(); return; }
-  render();
+  if (view === 'reformat') renderReformat(); else render();
 }
 setInterval(() => { if (!asking) poll(); }, 1000);
 document.addEventListener('visibilitychange', () => { failing = null; if (!document.hidden) poll(); }); // a phone stops the clock meanwhile
@@ -1337,6 +1337,94 @@ async function showSettings() {
   pick(tab);
   show('settings');
 }
+
+// --- Reformat (beta) ---
+const CODECS = { mpeg2video: 'MPEG-2', mpeg1video: 'MPEG-1', h264: 'H.264', hevc: 'H.265', vc1: 'VC-1', av1: 'AV1', ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', dts: 'DTS', aac: 'AAC', mp3: 'MP3', mp2: 'MP2', truehd: 'TrueHD', flac: 'FLAC' };
+const codec = (name) => CODECS[name] ?? name;
+const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', converting: 'Converting', sending: 'Sending the copy' };
+let jobLook = '';
+function renderReformat() {
+  const { reformat: job } = state;
+  const look = JSON.stringify(job && { ...job, part: 0, left: 0, speedNow: 0 });
+  if (look !== jobLook) {
+    jobLook = look;
+    $('reformat-job').hidden = !job;
+    if (job) $('reformat-job').replaceChildren(...jobView(job));
+    const free = !job || ['failed', 'sent'].includes(job.status);
+    if (free && $('reformat-pick').hidden) pickFilm($('reformat-pick').dataset.path ?? '');
+    $('reformat-pick').hidden = !free;
+  }
+  if (job && $('reformat-bar')) {
+    $('reformat-bar').value = job.part;
+    const text = [`${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${job.left < 60 ? 'less than a minute' : minutes(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
+    if ($('reformat-text').textContent !== text) $('reformat-text').textContent = text;
+  }
+}
+function jobView(job) {
+  const drop = (text, className) => h('button', { type: 'button', className, onclick: () => act(() => api('DELETE', 'reformat')) }, text);
+  const head = (title, note, tone = 'soft') => h('div', { className: 'job-head' }, h('div', { className: 'grow' }, h('h3', {}, job.name), h('p', { className: tone }, title), note && h('p', { className: 'soft' }, note)));
+  if (['working', 'sending'].includes(job.status)) {
+    return [head(PHASES[job.phase] ?? 'Starting', job.phase === 'converting' && 'This can take as long as the film, depending on the machine. You can close the page.'),
+      h('div', { className: 'job-part' }, h('progress', { id: 'reformat-bar', max: 1, value: job.part, 'aria-label': PHASES[job.phase] ?? 'Starting' }), h('p', { id: 'reformat-text', className: 'soft' })), h('div', { className: 'card-foot' }, drop('Cancel', ''))];
+  }
+  if (job.status === 'failed') return [head(job.error, 'The original has not been changed.', 'bad'), h('div', { className: 'card-foot' }, drop('Close', ''))];
+  const list = (tracks, one) => (tracks.length ? tracks.map((t) => h('span', { className: 'line' }, one(t))) : 'None');
+  const row = (name, a, b) => h('tr', {}, h('th', { scope: 'row' }, name), h('td', {}, a), h('td', {}, b));
+  const { before, after } = job;
+  const video = (v) => `${codec(v.video)}, ${v.width} x ${v.height}`;
+  const sound = (a) => `${langName(a.lang)}, ${codec(a.codec)}${channels(a.channels)}`;
+  const table = h('table', { className: 'compare' }, h('thead', {}, h('tr', {}, h('td', {}), h('th', { scope: 'col' }, 'Original'), h('th', { scope: 'col' }, 'Copy'))), h('tbody', {},
+    row('Size', bytes(before.size), bytes(after.size)), row('Video', video(before), video(after)), row('Audio', list(before.audio, sound), list(after.audio, sound)),
+    row('Subtitles', list(before.subs, (s) => `${langName(s.lang)}, ${/dvd|pgs|dvb/.test(s.codec) ? 'pictures' : 'text'}`), list(job.subs, (s) => `${langName(s.lang)}, text`))));
+  const read = job.subs.filter((s) => s.read);
+  const notes = [...read.map((s) => (s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)), ...job.notes.map((n) => `${n}.`)];
+  const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
+  if (job.status === 'sent') {
+    return [head('The copy is next to the original', job.sent.map(base).join(', '), 'good'), ...body,
+      h('p', { className: 'job-notes soft' }, job.type === 'tv' ? 'Jellyfin may show the episode twice. Delete the one you do not want there.' : 'In Jellyfin, choose Browser under Version on the page of the movie.'), h('div', { className: 'card-foot' }, drop('Close', ''))];
+  }
+  return [head(`The copy is ready${job.took ? `, after ${job.took < 60 ? 'less than a minute' : minutes(job.took)}` : ''}`, 'It is only on this machine until you put it in your library.', 'good'), ...body,
+    h('div', { className: 'card-foot' }, drop('Delete the copy', 'link danger'), h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
+      h('button', { type: 'button', className: 'primary', onclick: () => act(() => api('POST', 'reformat/send')) }, 'Put it next to the original'))];
+}
+// The real file, just as a browser gets it from Jellyfin. If it plays here, nothing has to be converted.
+function watchCopy(job) {
+  const problem = h('p', { className: 'bad', hidden: true }, 'This browser cannot play the copy');
+  const video = h('video', { className: 'copy', controls: true, autoplay: true, playsInline: true, src: '/api/reformat/video', onerror: () => { problem.hidden = false; } },
+    job.subs.map((s, n) => h('track', { kind: 'subtitles', src: `/api/reformat/subtitles?n=${n}`, srclang: s.lang ?? 'und', label: langName(s.lang), default: n === 0 })));
+  openDialog(job.name, video, problem, h('p', { className: 'soft' }, 'This is the copy itself, and nothing is converted while you watch. Look for stripes when something moves, check that sound and picture fit, and read some of the subtitles.'));
+}
+async function pickFilm(path) {
+  const box = $('reformat-pick');
+  let list;
+  box.classList.add('busy');
+  try { ({ list } = await api('GET', `reformat?path=${encodeURIComponent(path)}`)); } catch (e) {
+    if (path) { notice(e.message); return pickFilm(''); }
+    box.replaceChildren(h('p', { className: 'job-notes bad' }, e.message), h('div', { className: 'card-foot' }, h('button', { type: 'button', onclick: () => pickFilm('') }, 'Try again')));
+    return;
+  } finally { box.classList.remove('busy'); }
+  box.dataset.path = path;
+  const back = path && (path === list.root ? '' : parent(path).join('/'));
+  const rows = [...list.dirs.map((d) => ({ ...d, open: () => pickFilm(d.path), icon: 'folder' })), ...list.files.map((f) => ({ ...f, open: () => confirmFilm(f), icon: 'film' }))];
+  const ul = h('ul', { className: 'films' });
+  const fill = (word) => {
+    const found = rows.filter((r) => r.name.toLowerCase().includes(word.trim().toLowerCase()));
+    ul.replaceChildren(...found.slice(0, 200).map((r) => h('li', {}, h('button', { type: 'button', onclick: r.open }, icon(r.icon), h('span', { className: 'grow' }, r.name), r.size !== undefined && h('span', { className: 'soft' }, bytes(r.size))))),
+      ...(found.length > 200 ? [h('li', { className: 'soft more' }, `${found.length - 200} more. Search to find them`)] : []), ...(!found.length ? [h('li', { className: 'soft more' }, rows.length ? 'Nothing found' : path ? 'There are no video files here' : 'Add a library under Settings first')] : []));
+  };
+  box.replaceChildren(...[h('div', { className: 'films-head' }, path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : 'Choose a film or an episode'),
+    rows.length > 8 && h('input', { type: 'search', 'aria-label': 'Search', placeholder: 'Search', oninput: (e) => fill(e.target.value) })), ul]);
+  fill('');
+}
+function confirmFilm(file) {
+  const speed = h('select', { id: 'reformat-speed' }, h('option', { value: 'normal' }, 'Normal'), h('option', { value: 'small' }, 'Slower, for a slightly smaller file'));
+  openDialog('Make a copy for browsers', h('p', { className: 'name' }, file.name), h('p', { className: 'soft' }, `${bytes(file.size)}. The original is only read. When the copy is ready, you can watch it here before you decide what to do with it.`),
+    h('label', { className: 'speed' }, 'Speed', speed), h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (e) => {
+      e.target.disabled = true;
+      try { await api('POST', 'reformat', { path: file.path, speed: speed.value }); closeDialog(); await poll(); } catch (err) { notice(err.message); e.target.disabled = false; }
+    } }, 'Start')));
+}
+$('nav-reformat').onclick = () => { show('reformat'); jobLook = ''; $('reformat-pick').hidden = true; poll(); };
 
 $('nav-queue').onclick = () => { show('queue'); poll(); };
 $('nav-settings').onclick = () => showSettings().catch((e) => notice(e.message));

@@ -19,7 +19,7 @@
 <header id="top" hidden>
   <div class="bar">
     <h1><img src="/icon.svg" alt="" width="26" height="26"><span>JellyUpload</span></h1>
-    <nav aria-label="Main menu"><button id="nav-queue">Rip &amp; Upload</button><button id="nav-settings">Settings</button></nav>
+    <nav aria-label="Main menu"><button id="nav-queue">Rip &amp; Upload</button><button id="nav-reformat">Reformat <span class="beta">beta</span></button><button id="nav-settings">Settings</button></nav>
     <button id="nav-logout" class="link">Log out</button>
   </div>
 </header>
@@ -46,6 +46,11 @@
     <p id="scan" class="soft"></p>
     <ul id="transfers" class="panel list"></ul>
   </section>
+</main>
+<main id="reformat" hidden>
+  <div class="pane"><h2>Reformat <span class="beta">beta</span></h2><p class="soft">Browsers cannot play the video on a DVD by themselves, so the server has to convert it while you watch. Here you can make a copy that they can play. The original is never changed.</p></div>
+  <section id="reformat-job" class="panel" hidden></section>
+  <section id="reformat-pick" class="panel" hidden></section>
 </main>
 <main id="settings" hidden></main>
 <dialog id="dialog" aria-labelledby="dialog-title">

@@ -15,6 +15,15 @@ class LocalTarget {
     if (files) return entries.filter((e) => e.isFile()).map((e) => e.name);
     return entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).map((e) => e.name);
   }
+  // The folders and files in a folder, with the size of each file.
+  async look(dir) {
+    const files = await this.list(dir, true);
+    return { dirs: await this.list(dir), files: await Promise.all(files.map(async (name) => ({ name, size: (await fs.stat(posix.join(dir, name))).size }))) };
+  }
+  async openToRead(path) {
+    const file = await fs.open(path, 'r');
+    return { read: async (buf, pos) => (await file.read(buf, 0, buf.length, pos)).bytesRead, close: () => file.close() };
+  }
   async size(path) {
     try { return (await fs.stat(path)).size; } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   }
@@ -96,6 +105,14 @@ class SftpTarget {
     if (files) return entries.filter((e) => e.attrs.isFile()).map((e) => e.filename);
     return entries.filter((e) => e.attrs.isDirectory() || e.attrs.isSymbolicLink()).map((e) => e.filename).filter((n) => n !== '.' && n !== '..');
   }
+  async look(dir) {
+    const entries = (await this.call('readdir', dir)).filter((e) => e.filename !== '.' && e.filename !== '..');
+    return { dirs: entries.filter((e) => e.attrs.isDirectory() || e.attrs.isSymbolicLink()).map((e) => e.filename), files: entries.filter((e) => e.attrs.isFile()).map((e) => ({ name: e.filename, size: e.attrs.size })) };
+  }
+  async openToRead(path) {
+    const handle = await this.call('open', path, 'r');
+    return { read: (buf, pos) => this.call('read', handle, buf, 0, buf.length, pos).catch((e) => { if (e.code === 1) return 0; throw e; }), close: () => this.call('close', handle) };
+  }
   async size(path) {
     try { return (await this.call('stat', path)).size; } catch (e) { if (e.code === 2) return null; throw e; }
   }
@@ -129,6 +146,40 @@ class SftpTarget {
 }
 
 export const createTarget = (settings, onHostKey) => (settings.storage === 'local' ? new LocalTarget() : new SftpTarget(settings, onHostKey));
+
+// Fetches a file from the target to a local file. The answers can come in any order, and be shorter than what was asked for.
+export async function fetchFile(target, path, to, { size, signal, onProgress = () => {} }) {
+  const output = await fs.open(to, 'w');
+  const pending = [];
+  let input;
+  let done = 0;
+  try {
+    input = await target.openToRead(path);
+    const part = async (at, length) => {
+      const buf = Buffer.allocUnsafe(length);
+      for (let have = 0; have < length;) {
+        const got = await input.read(buf.subarray(have), at + have);
+        if (!got) throw new Error('The file on the server is shorter than expected');
+        have += got;
+      }
+      await output.write(buf, 0, length, at);
+      done += length;
+    };
+    for (let at = 0; at < size; at += BLOCK) {
+      signal?.throwIfAborted();
+      const work = part(at, Math.min(BLOCK, size - at));
+      work.catch(() => {});
+      pending.push(work);
+      if (pending.length >= WINDOW) { await pending.shift(); onProgress(done); }
+    }
+    while (pending.length) await pending.shift();
+    onProgress(done);
+  } finally {
+    await Promise.allSettled(pending);
+    await input?.close().catch(() => {});
+    await output.close();
+  }
+}
 
 // Sends a local file from `offset`. Always waits for the oldest block, so gaps can only be in the last window.
 export async function sendFile(target, source, path, { offset, exists, signal, onProgress = () => {} }) {

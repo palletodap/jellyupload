@@ -3,7 +3,7 @@
 import { crc32, deflateSync } from 'node:zlib';
 
 // The drawings in a piece of video, for one of up to 32 streams.
-function* packets(video, stream) {
+export function* packets(video, stream) {
   let parts = [];
   let size = 0;
   for (let sector = 0; sector + 2048 <= video.length; sector += 2048) {
@@ -64,6 +64,31 @@ export function decode(data) {
     places[field] += places[field] & 1;
   }
   return { x: area.x, y: area.y, width, height, pixels };
+}
+
+// How a subtitle looks and how long it is shown: { colors, solid } for each of the four, and `from` and `to` in milliseconds.
+export function describe(data) {
+  const look = { colors: [0, 0, 0, 0], solid: [0, 0, 0, 0], from: 0, to: null, forced: false };
+  const four = (at) => [data[at + 1] & 15, data[at + 1] >> 4, data[at] & 15, data[at] >> 4];
+  for (let at = data.readUInt16BE(2), last = -1; at > last && at + 4 <= data.length;) {
+    last = at;
+    const time = data.readUInt16BE(at) * 1024 / 90;
+    const next = data.readUInt16BE(at + 2);
+    for (let p = at + 4; p < data.length && data[p] !== 0xff;) {
+      const command = data[p++];
+      if (command === 0) look.forced = true;
+      else if (command === 1) look.from = time;
+      else if (command === 2) look.to = time;
+      else if (command === 3) { look.colors = four(p); p += 2; }
+      else if (command === 4) { const solid = four(p); if (solid.some(Boolean)) look.solid = solid; p += 2; } // it can fade out at the end
+      else if (command === 5) p += 6;
+      else if (command === 6) p += 4;
+      else if (command === 7) p += data.readUInt16BE(p);
+      else break;
+    }
+    at = next;
+  }
+  return look;
 }
 
 function png(width, height, rgba) {

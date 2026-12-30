@@ -1,0 +1,142 @@
+// Subtitles on a DVD are small pictures. Here they are read with Tesseract and become text, which browsers can show.
+import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
+import { decode, describe, packets } from './subpicture.js';
+
+const MODELS = { da: 'dan', en: 'eng', no: 'nor', sv: 'swe', fi: 'fin', is: 'isl', de: 'deu', fr: 'fra', es: 'spa', it: 'ita', nl: 'nld' };
+const UNSURE = 65; // how sure Tesseract must be of a line, from 0 to 100
+const SCALE = 2; // larger letters gave more mistakes, not fewer
+const EDGE = 24;
+
+const run = (command, args, signal) => new Promise((resolve, reject) => {
+  execFile('nice', ['-n', '15', command, ...args], { signal, killSignal: 'SIGKILL', maxBuffer: 2 ** 27, env: { ...process.env, OMP_THREAD_LIMIT: '1', LC_ALL: 'C.UTF-8' } }, (e, out) => (e ? reject(e) : resolve(out)));
+});
+// The languages that can be read on this machine.
+export async function readable() {
+  const out = await run('tesseract', ['--list-langs']).catch(() => '');
+  const have = new Set(out.split('\n').map((l) => l.trim()));
+  return Object.keys(MODELS).filter((l) => have.has(MODELS[l]));
+}
+
+const clock = (text) => { const [h, m, s, ms] = text.split(':').map(Number); return ((h * 60 + m) * 60 + s) * 1000 + ms; };
+export function parseIdx(text) {
+  const palette = (/^palette:\s*(.+)$/m.exec(text)?.[1] ?? '').split(',').map((c) => Number.parseInt(c, 16)).map((c) => (Number.isFinite(c) ? [c >> 16 & 255, c >> 8 & 255, c & 255] : [128, 128, 128]));
+  while (palette.length < 16) palette.push([128, 128, 128]);
+  const stream = Number(/^id:.*index:\s*(\d+)/m.exec(text)?.[1] ?? 0);
+  const times = [...text.matchAll(/^timestamp:\s*([\d:]+),\s*filepos:\s*([0-9a-f]+)/gim)].map((m) => ({ time: clock(m[1]), at: Number.parseInt(m[2], 16) }));
+  return { palette, stream, times };
+}
+// Every subtitle: when it is shown, in milliseconds, and its picture.
+export function subtitles(idx, sub) {
+  const { palette, times } = parseIdx(idx);
+  const list = [];
+  for (const [n, { time, at }] of times.entries()) {
+    const piece = sub.subarray(at, times[n + 1]?.at ?? sub.length);
+    const from = piece.length > 0x18 ? piece[0x0e + 9 + piece[0x16]] & 31 : 0;
+    let picture = null;
+    let look = null;
+    for (const data of packets(piece, from)) { try { picture = decode(data); look = describe(data); } catch { picture = null; } break; }
+    if (!picture) continue;
+    list.push({ from: time + look.from, to: look.to === null || look.to <= look.from ? null : time + look.to, picture, look });
+  }
+  for (const [n, s] of list.entries()) {
+    const next = list[n + 1]?.from ?? Infinity;
+    s.to = Math.min(s.to ?? s.from + 6000, Math.max(next, s.from + 1)); // it stays until the next one, when the disc does not say
+  }
+  return { palette, list };
+}
+
+// Black text on white. `way` tells what is text: 'light' for what is bright on the screen, or the number of one of the four colors.
+export function draw({ picture, look }, palette, way, wide = 1) {
+  const { width, height, pixels } = picture;
+  const ink = [0, 1, 2, 3].map((i) => {
+    if (!look.solid[i]) return 0;
+    if (way !== 'light') return i === way ? 1 : 0;
+    const [r, g, b] = palette[look.colors[i]];
+    return (0.3 * r + 0.59 * g + 0.11 * b) / 255 * (look.solid[i] / 15);
+  });
+  const [w, h] = [Math.round(width * SCALE * wide) + EDGE * 2, height * SCALE + EDGE * 2];
+  const out = Buffer.alloc(w * h, 255);
+  const at = (x, y) => (x < 0 || y < 0 || x >= width || y >= height ? 0 : ink[pixels[y * width + x]]);
+  for (let y = EDGE; y < h - EDGE; y++) {
+    const sy = (y - EDGE + 0.5) / SCALE - 0.5;
+    const [y0, fy] = [Math.floor(sy), sy - Math.floor(sy)];
+    for (let x = EDGE; x < w - EDGE; x++) {
+      const sx = (x - EDGE + 0.5) / (SCALE * wide) - 0.5;
+      const [x0, fx] = [Math.floor(sx), sx - Math.floor(sx)];
+      const v = (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+      out[y * w + x] = 255 - Math.round(v * 255);
+    }
+  }
+  return Buffer.concat([Buffer.from(`P5\n${w} ${h}\n255\n`), out]);
+}
+
+// What Tesseract often gets wrong in subtitles. Only what is safe in every language.
+export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'")
+  .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+
+// Reads the words from Tesseract's table: one page for each picture. Returns [{ text, sure }].
+function fromTable(table, count) {
+  const pages = Array.from({ length: count }, () => ({ lines: new Map(), sum: 0, letters: 0 }));
+  for (const row of table.split('\n')) {
+    const f = row.split('\t');
+    if (f[0] !== '5' || !f[11]?.trim()) continue;
+    const page = pages[f[1] - 1];
+    if (!page) continue;
+    const key = `${f[2]}/${f[3]}/${f[4]}`;
+    page.lines.set(key, [...(page.lines.get(key) ?? []), f[11].trim()]);
+    page.sum += Number(f[10]) * f[11].trim().length;
+    page.letters += f[11].trim().length;
+  }
+  return pages.map((p) => ({ text: [...p.lines.values()].map((words) => tidy(words.join(' '))).filter(Boolean).join('\n'), sure: p.letters ? p.sum / p.letters : 0 }));
+}
+async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
+  const PAGES = 40; // in one go, since starting Tesseract takes time
+  const parts = [];
+  for (let n = 0; n < pictures.length; n += PAGES) parts.push(n);
+  const out = new Array(pictures.length);
+  let done = 0;
+  const work = async () => {
+    for (let n; (n = parts.shift()) !== undefined;) {
+      signal?.throwIfAborted();
+      const names = [];
+      for (let k = n; k < Math.min(pictures.length, n + PAGES); k++) { names.push(join(dir, `${k}.pgm`)); await fs.writeFile(names.at(-1), pictures[k]()); }
+      const list = join(dir, `list-${n}.txt`);
+      await fs.writeFile(list, `${names.join('\n')}\n`);
+      const table = await run('tesseract', [list, 'stdout', '-l', model, '--psm', '6', '--dpi', '200', 'tsv'], signal);
+      fromTable(table, names.length).forEach((r, k) => { out[n + k] = r; });
+      await Promise.all([list, ...names].map((f) => fs.rm(f, { force: true })));
+      done += names.length;
+      onDone(done / pictures.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, availableParallelism() - 1) }, work));
+  return out;
+}
+
+const stamp = (ms) => `${[3600000, 60000, 1000].map((n, i) => String(Math.floor(ms / n) % (i ? 60 : 100)).padStart(2, '0')).join(':')},${String(Math.floor(ms % 1000)).padStart(3, '0')}`;
+export const toSrt = (list) => list.map((s, n) => `${n + 1}\n${stamp(s.from)} --> ${stamp(s.to)}\n${s.text}\n`).join('\n');
+export const toVtt = (srt) => `WEBVTT\n\n${srt.replace(/\r/g, '').replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2')}`;
+
+// Reads the subtitles in `base`.idx and `base`.sub. `wide` is how much wider the picture is shown than it is stored.
+// Returns { srt, count, unsure }, where unsure is the number of subtitles that may have mistakes.
+export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgress = () => {} } = {}) {
+  const { palette, list } = subtitles(await fs.readFile(`${base}.idx`, 'utf8'), await fs.readFile(`${base}.sub`));
+  if (!list.length) return { srt: '', count: 0, unsure: 0 };
+  await fs.mkdir(dir, { recursive: true });
+  // The letters are nearly always the bright part, but not on every disc. A few of the fullest ones tell.
+  const sample = [...list].sort((a, b) => b.picture.width * b.picture.height - a.picture.width * a.picture.height).slice(0, Math.min(8, list.length));
+  let way = 'light';
+  let best = -1;
+  for (const w of ['light', 1, 2, 3, 0]) {
+    const result = await readPictures(sample.map((s) => () => draw(s, palette, w, wide)), MODELS[lang], dir, signal);
+    const sure = result.reduce((sum, r) => sum + (r.text.length > 2 ? r.sure : 0), 0) / result.length;
+    if (sure > best + (w === 'light' ? 0 : 5)) { best = sure; way = w; }
+    if (best > 85) break;
+  }
+  const read = await readPictures(list.map((s) => () => draw(s, palette, way, wide)), MODELS[lang], dir, signal, onProgress);
+  const found = list.map((s, n) => ({ from: s.from, to: s.to, ...read[n] })).filter((s) => s.text);
+  return { srt: toSrt(found), count: list.length, unsure: list.length - found.filter((s) => s.sure >= UNSURE).length };
+}
