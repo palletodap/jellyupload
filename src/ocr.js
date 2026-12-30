@@ -105,7 +105,9 @@ export function draw({ picture, look }, palette, way, wide = 1) {
 export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'").replace(/…\.*/g, '...')
   .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ')
   // An apostrophe between two letters, I've and I'm, and three dots at the start.
-  .replace(/(?<=[\p{L}[])"(?=\p{L})/gu, "'").replace(/(?<![\p{L}\p{N}])[lI1[]?'(?=(?:ve|m)(?!\p{L}))/gu, "I'").replace(/(?<![\p{L}\p{N}])[l1[]'(?=(?:ll|d)(?!\p{L}))/gu, "I'").replace(/^(- )?\.\.-?(?=\p{L})/u, '$1...').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+  .replace(/(?<=[\p{L}[])"(?=\p{L})/gu, "'").replace(/(?<![\p{L}\p{N}])[lI1[]?'(?=(?:ve|m)(?!\p{L}))/gu, "I'").replace(/(?<![\p{L}\p{N}])[l1[]'(?=(?:ll|d)(?!\p{L}))/gu, "I'").replace(/^(- )?\.\.-?(?=\p{L})/u, '$1...')
+  // Some letters only differ in size: ...SO we, and so We came.
+  .replace(/(?<=\p{Ll} )We(?= \p{Ll})/gu, 'we').replace(/(?<=^(?:- )?\.\.\. ?)[COSUVWXZ]{2}(?= \p{Ll})/u, (w) => w.toLowerCase()).replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
 
 // The curve of a question mark is often seen as a quotation mark or > too. Without a partner it does not belong there.
 export function unquote(text) {
