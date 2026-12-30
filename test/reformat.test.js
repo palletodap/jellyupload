@@ -15,7 +15,7 @@ const missing = !(has('ffmpeg', ['-version']) && has('mkvmerge', ['--version']) 
 
 test('subtitle text and what is converted', () => {
   assert.deepEqual(['IIle er væk .', 'l morgen', 'heIt aIene', '-Er du der?', 'Det | dag'].map(tidy), ['Ille er væk.', 'I morgen', 'helt alene', '- Er du der?', 'Det I dag']);
-  assert.deepEqual(['Kan I høre mig?" Kom!', '"Hvad?" sagde du'].map(unquote), ['Kan I høre mig? Kom!', '"Hvad?" sagde du']);
+  assert.deepEqual(['Kan I høre mig?" Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?>', '«Hvad?»'].map(unquote), ['Kan I høre mig? Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?', '«Hvad?»']);
   const srt = toSrt([{ from: 3723004, to: 3725000, text: 'Hej' }]);
   assert.equal(srt, '1\n01:02:03,004 --> 01:02:05,000\nHej\n');
   assert.match(toVtt(srt), /^WEBVTT\n\n1\n01:02:03\.004 --> 01:02:05\.000\nHej/);

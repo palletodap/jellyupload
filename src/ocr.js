@@ -90,8 +90,11 @@ export function draw({ picture, look }, palette, way, wide = 1) {
 export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'")
   .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
 
-// The curve of a question mark is often seen as a quotation mark too. Without a partner it does not belong there.
-export const unquote = (text) => ((text.match(/"/g) ?? []).length % 2 ? text.replace(/([?!])"/, '$1') : text);
+// The curve of a question mark is often seen as a quotation mark or > too. Without a partner it does not belong there.
+export function unquote(text) {
+  const out = /[<«‹]/.test(text) ? text : text.replace(/([?!]) ?[>»›]+/g, '$1');
+  return (out.match(/"/g) ?? []).length % 2 ? out.replace(/([?!])"/, '$1') : out;
+}
 
 // Reads the words from Tesseract's table: one page for each picture. Returns [{ text, sure }].
 function fromTable(table, count) {
