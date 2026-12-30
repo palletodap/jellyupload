@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Queue } from '../src/queue.js';
+import { Queue, matchLibraries, scanLibraries } from '../src/queue.js';
 import { plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { apart, parseIdx, readable, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
@@ -143,5 +145,112 @@ test('a copy for browsers', { skip: missing }, async () => {
   assert.ok(existsSync(join(film, 'Heat (1995) - Browser.mp4')));
   await again.close();
   await queue.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('a title from a disc is converted before it is uploaded', { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const file = (n) => join(dir, 'movies', n);
+  mkdirSync(join(dir, 'movies'));
+  execFileSync('tar', ['xzf', new URL('subtitles.tar.gz', import.meta.url).pathname, '-C', dir]);
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x576:r=25:d=20', '-f', 'lavfi', '-i', 'sine=d=20', '-c:v', 'mpeg2video', '-aspect', '16:9', '-b:v', '2M', '-c:a', 'ac3', join(dir, 'v.mkv')]);
+  execFileSync('mkvmerge', ['-q', '-o', join(dir, 'rip.mkv'), '--language', '1:da', join(dir, 'v.mkv'), '--language', '0:da', '--default-track', '0:yes', join(dir, 't.idx')]);
+  const dataDir = join(dir, 'data');
+  const settings = new Settings(join(dataDir, 'settings.json'));
+  // Danish is not among the languages, but was kept in the rip, and must not get lost here.
+  settings.update(settings.merge({ storage: 'local', subLangs: 'en', trickplay: 'off', ripFormat: 'small', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
+  const queue = new Queue({ dataDir, settings, tmdbBase: 'http://127.0.0.1:1' });
+  const reformat = new Reformat({ dataDir, settings, queue });
+  const rip = async (title, from, format) => {
+    const group = queue.addDisc({ title, season: null, disc: null, label: title, type: 'movie', titles: [{ index: 0, label: 1, seconds: 5400, bytes: 1000, tracks: [] }] });
+    await queue.setMatch(group.id, { type: 'movie', title, year: 1995 });
+    if (format) await queue.editGroup(group.id, { format });
+    const [item] = await queue.startRip(group.id, { auto: true });
+    copyFileSync(from, join(dir, 'title.mkv'));
+    await queue.ripDone(item, join(dir, 'title.mkv'));
+    return item;
+  };
+  const until = async (test) => { for (let n = 0; !test(); n++) { assert.ok(n < 900, JSON.stringify([...queue.items.values()])); await new Promise((r) => { setTimeout(r, 50); }); } };
+
+  const [heat, plain] = [await rip('Heat', join(dir, 'rip.mkv')), await rip('Plain', join(dir, 'rip.mkv'), 'original')];
+  await until(() => heat.copying);
+  // One that is not converted does not wait for the other.
+  await until(() => plain.status === 'done');
+  assert.equal(heat.status, 'queued');
+  await until(() => heat.status === 'done');
+  assert.ok(readFileSync(file('Plain (1995)/Plain (1995).mkv')).equals(readFileSync(join(dir, 'rip.mkv'))));
+  assert.deepEqual(readdirSync(file('Heat (1995)')).sort(), ['Heat (1995).da.default.srt', 'Heat (1995).mp4']);
+  assert.equal((await probe(file('Heat (1995)/Heat (1995).mp4'))).video.codec, 'h264');
+  assert.match(readFileSync(file('Heat (1995)/Heat (1995).da.default.srt'), 'utf8'), /Hvad laver du her/);
+  assert.deepEqual(readdirSync(join(dataDir, 'stage')), []);
+
+  // What cannot be converted is uploaded as it is.
+  writeFileSync(join(dir, 'bad.mkv'), 'not a film');
+  const bad = await rip('Bad', join(dir, 'bad.mkv'));
+  await until(() => bad.status === 'done');
+  assert.ok(bad.copyFailed);
+  assert.deepEqual(readdirSync(file('Bad (1995)')), ['Bad (1995).mkv']);
+
+  // Removed on the way: nothing is left. Subtitles of others are never replaced without asking.
+  const gone = await rip('Gone', join(dir, 'rip.mkv'));
+  await until(() => gone.copying);
+  await queue.remove(gone.id);
+  assert.deepEqual(readdirSync(join(dataDir, 'stage')), []);
+  mkdirSync(file('Mine (1995)'));
+  writeFileSync(file('Mine (1995)/Mine (1995).da.default.srt'), 'mine');
+  const mine = await rip('Mine', join(dir, 'rip.mkv'));
+  await until(() => mine.status === 'conflict');
+  assert.equal(readFileSync(file('Mine (1995)/Mine (1995).da.default.srt'), 'utf8'), 'mine');
+
+  // The text can be corrected before the upload and after it.
+  const folder = queue.copyPath(mine);
+  writeFileSync(join(folder, 'sub-0.json'), JSON.stringify([{ from: 0, to: 900, top: false, text: 'Hvod?', hard: true }]));
+  mine.copy.subs[0].hard = 1;
+  await reformat.correct(mine.id, [{ sub: 0, n: 0, text: 'Hvad?' }]);
+  queue.retry(mine.id, true);
+  await until(() => mine.status === 'done' && !queue.working);
+  assert.match(readFileSync(file('Mine (1995)/Mine (1995).da.default.srt'), 'utf8'), /Hvad\?/);
+  await reformat.correct(mine.id, [{ sub: 0, n: 0, text: 'Hvem?' }]);
+  assert.match(readFileSync(file('Mine (1995)/Mine (1995).da.default.srt'), 'utf8'), /Hvem\?/);
+  queue.clearDone();
+  await until(() => !readdirSync(join(dataDir, 'stage')).length);
+  await reformat.close();
+  await queue.close();
+  rmSync(dir, { recursive: true });
+});
+test('only the libraries with something new are scanned', async () => {
+  const folders = [['Film', '/media/movies'], ['Børn', '/media/kids/movies'], ['TV', '/media/tv']].map(([Name, path], n) => ({ Name, Locations: [path], ItemId: `id${n}` }));
+  const names = (library) => matchLibraries(folders, library).map((f) => f.Name);
+  assert.deepEqual([{ path: '/media/movies' }, { path: '/srv/kids/movies' }, { path: '/media/tv/danish' }, { path: '/x/shows', name: 'tv' }, { path: '/movies' }, { path: '/x/y', name: 'z' }].map(names),
+    [['Film'], ['Børn'], ['TV'], ['TV'], ['Film', 'Børn'], []]);
+  const asked = [];
+  const server = createServer((req, res) => { if (req.method === 'POST') asked.push(req.url.split('?')[0]); res.end(JSON.stringify(folders)); }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const settings = { jellyfinUrl: `http://127.0.0.1:${server.address().port}`, jellyfinKey: 'k' };
+  assert.deepEqual(await scanLibraries(settings, ['/media/tv', '/srv/kids/movies'], []), ['TV', 'Børn']);
+  assert.equal(await scanLibraries(settings, ['/media/tv', '/unknown'], []), null);
+  assert.deepEqual(asked, ['/Items/id2/Refresh', '/Items/id1/Refresh', '/Library/Refresh']);
+
+  // Not before the last upload is done, and only once.
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const values = new Settings(join(dir, 'settings.json'));
+  values.update(values.merge({ ...settings, storage: 'local', trickplay: 'off', libraries: [{ type: 'tv', name: 'TV', path: join(dir, 'tv') }] }));
+  const queue = new Queue({ dataDir: dir, settings: values });
+  asked.length = 0;
+  queue.changed(join(dir, 'tv'));
+  queue.items.set('a', { id: 'a', status: 'queued', received: 0, size: 1 });
+  assert.equal(queue.mayScan(), false);
+  queue.items.set('a', { id: 'a', status: 'review', rip: 'ripping', group: 'g' });
+  queue.groups.set('g', { id: 'g', auto: true });
+  assert.equal(queue.mayScan(), false);
+  queue.scanSince -= 3700000; // it has waited long enough for the disc
+  assert.equal(queue.mayScan(), true);
+  queue.items.clear();
+  queue.groups.clear();
+  queue.kick();
+  await queue.working;
+  assert.deepEqual([asked, queue.needScan, queue.state().scan.names], [['/Items/id2/Refresh'], false, ['TV']]);
+  await queue.close();
+  server.close();
   rmSync(dir, { recursive: true });
 });

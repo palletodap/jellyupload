@@ -13,7 +13,7 @@ import { Idle } from './idle.js';
 import { Updater } from './update.js';
 import { systemInfo } from './system.js';
 import { Settings } from './settings.js';
-import { HttpError, Queue, jellyfin } from './queue.js';
+import { HttpError, Queue, jellyfin, matchLibraries } from './queue.js';
 import { Drives } from './dvd.js';
 import { Reformat } from './reformat.js';
 import { createTarget } from './target.js';
@@ -48,7 +48,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
   const reformat = new Reformat({ dataDir, settings, queue });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
-    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? 'Wait until the film under Reformat is done. If more are waiting, press Pause there first' : null) });
+    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? reformat.item ? 'Wait until the title from the disc has been converted' : 'Wait until the film under Reformat is done. If more are waiting, press Pause there first' : null) });
   const idle = new Idle({ settings, queue, drives, updater, reformat });
 
   async function withTarget(draft, work) {
@@ -74,7 +74,10 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     async dvd(draft) { return drives.test(draft); },
     async jellyfin(draft) {
       const info = await (await jellyfin(draft, '/System/Info')).json();
-      return `Connected to ${info.ServerName ?? 'Jellyfin'} ${info.Version ?? ''}`.trim();
+      // Tells which libraries will be scanned, since the names and folders may differ.
+      const folders = await (await jellyfin(draft, '/Library/VirtualFolders')).json();
+      const text = draft.libraries.filter((l) => l.path).map((l) => { const names = matchLibraries(folders, l).map((f) => f.Name); return `${l.name}: ${names.length ? `scans ${names.join(' and ')}` : 'not found, so all libraries are scanned'}`; });
+      return [`Connected to ${info.ServerName ?? 'Jellyfin'} ${info.Version ?? ''}`.trim(), ...text].join('. ');
     },
   };
 

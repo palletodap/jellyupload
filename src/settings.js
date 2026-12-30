@@ -17,7 +17,7 @@ const DEFAULTS = {
   storage: 'sftp', host: '', port: 22, username: '', password: '', privateKey: '', passphrase: '', hostKey: '',
   libraries: [{ id: 'movies', name: 'Movies', type: 'movie', path: '' }, { id: 'shows', name: 'Shows', type: 'tv', path: '' }], tmdbKey: '', language: 'en-US', movieIds: 'none', showIds: 'tmdb', episodeTitles: 'on', jellyfinUrl: '', jellyfinKey: '',
   dvdDrive: 'auto', makemkvKey: '',
-  audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto',
+  audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto', ripFormat: 'original',
   keepDays: '0', trickplay: 'on', idleOff: '0',
   disk: '', diskName: '',
   autoRip: 'off', autoUpload: 'off', autoRules: '',
@@ -62,6 +62,7 @@ export class Settings {
     if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('The MakeMKV key contains invalid characters');
     if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
     for (const key of ['trickplay', 'episodeTitles']) if (next[key] !== 'off') next[key] = 'on';
+    if (!['original', 'balanced', 'sharp', 'small'].includes(next.ripFormat)) next.ripFormat = 'original';
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
     if (!isId(next.disk)) next.disk = next.diskName = '';
     for (const key of ['autoRip', 'autoUpload']) if (next[key] !== 'on') next[key] = 'off';

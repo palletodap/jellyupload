@@ -517,6 +517,12 @@ function fileRow(group, item, alone) {
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
       item.rip === 'failed' && h('p', { className: 'bad' }, `Rip failed: ${item.error}`),
       item.trackNote && h('p', { className: 'warn' }, item.trackNote),
+      copyText(item) && h('p', { className: 'soft', id: `copy-text-${item.id}` }, copyText(item)),
+      item.copying && h('progress', { id: `copy-${item.id}`, max: 1, value: item.copying.part, 'aria-label': 'Conversion progress' }),
+      item.copyFailed && h('p', { className: 'warn' }, `Could not be converted, and is uploaded as it is on the disc: ${item.copyFailed}`),
+      item.copy && h('p', { className: 'good' }, `Converted for browsers: ${bytes(item.copy.before.size)} became ${bytes(item.copy.after.size)}`),
+      item.copy?.notes.map((n) => h('p', { className: 'warn' }, `${n}.`)),
+      hardOf(item) > 0 && h('p', {}, checkButton(item) || h('span', { className: 'soft' }, `${hardOf(item)} subtitles were hard to read. Choose the title first, and then check them`)),
       state.drawing === item.id ? h('p', { className: 'soft' }, 'Making timeline images ...') : item.tiles > 0 ? h('p', {}, h('button', { type: 'button', className: 'link', onclick: () => openTiles(group, item) }, 'Show timeline images')) : item.tiles === 0 && h('p', { className: 'warn' }, 'Timeline images could not be made. Jellyfin can make them instead'),
       mismatch && h('p', { className: 'warn' }, `The episode is ${expected} min on TMDB, but ${minutes(item.seconds)} on the disc. `,
         !isDouble && !doubles.has(item.id) && h('button', { className: 'link', onclick: () => { doubles.add(item.id); renderCard(group, true); $(`episodeEnd-${item.id}`)?.focus(); } }, 'Is it a double episode?')),
@@ -562,6 +568,22 @@ function trackRows(group, items) {
     }), type === 'subtitles' && list.length > 1 && h('button', { type: 'button', className: 'link', id: `subs-${group.id}`, onclick: () => save(Object.fromEntries(list.map((t) => [t.key, !on]))) }, on ? 'None' : 'All'));
   });
 }
+const FORMATS = { original: 'As on the disc, MKV', balanced: 'For browsers, sharp', sharp: 'For browsers, sharpest', small: 'For browsers, smaller file' };
+function formatRow(group, items) {
+  const open = items.filter((i) => i.rip && !i.copy && !i.copying && !i.copyFailed);
+  if (!group.disc || !open.length) return null;
+  const select = h('select', { id: `format-${group.id}`, onchange: () => act(() => api('PATCH', `groups/${group.id}`, { format: select.value })) }, Object.entries(FORMATS).map(([value, text]) => h('option', { value }, text)));
+  select.value = open[0].format ?? 'original';
+  return h('div', { className: 'numbering library' }, h('label', {}, 'Format', select), select.value !== 'original' && h('p', { className: 'soft' }, 'Converted after the rip, and uploaded instead of the MKV file.'));
+}
+// Where a title from a disc is with being converted, if it is going to be.
+function copyText(item) {
+  if (item.copying) return [PHASES[item.copying.phase] ?? 'Converting', `${Math.floor(item.copying.part * 100)}%`, item.copying.left && `${span(item.copying.left)} left`, item.copying.speedNow && `${item.copying.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
+  if (item.rip === 'done' && (item.format ?? 'original') !== 'original' && !item.copy && !item.copyFailed) return item.copyWait ?? 'Waiting to be converted for browsers';
+  return null;
+}
+const hardOf = (item) => item.copy?.subs.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) ?? 0;
+const checkButton = (item) => hardOf(item) > 0 && item.dest && item.status !== 'sending' && h('button', { type: 'button', className: 'link', onclick: () => correctText({ id: item.id, status: item.status === 'done' ? 'sent' : 'ready' }) }, `Check ${hardOf(item)} ${hardOf(item) === 1 ? 'subtitle' : 'subtitles'}`);
 function libraryRow(group) {
   const options = state.libraries.filter((l) => l.type === group.type);
   if (options.length < 2) return null;
@@ -658,7 +680,7 @@ function foldedCard(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size, i.format, i.copying?.phase, i.copyWait, i.copyFailed, i.copy]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = cards.get(group.id);
   if (folded.has(group.id)) {
     const { text, warnings, part, time, done } = summary(group, items);
@@ -672,6 +694,7 @@ function renderCard(group, force) {
     return placeCard(group, foldedCard(group, items), look);
   }
   if (old && !force && !old.el.classList.contains('folded')) {
+    for (const i of items) if (i.copying && $(`copy-${i.id}`)) { $(`copy-${i.id}`).value = i.copying.part; if ($(`copy-text-${i.id}`).textContent !== copyText(i)) $(`copy-text-${i.id}`).textContent = copyText(i); }
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; const text = $(`rip-text-${i.id}`); if (text) text.textContent = percentOf(i); }
     if (old.signature === signature) return;
     const active = document.activeElement;
@@ -709,6 +732,7 @@ function renderCard(group, force) {
     libraryRow(group),
     numbering(group, items),
     trackRows(group, items),
+    formatRow(group, items),
     skipRow(group, items),
     h('ul', {}, shown.map((i) => fileRow(group, i, shown.length === 1))),
     shortTitles(group, items),
@@ -734,7 +758,7 @@ function transferRow(item) {
   const type = state.groups.find((g) => g.id === item.group)?.type;
   const until = item.deleteAt && new Date(item.deleteAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const status = {
-    queued: item.away ? 'Waiting: connect the disk it is on' : receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : 'Waiting',
+    queued: item.away ? 'Waiting: connect the disk it is on' : receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : copyText(item) ?? 'Waiting',
     sending: `Uploading, ${percent}% of ${bytes(item.size)}${speedText(item)}`,
     conflict: 'The file already exists on the server',
     done: `Done${item.tilesSent ? ', with timeline images' : ''}${!item.local ? '' : until ? `. Local copy is deleted on ${until}` : '. Local copy is kept'}`,
@@ -746,8 +770,10 @@ function transferRow(item) {
       h('p', { className: 'name', title: item.dest }, base(item.dest)),
       h('p', { className: 'soft' }, tail(parent(item.dest), type === 'tv' ? 3 : 2)),
       h('p', { className: tone }, status),
+      item.copyFailed && h('p', { className: 'warn' }, `Not converted: ${item.copyFailed}`),
+      item.copying && item.status === 'queued' && h('progress', { max: 1, value: item.copying.part, 'aria-label': 'Conversion progress' }),
       (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Progress' })),
-    h('div', { className: 'buttons' },
+    h('div', { className: 'buttons' }, checkButton(item),
       item.tiles > 0 && (item.status !== 'done' || item.local) && button('tiles', 'Show timeline images', 'link'),
       item.status === 'done' ? item.local && [button('remove', 'Delete copy', 'link danger'), button('resend', 'Send again')]
         : [button('remove', 'Cancel', 'link danger'), item.status === 'conflict' && button('overwrite', 'Overwrite'), item.error && button('retry', 'Try now')]));
@@ -946,7 +972,7 @@ function render() {
   $('transfers').hidden = !moving.length;
   $('transfer-section').hidden = !moving.length && !state.server.length;
   $('clear-done').hidden = !moving.some((i) => i.status === 'done' && !i.local);
-  $('scan').textContent = state.scan ? (state.scan.ok ? 'Jellyfin has been asked to scan the library.' : `Jellyfin scan failed: ${state.scan.error}`) : '';
+  $('scan').textContent = state.scan ? (state.scan.ok ? `Jellyfin has been asked to scan ${state.scan.names ? new Intl.ListFormat('en').format(state.scan.names) : 'all libraries'}.` : `Jellyfin scan failed: ${state.scan.error}`) : '';
 }
 let offline = false;
 let failing = null; // since when nothing has come through
@@ -1084,6 +1110,7 @@ function diskPicker() {
     const left = seen.files.filter((f) => f.kind === 'left');
     const date = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const why = (f) => ({
+      reformat: 'Being made, or waiting for you', texts: 'Kept until you clear the upload from the list, so that you can correct them',
       review: 'Ready for review. Upload or remove it on the front page', queued: 'Waiting to be uploaded', ripping: 'Being ripped now',
       copy: f.deleteAt ? (f.deleteAt <= Date.now() ? 'Uploaded. The copy is deleted in a moment' : `Uploaded. The copy is deleted ${date(f.deleteAt)}`) : 'Uploaded. The copy is kept until you remove it',
       left: `Not used by JellyUpload any more${f.changed ? `. From ${date(f.changed)}` : ''}`,
@@ -1289,8 +1316,10 @@ async function showSettings() {
     h('h3', {}, 'Languages'), h('p', { className: 'soft' }, 'The first language in the list that is on the disc becomes the default.'),
     group(row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
       row('Other languages', choice('otherLangs', { keep: 'Keep', drop: 'Remove, except the original language' })),
-      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })))),
-  pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when an upload has finished. Create the key in Jellyfin under Dashboard, API Keys.',
+      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }))),
+    h('h3', {}, 'Format'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the upload. You can choose for each disc too.'),
+    group(row('Upload', choice('ripFormat', FORMATS)))),
+  pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when all uploads are done, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
   pane('copies', 'Storage', 'Where rips and files are kept until they are uploaded. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyUpload.',

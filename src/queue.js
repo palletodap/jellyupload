@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { kindOf, normalize, parse } from './parse.js';
-import { EXTRAS, clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder } from './naming.js';
+import { EXTRAS, clean, episodeFile, findExisting, findSeason, folderName, movieFile, seasonFolder, sidecars } from './naming.js';
 import { findCopies, pickTitles } from './dvd.js';
 import { Speed } from './speed.js';
 import { Discs } from './auto.js';
@@ -20,6 +20,7 @@ export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const RESERVE = 1024 ** 3; // always leave 1 GB free
+const FORMATS = ['original', 'balanced', 'sharp', 'small']; // as on the disc, or a kind of copy that browsers can play
 const DVD = 7e9; // what a typical disc takes, to tell how many there is room for
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
 
@@ -36,8 +37,10 @@ export class Queue {
     this.items = new Map(saved.items.map((i) => [i.id, { ...i, status: i.status === 'sending' ? 'queued' : i.status, nextTry: 0 }]));
     // A rip cannot be resumed; the disc is read again after a restart.
     for (const i of this.items.values()) if (i.rip && i.rip !== 'done') this.items.delete(i.id);
+    for (const i of this.items.values()) delete i.copying; // starts over
     this.groups = new Map(saved.groups.map((g) => [g.id, { ...g, searching: false, ...(g.menus === 'reading' && { menus: 0 }) }]));
-    this.needScan = saved.needScan ?? false;
+    this.toScan = new Set(saved.toScan ?? []); // our libraries with something new that Jellyfin has not been told about
+    this.scanSince = Date.now();
     this.leftovers = saved.leftovers ?? [];
     this.receiving = new Set();
     this.present = new Set();
@@ -51,7 +54,7 @@ export class Queue {
 
   save() {
     this.dirty = false;
-    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], needScan: this.needScan, leftovers: this.leftovers });
+    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], toScan: [...this.toScan], leftovers: this.leftovers });
   }
   applySettings() {
     this.abort?.abort(new Error('The settings were changed'));
@@ -103,7 +106,7 @@ export class Queue {
     const folder = disk ? this.disks.folder(disk) : this.stage;
     const found = new Map();
     for (const name of (await fs.readdir(folder)).sort()) {
-      const id = name.replace(/\.trickplay$/, '');
+      const id = name.replace(/\.(trickplay|copy)$/, '');
       if (found.has(id)) found.get(id).names.push(name); else found.set(id, { names: [name] });
     }
     const files = await Promise.all([...found].map(async ([id, { names }]) => {
@@ -113,6 +116,7 @@ export class Queue {
         const deleteAt = item.status === 'done' ? this.deleteAt(item) : null;
         return { id, size, kind: item.status === 'done' ? 'copy' : item.status === 'review' ? 'review' : 'queued', name: item.dest ? posix.basename(item.dest) : item.name, ...(item.status === 'done' && { deleteAt: Number.isFinite(deleteAt) ? deleteAt : null }) };
       }
+      if (item?.copy && (item.disk ?? '') === disk) return { id, size, kind: 'texts', name: `Subtitles for ${posix.basename(item.dest)}` };
       if (this.keeps?.(id)) return { id, size, kind: 'reformat', name: 'A copy for browsers, under Reformat' };
       const rip = id.startsWith('rip-');
       if (rip && this.rippingTo(disk)) return { id, size, kind: 'ripping' };
@@ -184,10 +188,13 @@ export class Queue {
   }
   stagePath(item) { return join(this.folderOf(item), item.id); }
   tilesPath(item) { return `${this.stagePath(item)}.trickplay`; }
+  copyPath(item) { return `${this.stagePath(item)}.copy`; } // what goes with a video that was converted
   async removeStaged(item) {
     if (this.away(item)) { this.leftovers.push({ id: item.id, disk: item.disk }); return; } // when the disk is back
     await fs.rm(this.stagePath(item), { force: true });
     await fs.rm(this.tilesPath(item), { recursive: true, force: true });
+    // Subtitles that may be wrong can be corrected as long as the video is in the list.
+    if (!(item.status === 'done' && this.items.has(item.id) && item.copy?.subs.some((s) => s.hard))) await fs.rm(this.copyPath(item), { recursive: true, force: true });
   }
 
   // The space needed by what is on its way in: from browsers, and from discs that are being ripped.
@@ -199,8 +206,38 @@ export class Queue {
       sum += i.rip ? i.size * (1 - i.ripped) : i.size - i.received;
       if (i.rip) extra.set(i.group, Math.max(i.size, extra.get(i.group) ?? 0));
     }
-    return [...extra.values()].reduce((a, b) => a + b, sum);
+    // They are converted one at a time, and each needs room for one more.
+    const convert = [...this.items.values()].filter((i) => (i.disk ?? null) === disk && (this.needsCopy(i) || (i.rip && i.rip !== 'done' && i.format !== 'original'))).map((i) => i.size);
+    return [...extra.values()].reduce((a, b) => a + b, sum) + Math.max(0, ...convert);
   }
+
+  // --- Copies for browsers instead of what is on the disc ---
+  formatOf(group) { return group.format ?? (this.itemsOf(group).some((i) => i.rip === 'pending') ? this.settings.values.ripFormat : 'original'); }
+  // Gives the files the right ending. What has been converted, or is being, stays as it is.
+  applyFormat(group) {
+    if (!group.disc) return;
+    const format = this.formatOf(group);
+    for (const i of this.itemsOf(group, 'review')) if (i.rip && !i.copy && !i.copying && !i.copyFailed) Object.assign(i, { format, name: format === 'original' ? 'title.mkv' : 'title.mp4' });
+  }
+  needsCopy(i) { return Boolean(i.format) && i.format !== 'original' && !i.copy && !i.copyFailed && i.rip === 'done' && ['review', 'queued'].includes(i.status); }
+  // Those that have been approved first.
+  nextCopy() {
+    const all = [...this.items.values()].filter((i) => this.needsCopy(i) && !this.away(i));
+    return all.find((i) => i.status === 'queued') ?? all[0] ?? null;
+  }
+  async copyDone(item, copy) {
+    const { size } = await fs.stat(this.stagePath(item));
+    Object.assign(item, { copy, size, received: size, copyWait: null });
+    this.save();
+    this.kick();
+  }
+  // The title is uploaded as it was on the disc instead.
+  copyFailed(item, message) {
+    Object.assign(item, { copyFailed: message, copyWait: null, name: 'title.mkv', ...(item.dest && { dest: item.dest.replace(/\.mp4$/, '.mkv') }) });
+    this.save();
+    this.kick();
+  }
+  textsOf(item) { return item.copy ? sidecars(item.dest.replace(/\.[^./]+$/, ''), item.copy.subs) : []; }
 
   // --- Receiving from the browser ---
   async add({ path, size, modified }) {
@@ -348,13 +385,15 @@ export class Queue {
   // self: started by full auto.
   async startRip(groupId, { auto, self }) {
     const group = this.group(groupId);
+    const format = this.formatOf(group);
     const pending = this.itemsOf(group).filter((i) => i.rip === 'pending');
     const items = pending.filter((i) => i.selected);
     if (!items.length) throw new HttpError(400, 'Choose at least one title on the disc');
     const { disk, free } = await this.room();
     if (free - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
     for (const i of pending) if (i.selected) Object.assign(i, { rip: 'waiting', disk }); else this.items.delete(i.id);
-    Object.assign(group, { auto: Boolean(auto), self: Boolean(self), waits: null });
+    Object.assign(group, { format, auto: Boolean(auto), self: Boolean(self), waits: null });
+    this.applyFormat(group);
     this.save();
     return items;
   }
@@ -364,6 +403,7 @@ export class Queue {
     const { size } = await fs.stat(this.stagePath(item));
     Object.assign(item, { rip: 'done', ripped: 1, phase: null, size, received: size });
     this.save();
+    this.onCopy?.();
   }
   // Uploads each title as soon as it has been ripped, while the rest of the disc is still being ripped.
   async autoApprove() {
@@ -389,11 +429,13 @@ export class Queue {
     const group = this.group(id);
     if ('library' in input) group.library = this.settings.libraries(group.type).find((l) => l.id === input.library)?.id ?? null;
     if ('auto' in input) group.auto = Boolean(input.auto);
+    if (FORMATS.includes(input.format)) group.format = input.format;
     if ('tracks' in input) this.pickTracks(group, input.tracks);
     if (input.skipThere) for (const i of this.itemsOf(group)) if (i.rip === 'pending' && i.there) i.selected = false;
     if ('firstEpisode' in input) this.numberEpisodes(group, integer(input.season) ?? 1, integer(input.firstEpisode));
     await this.refresh(group);
     this.save();
+    this.onCopy?.();
   }
 
   // --- Title and path ---
@@ -414,6 +456,7 @@ export class Queue {
 
   async refresh(group) {
     const turn = group.turn = (group.turn ?? 0) + 1;
+    this.applyFormat(group);
     const items = this.itemsOf(group, 'review');
     if (!group.match || !items.length) { this.dirty = true; return; }
     try {
@@ -658,6 +701,7 @@ export class Queue {
     if (item.status === 'review' && item.rip === 'done') this.discs.drop((d) => d.state === 'ok' && d.group === item.group);
     this.onRemove?.(item);
     if (this.active === item) { this.abort.abort(new Error('Cancelled')); await this.working; }
+    await this.stopCopy?.(item);
     if (this.drawing?.item === item) { this.drawing.abort.abort(); await this.drawing.done; }
     await this.removeStaged(item);
     if (item.part && item.status !== 'done') this.target.remove(item.part).catch(() => {});
@@ -690,7 +734,10 @@ export class Queue {
     this.kick();
   }
   clearDone() {
-    for (const i of this.items.values()) if (i.status === 'done' && !i.local) this.items.delete(i.id);
+    for (const i of this.items.values()) if (i.status === 'done' && !i.local) {
+      this.items.delete(i.id);
+      if (i.copy) this.removeStaged(i).catch((e) => console.error(e.message));
+    }
     this.prune();
   }
   prune() {
@@ -731,6 +778,20 @@ export class Queue {
     for (let n = item.tiles; (await target.size(posix.join(dir, `${n}.jpg`))) !== null; n++) await target.remove(posix.join(dir, `${n}.jpg`));
   }
 
+  // The subtitles of a video that was converted. false: another file has the name.
+  async sendTexts(item, signal) {
+    const { target } = this;
+    const files = await Promise.all(this.textsOf(item).map(async (f) => ({ ...f, here: join(this.copyPath(item), f.from), size: (await fs.stat(join(this.copyPath(item), f.from))).size })));
+    // One with the same size was sent before an interruption.
+    if (!item.overwrite) for (const f of files) if (![null, f.size].includes(await target.size(f.to))) return false;
+    for (const [n, f] of files.entries()) {
+      const part = `${item.part}.${n}.text`;
+      await sendFile(target, f.here, part, { offset: 0, exists: false, signal });
+      await target.rename(part, f.to, true);
+    }
+    return true;
+  }
+
   // --- Sending ---
   kick() {
     if (this.closed) return;
@@ -738,8 +799,8 @@ export class Queue {
     this.expire();
     this.draw();
     if (this.working) return;
-    const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.away(i) && !this.needsTiles(i));
-    const work = next ? this.send(next) : this.needScan && ![...this.items.values()].some((i) => i.status === 'queued') ? this.scan() : null;
+    const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.away(i) && !this.needsTiles(i) && !this.needsCopy(i));
+    const work = next ? this.send(next) : this.needScan && this.mayScan() ? this.scan() : null;
     if (!work) return;
     this.working = work.catch((e) => console.error(e)).finally(() => { this.working = null; if (next) this.kick(); });
   }
@@ -769,6 +830,7 @@ export class Queue {
         signal.throwIfAborted();
         await target.mkdirp(posix.dirname(item.dest));
         if (!item.overwrite && (await target.size(item.dest)) !== null) { item.status = 'conflict'; return; }
+        if (item.copy && !(await this.sendTexts(item, signal))) { item.status = 'conflict'; return; }
         if (item.tiles) {
           try { await this.sendTiles(item, signal); item.tilesSent = true; } catch (e) {
             signal.throwIfAborted();
@@ -782,7 +844,7 @@ export class Queue {
       this.listings.clear(); // the server has something new
       Object.assign(item, { status: 'done', sent: item.size, finished: Date.now(), attempts: 0, local: true });
       this.serverMeasured = 0; // there is less room now
-      this.needScan = true;
+      this.changed(posix.dirname(posix.dirname(item.part)));
       this.listings.clear();
       await this.expire();
     } catch (e) {
@@ -797,15 +859,29 @@ export class Queue {
     }
   }
 
+  // Something new is in the library at `root`.
+  changed(root) {
+    if (!this.toScan.size) this.scanSince = Date.now();
+    this.toScan.add(root);
+    this.dirty = true;
+  }
+  get needScan() { return this.toScan.size > 0; }
+  // Not before all uploads are done. More that is on its way from a disc or from Reformat is waited for too, but not for more than an hour.
+  mayScan() {
+    const items = [...this.items.values()];
+    if (items.some((i) => i.status === 'queued' && !this.needsCopy(i)) || this.sendingCopy?.()) return false;
+    const more = items.some((i) => (i.status === 'queued') || (['waiting', 'ripping'].includes(i.rip) && this.groups.get(i.group)?.auto)) || this.makingCopies?.();
+    return !more || Date.now() - this.scanSince > 3600000;
+  }
   async scan() {
-    this.needScan = false;
+    const roots = [...this.toScan];
+    this.toScan.clear();
+    this.dirty = true;
     const { jellyfinUrl, jellyfinKey } = this.settings.values;
     if (!jellyfinUrl || !jellyfinKey) return;
     try {
-      await jellyfin(this.settings.values, '/Library/Refresh', 'POST');
-      this.scanStatus = { ok: true, at: Date.now() };
+      this.scanStatus = { ok: true, at: Date.now(), names: await scanLibraries(this.settings.values, roots, this.settings.libraries()) };
     } catch (e) { this.scanStatus = { ok: false, at: Date.now(), error: e.message }; }
-    this.dirty = true;
   }
 
   state() {
@@ -821,6 +897,31 @@ export class Queue {
   }
 }
 
+// The libraries in Jellyfin that hold the folder of one of ours. The server and Jellyfin may see the same folder under different
+// paths, so the one whose path ends most like ours is chosen, or else the one with the same name. Several when it is a tie.
+export function matchLibraries(folders, { path, name }) {
+  const parts = (p) => String(p).toLowerCase().split(/[\\/]+/).filter(Boolean);
+  const ours = parts(path);
+  const points = folders.map((f) => Math.max(0, ...(f.Locations ?? []).map((l) => {
+    const theirs = parts(l);
+    if (theirs.length && theirs.every((p, n) => p === ours[n])) return 1000 + theirs.length; // the folder itself, or one around it
+    let n = 0;
+    while (n < Math.min(ours.length, theirs.length) && ours.at(-1 - n) === theirs.at(-1 - n)) n++;
+    return n;
+  })));
+  const best = Math.max(0, ...points);
+  if (best) return folders.filter((f, n) => points[n] === best);
+  return folders.filter((f) => name && f.Name?.toLowerCase() === name.toLowerCase());
+}
+// Asks Jellyfin to look for new files in the libraries at `roots`. Returns their names, or null when it had to be asked to scan everything.
+export async function scanLibraries(settings, roots, libraries) {
+  const folders = (await (await jellyfin(settings, '/Library/VirtualFolders')).json()).filter((f) => f.ItemId);
+  const found = roots.map((path) => matchLibraries(folders, { path, name: libraries.find((l) => l.path === path)?.name }));
+  if (found.some((f) => !f.length)) { await jellyfin(settings, '/Library/Refresh', 'POST'); return null; }
+  const all = [...new Set(found.flat())];
+  for (const f of all) await jellyfin(settings, `/Items/${encodeURIComponent(f.ItemId)}/Refresh?Recursive=true&ImageRefreshMode=Default&MetadataRefreshMode=Default&ReplaceAllImages=false&ReplaceAllMetadata=false`, 'POST');
+  return all.map((f) => f.Name);
+}
 export async function jellyfin({ jellyfinUrl, jellyfinKey }, path, method = 'GET') {
   const res = await fetch(jellyfinUrl.replace(/\/+$/, '') + path, {
     method, headers: { authorization: `MediaBrowser Token="${jellyfinKey}"` }, signal: AbortSignal.timeout(15000),

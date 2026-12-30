@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { rmSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { EXTRAS } from './naming.js';
+import { EXTRAS, sidecars } from './naming.js';
 import { kindOf } from './parse.js';
 import { language, languageList } from './tracks.js';
 import { readable, readSubtitles, toVtt, write } from './ocr.js';
@@ -99,7 +99,14 @@ export class Reformat {
     }
     this.sweep(this.queue.stage);
     // The queue shows what is on the disks, and must leave this alone.
-    this.queue.keeps = (name, disk) => this.jobs.some((j) => (name ? name === `reformat-${j.id}` : j.disk === disk && ['working', 'ready', 'outbox', 'sending'].includes(j.status)));
+    this.queue.keeps = (name, disk) => (!name && this.item && (this.item.disk ?? '') === disk) || this.jobs.some((j) => (name ? name === `reformat-${j.id}` : j.disk === disk && ['working', 'ready', 'outbox', 'sending'].includes(j.status)));
+    // Titles from discs that are converted before they are uploaded. They go before the list.
+    Object.assign(this, { item: null, itemRetryAt: 0 });
+    this.queue.onCopy = () => { this.itemRetryAt = 0; this.pump(); };
+    this.queue.stopCopy = async (item) => { if (this.item === item) { this.aborts.get(item.id)?.abort(); await this.making; } };
+    // Jellyfin is asked to scan when these are done.
+    this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
+    this.queue.makingCopies = () => !this.paused && !this.trouble && this.jobs.some((j) => j.auto && ['waiting', 'working'].includes(j.status));
     this.timer = setInterval(() => this.pump(), 5000);
     this.timer.unref();
     this.pump();
@@ -123,10 +130,18 @@ export class Reformat {
     };
   }
   find(id, statuses = null) {
-    const job = this.jobs.find((j) => j.id === id);
+    const job = this.jobs.find((j) => j.id === id) ?? this.fromDisc(id);
     if (!job) throw new HttpError(404, 'It is no longer in the list');
     if (statuses && !statuses.includes(job.status)) throw new HttpError(409, 'There is no finished copy');
     return job;
+  }
+  // A title from a disc that was converted, seen as one from the list.
+  fromDisc(id) {
+    const item = this.queue.items.get(id);
+    if (!item?.copy || !item.dest || this.queue.away(item)) return null;
+    const base = item.dest.replace(/\.[^./]+$/, '');
+    const { subs } = item.copy;
+    return { id, base, subs, item, folder: this.queue.copyPath(item), status: item.status === 'done' ? 'sent' : item.status === 'sending' ? 'sending' : 'ready', root: item.part && posix.dirname(posix.dirname(item.part)), sent: sidecars(base, subs).map((f) => f.to) };
   }
   details(id) { const { folder, ...job } = this.find(id); return job; }
   libraries() { return this.settings.values.libraries.filter((l) => l.path); }
@@ -208,11 +223,46 @@ export class Reformat {
   pump() {
     if (this.closing) return;
     const now = Date.now();
+    const item = !this.making && now >= this.itemRetryAt && this.queue.nextCopy();
+    if (item) {
+      this.item = item;
+      this.making = this.convertItem(item).catch((e) => { console.error(e); this.itemRetryAt = Date.now() + 30000; }).finally(() => { this.making = this.item = null; this.pump(); });
+    }
     const next = !this.making && !this.paused && now >= this.retryAt && this.jobs.find((j) => j.status === 'waiting');
     if (next) this.making = this.work(next).catch((e) => { console.error(e); this.later(e.message); }).finally(() => { this.making = null; this.save(); this.pump(); });
     else if (!this.making && !this.jobs.some((j) => j.status === 'waiting')) this.trouble = null;
     const out = !this.sending && this.jobs.find((j) => j.status === 'outbox' && (j.again ?? 0) <= now);
     if (out) this.sending = this.send(out).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
+  }
+  async convertItem(item) {
+    const { queue } = this;
+    const source = queue.stagePath(item);
+    const wait = (message) => { item.copyWait = message; this.itemRetryAt = Date.now() + 30000; queue.dirty = true; };
+    let space;
+    try { space = await fs.statfs(queue.folderOf(item)); } catch (e) { return wait(e.message); }
+    if (space.bavail * space.bsize - RESERVE < item.size) return wait('There is not enough space to convert it. It goes on when there is');
+    if ((item.copyTries = (item.copyTries ?? 0) + 1) > 3) return queue.copyFailed(item, 'It was interrupted several times');
+    const abort = new AbortController();
+    this.aborts.set(item.id, abort);
+    // What is shown while it goes on. The rest is only needed here.
+    const job = item.copying = { phase: 'reading', part: 0, left: null, speedNow: null };
+    const work = { path: source, here: true, name: item.rel, size: item.size, quality: item.format, folder: queue.copyPath(item), notes: [], started: Date.now() };
+    const both = new Proxy(work, { set(o, key, value) { o[key] = value; if (Object.hasOwn(job, key)) job[key] = value; return true; } });
+    queue.save();
+    try {
+      await fs.rm(work.folder, { recursive: true, force: true });
+      await this.make(both, abort.signal);
+      abort.signal.throwIfAborted();
+      await fs.rename(join(work.folder, 'copy.mp4'), source);
+      delete item.copying;
+      await queue.copyDone(item, { subs: work.subs, notes: work.notes, before: work.before, after: work.after, took: work.took });
+    } catch (e) {
+      delete item.copying;
+      await fs.rm(work.folder, { recursive: true, force: true }).catch(() => {});
+      if (abort.signal.aborted) item.copyTries--; // cancelled, or the program is stopping
+      else { console.log(`Reformat ${work.name}: ${e.message}`); queue.copyFailed(item, e.message); }
+    } finally { this.aborts.delete(item.id); }
+    return null;
   }
   // The server or a disk is away, or there is no space. The films wait.
   later(message) { this.trouble = message; this.retryAt = Date.now() + 30000; }
@@ -260,7 +310,7 @@ export class Reformat {
   async make(job, signal) {
     await fs.mkdir(job.folder, { recursive: true });
     let source = job.path;
-    if (this.settings.values.storage !== 'local') {
+    if (!job.here && this.settings.values.storage !== 'local') {
       source = join(job.folder, 'original');
       const from = Date.now();
       await this.withTarget((t) => fetchFile(t, job.path, source, { size: job.size, signal, onProgress: (n) => this.progress(job, from, n / job.size) }));
@@ -309,7 +359,8 @@ export class Reformat {
   // The subtitles in the user's languages, or all of them when none of those are there, as files of text.
   async subtitles(job, info, source, signal) {
     const mine = languageList(this.settings.values.subLangs);
-    const wanted = info.subs.some((s) => mine.includes(s.lang)) ? info.subs.filter((s) => mine.includes(s.lang)) : info.subs;
+    // On a disc, the user has chosen already.
+    const wanted = !job.here && info.subs.some((s) => mine.includes(s.lang)) ? info.subs.filter((s) => mine.includes(s.lang)) : info.subs;
     if (!wanted.length) return [];
     const models = await readable();
     const pictures = wanted.filter((s) => s.codec === 'dvd_subtitle' && models.includes(s.lang));
@@ -329,7 +380,7 @@ export class Reformat {
       await fs.writeFile(join(job.folder, file), srt);
       const placed = ass ? `sub-${done.length}.ass` : null;
       if (placed) await fs.writeFile(join(job.folder, placed), ass);
-      done.push({ file, placed, lang: s.lang, forced: s.forced, ...more });
+      done.push({ file, placed, lang: s.lang, forced: s.forced, ...(job.here && { on: s.on }), ...more });
     };
     for (const s of wanted) if (TEXT.has(s.codec)) {
       const out = join(job.folder, 'text.srt');
@@ -402,20 +453,14 @@ export class Reformat {
         for (const f of before) if (job.sent.includes(f.to) && !after.some((x) => x.to === f.to)) await target.remove(f.to).catch(() => {});
       });
       job.sent = after.map((f) => f.to);
-      this.queue.needScan = true;
+      this.queue.changed(job.root);
     }
-    this.save();
+    if (job.item) this.queue.save(); else this.save();
   }
   // Every file of a copy, and where it goes: the folder of the original, with a name of its own.
   files(job) {
-    const base = posix.join(posix.dirname(job.path), copyName(job.name));
-    const seen = new Map();
-    return [{ from: 'copy.mp4', to: `${base}.mp4` }, ...job.subs.flatMap((s) => {
-      const name = `.${s.lang ?? 'und'}${s.forced ? '.forced' : ''}`;
-      seen.set(name, (seen.get(name) ?? 0) + 1);
-      const end = `${name}${seen.get(name) > 1 ? `.${seen.get(name)}` : ''}`;
-      return [{ from: s.file, to: `${base}${end}.srt` }, ...(s.placed ? [{ from: s.placed, to: `${base}.Placed${end}.ass` }] : [])];
-    })];
+    const base = job.base ?? posix.join(posix.dirname(job.path), copyName(job.name));
+    return [{ from: 'copy.mp4', to: `${base}.mp4` }, ...sidecars(base, job.subs)];
   }
   // One, or all that are finished.
   approve(id) {
@@ -457,7 +502,7 @@ export class Reformat {
       Object.assign(job, { status: 'sent', phase: null, sent: files.map((f) => f.to) });
       // The subtitles that may be wrong can still be corrected.
       await fs.rm(job.subs.some((s) => s.hard) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
-      this.queue.needScan = true;
+      this.queue.changed(job.root);
       this.retryAt = 0; // there is more space now
     } catch (e) {
       if (this.closing) this.back(job, 'outbox');

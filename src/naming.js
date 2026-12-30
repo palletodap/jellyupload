@@ -55,6 +55,16 @@ export function episodeFile(m, item, episodeTitle) {
   const name = episodeTitle ? ` - ${clean(episodeTitle)}` : '';
   return `${label(m)} S${pad(item.season)}E${range}${name}${suffix(item)}`;
 }
+// The subtitles that were made into text for a video: { from: the file here, to: where it goes }. `base` is the path without the ending.
+export function sidecars(base, subs) {
+  const seen = new Map();
+  return subs.flatMap((s) => {
+    const name = `.${s.lang ?? 'und'}${s.on ? '.default' : ''}${s.forced ? '.forced' : ''}`;
+    seen.set(name, (seen.get(name) ?? 0) + 1);
+    const end = `${name}${seen.get(name) > 1 ? `.${seen.get(name)}` : ''}`;
+    return [{ from: s.file, to: `${base}${end}.srt` }, ...(s.placed ? [{ from: s.placed, to: `${base}.Placed${end.replace('.default', '')}.ass` }] : [])];
+  });
+}
 // Extra material, by the folder names Jellyfin knows. The text names those the user has not named.
 export const EXTRAS = { extras: 'Extra', 'behind the scenes': 'Behind the scenes', 'deleted scenes': 'Deleted scene', interviews: 'Interview', featurettes: 'Featurette', trailers: 'Trailer' };
 export const seasonFolder = (n) => `Season ${pad(n)}`;
