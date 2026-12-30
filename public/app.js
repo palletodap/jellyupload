@@ -1418,7 +1418,7 @@ async function pickFilm(path) {
   fill('');
 }
 function confirmFilm(file) {
-  const quality = h('select', {}, h('option', { value: 'sharp' }, 'Sharpest, often as large as the original'), h('option', { value: 'small' }, 'Smaller file, a little softer and slower'));
+  const quality = h('select', {}, h('option', { value: 'balanced' }, 'Sharp, usually smaller than the original'), h('option', { value: 'sharp' }, 'Sharpest, often larger than the original'), h('option', { value: 'small' }, 'Smaller file, a little softer'));
   openDialog('Make a copy for browsers', h('p', { className: 'name' }, file.name), h('p', { className: 'soft' }, `${bytes(file.size)}. The original is only read. When the copy is ready, you can watch it here before you decide what to do with it.`),
     h('label', { className: 'speed' }, 'Picture', quality), h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (e) => {
       e.target.disabled = true;

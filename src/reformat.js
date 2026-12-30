@@ -15,7 +15,7 @@ import { HttpError } from './queue.js';
 const RESERVE = 2 * 1024 ** 3;
 const LABEL = 'Browser'; // Jellyfin shows it as a version of the movie
 const TEXT = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
-const QUALITY = { sharp: { preset: 'medium', crf: '16' }, small: { preset: 'slow', crf: '19' } };
+const QUALITY = { balanced: { preset: 'slow', crf: '17' }, sharp: { preset: 'medium', crf: '16' }, small: { preset: 'slow', crf: '19' } };
 const DEINTERLACE = 'bwdif=mode=send_frame:parity=auto:deint=interlaced';
 
 const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => {
@@ -45,14 +45,14 @@ export async function probe(path, signal) {
 
 // What ffmpeg is asked to do. Only what browsers cannot play is converted; the rest is copied as it is.
 // `whole` is what isWhole found out.
-export function plan(info, quality = 'sharp', whole = false) {
+export function plan(info, quality = 'balanced', whole = false) {
   const { video, audio } = info;
   const keep = video.codec === 'h264' && video.plain && video.progressive;
   const args = ['-map', `0:${video.index}`, ...audio.flatMap((a) => ['-map', `0:${a.index}`]), '-map_metadata', '0', '-map_chapters', '0', '-sn', '-dn'];
   if (keep) args.push('-c:v', 'copy');
   else {
     // Browsers need square pixels.
-    const { preset, crf } = QUALITY[quality] ?? QUALITY.sharp;
+    const { preset, crf } = QUALITY[quality] ?? QUALITY.balanced;
     // With whole pictures, only those few that still have stripes are changed.
     const match = whole ? 'fieldmatch=mode=pc_n:combmatch=full,' : '';
     args.push('-vf', `${match}${DEINTERLACE},scale=trunc(iw*sar/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1,format=yuv420p`,
@@ -142,7 +142,7 @@ export class Reformat {
       if (free - RESERVE < size * (local ? 1 : 2)) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
       this.sweep(folder);
       const id = randomUUID().slice(0, 8);
-      this.job = { id, path: source, root: library.path, type: library.type, name: posix.basename(source), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'sharp', disk, folder: join(folder, `reformat-${id}`), status: 'working', phase: 'fetching', part: 0, notes: [], started: Date.now() };
+      this.job = { id, path: source, root: library.path, type: library.type, name: posix.basename(source), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'balanced', disk, folder: join(folder, `reformat-${id}`), status: 'working', phase: 'fetching', part: 0, notes: [], started: Date.now() };
       this.save();
     } finally { this.starting = false; }
     this.abort = new AbortController();

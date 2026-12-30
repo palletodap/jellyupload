@@ -144,7 +144,7 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 
 Good to know:
 
-- **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. Choose **Smaller file** when you start, if space matters more. What browsers can play already is copied without any change.
+- **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. When you start, you can choose **Sharpest**, which often makes the file larger than the original, or **Smaller file**, which is a little softer. **Sharp** is in between. What browsers can play already is copied without any change.
 - **Subtitles become text**, in the languages you have chosen under **Settings, DVD**, or all of them when none of those are there. The machine reads the pictures, and makes mistakes now and then, such as *I* for *l*. You are told how many were hard to read.
 - **Text at the top.** Jellyfin shows `.srt` files at the bottom only. When a disc also has text at the top, you get the same subtitles once more, called **Placed**, which are shown where they were on the disc. Use the ordinary ones on a TV or an app that cannot play the film with *Placed* directly.
 - **Files with text.** The subtitles are saved next to the film as `.srt` files, and `.ass` for *Placed*, which you can correct in any text editor.
