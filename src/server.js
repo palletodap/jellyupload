@@ -180,9 +180,15 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET reformat': return { job: reformat.state(), list: await reformat.list(url.searchParams.get('path')) };
       case 'POST reformat': return reformat.start(await json(req));
       case 'DELETE reformat': return reformat.drop();
-      case 'POST reformat/:id': if (id !== 'send') break; return reformat.send();
+      case 'POST reformat/:id': {
+        if (id === 'send') return reformat.send();
+        if (id === 'hard') return reformat.correct((await json(req)).changes);
+        break;
+      }
       case 'GET reformat/:id': {
         if (id === 'video') return sendVideo(reformat.video(), req, res);
+        if (id === 'hard') return reformat.hard();
+        if (id === 'picture') return sendJpeg(reformat.picture(Number(url.searchParams.get('sub')), Number(url.searchParams.get('n'))), res, 'image/png');
         if (id !== 'subtitles') break;
         res.setHeader('content-type', 'text/vtt; charset=utf-8');
         res.end(await reformat.track(Math.trunc(Number(url.searchParams.get('n'))) || 0));

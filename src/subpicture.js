@@ -91,7 +91,7 @@ export function describe(data) {
   return look;
 }
 
-function png(width, height, rgba) {
+export function png(width, height, rgba) {
   const chunk = (name, body) => {
     const data = Buffer.concat([Buffer.from(name), body]);
     const out = Buffer.alloc(data.length + 8);

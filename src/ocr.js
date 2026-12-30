@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
-import { decode, describe, packets } from './subpicture.js';
+import { decode, describe, packets, png } from './subpicture.js';
 
 const MODELS = { da: 'dan', en: 'eng', no: 'nor', sv: 'swe', fi: 'fin', is: 'isl', de: 'deu', fr: 'fra', es: 'spa', it: 'ita', nl: 'nld' };
 const UNSURE = 65; // how sure Tesseract must be of a line, from 0 to 100
@@ -158,11 +158,26 @@ ${list.map((s) => `Dialogue: 0,${time(s.from)},${time(s.to)},Default,,0,0,0,,${s
 `;
 }
 
+// The files for Jellyfin. `ass` is only there when some of the subtitles are at the top.
+export function write(list) {
+  const found = list.filter((s) => s.text);
+  const top = found.filter((s) => s.top).length;
+  return { srt: toSrt(found), ass: top ? toAss(found) : null, top, count: list.length };
+}
+function toPng(pgm) {
+  const [, w, h] = /^P5\n(\d+) (\d+)\n255\n/.exec(pgm.subarray(0, 40).toString('latin1'));
+  const grey = pgm.subarray(pgm.length - w * h);
+  const rgba = Buffer.alloc(grey.length * 4, 255);
+  for (let n = 0; n < grey.length; n++) rgba.fill(grey[n], n * 4, n * 4 + 3);
+  return png(Number(w), Number(h), rgba);
+}
+
 // Reads the subtitles in `base`.idx and `base`.sub. `wide` is how much wider the picture is shown than it is stored.
-// Returns { srt, ass, count, unsure, top }, where `ass` is only there when some are at the top, and unsure is the number of subtitles that may have mistakes.
+// Returns what `write` does, and `list` with every subtitle: { from, to, top, text, picture }. The picture is a PNG, and only there
+// when the text may be wrong, so that the user can compare. `unsure` is how many that is.
 export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgress = () => {} } = {}) {
   const { palette, list } = subtitles(await fs.readFile(`${base}.idx`, 'utf8'), await fs.readFile(`${base}.sub`));
-  if (!list.length) return { srt: '', ass: null, count: 0, unsure: 0, top: 0 };
+  if (!list.length) return { ...write([]), list: [], unsure: 0 };
   await fs.mkdir(dir, { recursive: true });
   // The letters are nearly always the bright part, but not on every disc. A few of the fullest ones tell.
   const sample = [...list].sort((a, b) => b.picture.width * b.picture.height - a.picture.width * a.picture.height).slice(0, Math.min(8, list.length));
@@ -175,7 +190,9 @@ export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgr
     if (best > 85) break;
   }
   const read = await readPictures(list.map((s) => () => draw(s, palette, way, wide)), MODELS[lang], dir, signal, onProgress);
-  const found = list.map((s, n) => ({ from: s.from, to: s.to, top: s.top, ...read[n] })).filter((s) => s.text);
-  const top = found.filter((s) => s.top).length;
-  return { srt: toSrt(found), ass: top ? toAss(found) : null, top, count: list.length, unsure: list.length - found.filter((s) => s.sure >= UNSURE).length };
+  const all = list.map((s, n) => {
+    const hard = !read[n].text || read[n].sure < UNSURE;
+    return { from: s.from, to: s.to, top: s.top, text: read[n].text, picture: hard ? toPng(draw(s, palette, way, wide)) : null };
+  });
+  return { ...write(all), list: all, unsure: all.filter((s) => s.picture).length };
 }

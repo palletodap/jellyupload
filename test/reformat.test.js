@@ -85,6 +85,16 @@ test('a copy for browsers', { skip: missing }, async () => {
   await reformat.run;
   assert.equal(reformat.job.status, 'ready', reformat.job.error);
   assert.match(await reformat.track(0), /Hvad laver du her så sent på aftenen\?[\s\S]*Er du sulten\?\n- Nej tak, jeg har lige spist\./);
+  assert.deepEqual(reformat.hard(), []); // nothing was hard to read
+  const lines = [{ from: 0, to: 900, top: true, text: 'Hvod?', hard: true }, { from: 1000, to: 1900, text: 'Ja', hard: false }];
+  writeFileSync(join(reformat.job.folder, 'sub-0.json'), JSON.stringify(lines));
+  reformat.job.subs[0].hard = 1;
+  assert.deepEqual(reformat.hard()[0].lines, [{ n: 0, from: 0, to: 900, top: true, text: 'Hvod?' }]);
+  await reformat.correct([{ sub: 0, n: 0, text: ' Hvad?\n\nNej. ' }, { sub: 0, n: 1, text: 'not hard' }, { sub: 7, n: 0, text: 'x' }]);
+  assert.match(await reformat.track(0), /line:5%\nHvad\?\nNej\.\n\n2\n.*\nJa\n/);
+  assert.deepEqual([reformat.job.subs[0].placed, reformat.job.subs[0].checked], ['sub-0.ass', true]);
+  await reformat.correct([{ sub: 0, n: 0, text: '' }]);
+  assert.ok(!(await reformat.track(0)).includes('Hvad') && reformat.job.subs[0].placed === null);
   const copy = await probe(reformat.video());
   assert.deepEqual([copy.video.codec, copy.video.width, copy.audio.map((a) => [a.codec, a.lang])], ['h264', 1024, [['aac', 'da']]]);
   assert.ok(new Reformat({ dataDir, settings, queue }).job.status === 'ready' && existsSync(reformat.video())); // after a restart

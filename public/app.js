@@ -1377,7 +1377,7 @@ function jobView(job) {
     row('Size', bytes(before.size), bytes(after.size)), row('Video', video(before), video(after)), row('Audio', list(before.audio, sound), list(after.audio, sound)),
     row('Subtitles', list(before.subs, (s) => `${langName(s.lang)}, ${/dvd|pgs|dvb/.test(s.codec) ? 'pictures' : 'text'}`), list(job.subs, (s) => `${langName(s.lang)}, text`))));
   const read = job.subs.filter((s) => s.read);
-  const notes = [...read.map((s) => (s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)),
+  const notes = [...read.map((s) => (s.checked ? `${langName(s.lang)}: you have checked the ${s.hard} subtitles that were hard to read.` : s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)),
     ...read.filter((s) => s.top).map((s) => `${langName(s.lang)}: ${s.top} of them are at the top of the picture. Choose Placed in Jellyfin to see them there.`), ...job.notes.map((n) => `${n}.`)];
   const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
   if (job.status === 'sent') {
@@ -1385,7 +1385,8 @@ function jobView(job) {
       h('p', { className: 'job-notes soft' }, job.type === 'tv' ? 'Jellyfin may show the episode twice. Delete the one you do not want there.' : 'In Jellyfin, choose Browser under Version on the page of the movie.'), h('div', { className: 'card-foot' }, drop('Close', ''))];
   }
   return [head(`The copy is ready${job.took ? `, after ${job.took < 60 ? 'less than a minute' : minutes(job.took)}` : ''}`, 'It is only on this machine until you put it in your library.', 'good'), ...body,
-    h('div', { className: 'card-foot' }, drop('Delete the copy', 'link danger'), h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
+    h('div', { className: 'card-foot' }, drop('Delete the copy', 'link danger'), job.subs.some((s) => s.hard) && h('button', { type: 'button', onclick: () => correctText(job) }, 'Check subtitles'),
+      h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
       h('button', { type: 'button', className: 'primary', onclick: () => act(() => api('POST', 'reformat/send')) }, 'Put it next to the original'))];
 }
 // The real file, just as a browser gets it from Jellyfin. If it plays here, nothing has to be converted.
@@ -1394,6 +1395,24 @@ function watchCopy(job) {
   const video = h('video', { className: 'copy', controls: true, autoplay: true, playsInline: true, src: '/api/reformat/video', onerror: () => { problem.hidden = false; } },
     job.subs.map((s, n) => h('track', { kind: 'subtitles', src: `/api/reformat/subtitles?n=${n}`, srclang: s.lang ?? 'und', label: langName(s.lang), default: n === 0 })));
   openDialog(job.name, video, problem, h('p', { className: 'soft' }, 'This is the copy itself, and nothing is converted while you watch. Look for stripes when something moves, check that sound and picture fit, and read some of the subtitles.'));
+}
+// The picture from the disc above the text that was read, for each that may be wrong.
+async function correctText(job) {
+  let tracks;
+  try { tracks = await api('GET', 'reformat/hard'); } catch (e) { notice(e.message); return; }
+  const fields = [];
+  const line = (sub, { n, from, text, top }) => {
+    const field = h('textarea', { rows: 2, defaultValue: text, 'aria-label': 'Text', spellcheck: true });
+    fields.push({ sub, n, field });
+    return h('li', {}, h('p', { className: 'soft' }, `At ${clock(from / 1000)}${top ? ', at the top' : ''}`), h('img', { src: `/api/reformat/picture?sub=${sub}&n=${n}&job=${job.id}`, alt: 'The subtitle on the disc', loading: 'lazy' }), field);
+  };
+  const save = h('button', { type: 'button', className: 'primary', onclick: async () => {
+    save.disabled = true;
+    try { await api('POST', 'reformat/hard', { changes: fields.map(({ sub, n, field }) => ({ sub, n, text: field.value })) }); closeDialog(); await poll(); } catch (e) { notice(e.message); save.disabled = false; }
+  } }, 'Save');
+  openDialog('Check subtitles', h('p', { className: 'soft' }, 'These were hard to read. Compare the text with the picture from the disc, and correct it. Empty the field to leave a subtitle out.'),
+    ...tracks.map((t) => h('section', {}, h('h3', {}, langName(t.lang)), h('ul', { className: 'hard' }, t.lines.map((l) => line(t.sub, l))))),
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), save));
 }
 async function pickFilm(path) {
   const box = $('reformat-pick');

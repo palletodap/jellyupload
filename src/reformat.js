@@ -7,7 +7,7 @@ import { rmSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { kindOf } from './parse.js';
 import { language, languageList } from './tracks.js';
-import { readable, readSubtitles, toVtt } from './ocr.js';
+import { readable, readSubtitles, toVtt, write } from './ocr.js';
 import { createTarget, fetchFile, sendFile } from './target.js';
 import { readJson, writeJson } from './settings.js';
 import { HttpError } from './queue.js';
@@ -218,8 +218,17 @@ export class Reformat {
     const models = await readable();
     const pictures = wanted.filter((s) => s.codec === 'dvd_subtitle' && models.includes(s.lang));
     const done = [];
-    const keep = async (s, srt, { ass, ...more }) => {
+    const keep = async (s, srt, { ass, list, ...more }) => {
       if (!srt.trim()) return;
+      if (more.unsure) { // kept until the copy is sent, so that the user can correct them
+        const lines = [];
+        for (const [n, { picture, ...line }] of list.entries()) {
+          if (picture) await fs.writeFile(join(job.folder, `hard-${done.length}-${n}.png`), picture);
+          lines.push({ ...line, hard: Boolean(picture) });
+        }
+        writeJson(join(job.folder, `sub-${done.length}.json`), lines);
+        more.hard = more.unsure;
+      }
       const file = `sub-${done.length}.srt`;
       await fs.writeFile(join(job.folder, file), srt);
       const placed = ass ? `sub-${done.length}.ass` : null;
@@ -240,8 +249,8 @@ export class Reformat {
         this.step(job, 'subtitles');
         const from = Date.now();
         for (const [n, s] of pictures.entries()) {
-          const { srt, ass, count, unsure, top } = await readSubtitles(base(s), s.lang, join(job.folder, 'ocr'), { wide: info.video.wide, signal, onProgress: (p) => this.progress(job, from, (n + p) / pictures.length) });
-          await keep(s, srt, { read: true, ass, count, unsure, top });
+          const { srt, ass, list, count, unsure, top } = await readSubtitles(base(s), s.lang, join(job.folder, 'ocr'), { wide: info.video.wide, signal, onProgress: (p) => this.progress(job, from, (n + p) / pictures.length) });
+          await keep(s, srt, { read: true, ass, list, count, unsure, top });
         }
       } catch (e) { if (signal.aborted) throw e; job.notes.push(`The subtitles could not be read: ${e.message}`); }
       await Promise.all([fs.rm(join(job.folder, 'ocr'), { recursive: true, force: true }), ...pictures.flatMap((s) => ['idx', 'sub'].map((x) => fs.rm(`${base(s)}.${x}`, { force: true })))]);
@@ -260,6 +269,32 @@ export class Reformat {
     const sub = this.ready().subs[n];
     if (!sub) throw new HttpError(404, 'Not found');
     return toVtt(await fs.readFile(join(this.job.folder, sub.file), 'utf8'));
+  }
+  // The subtitles that may be wrong, for the user to look at, and what the user made of them.
+  hard() {
+    const { subs, folder } = this.ready();
+    return subs.flatMap((s, sub) => (s.hard ? [{ sub, lang: s.lang, lines: readJson(join(folder, `sub-${sub}.json`), []).flatMap(({ hard, ...line }, n) => (hard ? [{ n, ...line }] : [])) }] : []));
+  }
+  picture(sub, n) { return join(this.ready().folder, `hard-${Math.trunc(sub) || 0}-${Math.trunc(n) || 0}.png`); }
+  async correct(changes) {
+    const { subs, folder } = this.ready();
+    if (!Array.isArray(changes)) throw new HttpError(400, 'Nothing to save');
+    for (const [sub, s] of subs.entries()) {
+      const mine = changes.filter((c) => c?.sub === sub);
+      if (!s.hard || !mine.length) continue;
+      const file = join(folder, `sub-${sub}.json`);
+      const lines = readJson(file, []);
+      // An empty line would end the subtitle in the file.
+      for (const { n, text } of mine) if (lines[n]?.hard) lines[n].text = String(text ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n').slice(0, 500);
+      writeJson(file, lines);
+      const { srt, ass, top } = write(lines);
+      await fs.writeFile(join(folder, s.file), srt);
+      const placed = ass ? s.file.replace(/srt$/, 'ass') : null;
+      if (placed) await fs.writeFile(join(folder, placed), ass);
+      Object.assign(s, { placed, top, checked: true });
+    }
+    this.save();
+    return this.state();
   }
   // Puts the copy in the folder of the original, with a name of its own. Never over another file.
   async send() {
