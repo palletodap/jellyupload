@@ -22,6 +22,7 @@ export class HttpError extends Error {
 const RESERVE = 1024 ** 3; // always leave 1 GB free
 const FORMATS = ['original', 'mp4']; // as on the disc, or a copy that browsers can play
 const CHECKS = [10, 30, 90, 180, 360, 600, 1200, 1800]; // seconds after Jellyfin was asked to scan
+const troubleOf = (e) => (e.cause?.code === 'ECONNREFUSED' || e.message === 'fetch failed' ? 'Jellyfin does not answer' : e.message);
 const DVD = 7e9; // what a typical disc takes, to tell how many there is room for
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
 
@@ -896,13 +897,20 @@ export class Queue {
       this.scanStatus = { ok: true, at: Date.now(), names: await scanLibraries(this.settings.values, roots, this.settings.libraries()) };
       this.nextScan = this.scanFails = 0;
       for (const c of this.checks) if (roots.includes(c.root) && c.at <= began) Object.assign(c, { asked: Date.now(), tries: 0 });
+      for (const c of this.checks) if (c.asked) this.setSeen(c.id, 'asked');
     } catch (e) {
       // Asked again until it answers, also after a restart.
       for (const root of roots) this.toScan.add(root);
       this.scanFails = (this.scanFails ?? 0) + 1;
       this.nextScan = Date.now() + Math.min(900000, 30000 * 2 ** (this.scanFails - 1));
-      this.scanStatus = { ok: false, at: Date.now(), error: e.cause?.code === 'ECONNREFUSED' || e.message === 'fetch failed' ? 'Jellyfin does not answer' : e.message, again: this.nextScan };
+      this.scanStatus = { ok: false, at: Date.now(), error: troubleOf(e), again: this.nextScan };
     }
+  }
+  // The user does not want to wait for the rest.
+  async scanNow() {
+    if (!this.needScan) return;
+    this.nextScan = 0;
+    await this.scan();
   }
   setSeen(id, seen) {
     const item = this.items.get(id);
@@ -914,9 +922,8 @@ export class Queue {
     if (this.checking || !this.checks.length) return;
     const due = this.checks.filter((c) => c.asked && Date.now() >= c.asked + CHECKS[c.tries] * 1000);
     if (!due.length) return;
-    // Every third time it looks through everything, in case the file was in Jellyfin before, or the clocks differ.
-    const since = due.some((c) => c.tries % 3 === 2) ? null : Math.min(...due.map((c) => c.at)) - 3600000;
-    this.checking = findInJellyfin(this.settings.values, due, since).then((found) => {
+    this.checking = findInJellyfin(this.settings.values, due).then((found) => {
+      this.checkTrouble = null;
       for (const c of due) {
         if (!this.checks.includes(c)) continue; // uploaded once more meanwhile
         const seen = found.has(c);
@@ -925,7 +932,7 @@ export class Queue {
         this.setSeen(c.id, seen ? 'yes' : 'no');
       }
       this.dirty = true;
-    }, () => { for (const c of due) c.asked += 60000; }).finally(() => { this.checking = null; }); // it is not answering
+    }, (e) => { this.checkTrouble = e.name === 'TimeoutError' ? 'It takes too long to answer' : troubleOf(e); for (const c of due) c.asked += 60000; this.dirty = true; }).finally(() => { this.checking = null; });
   }
 
   state() {
@@ -933,7 +940,7 @@ export class Queue {
     if (Date.now() - this.serverMeasured > (this.server.length ? 600000 : 60000)) this.measureServer().catch(() => {});
     return {
       server: this.server,
-      discs: this.discs.state(), space: this.space ?? null, ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus ?? null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
+      discs: this.discs.state(), space: this.space ?? null, ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus || this.needScan ? { ...this.scanStatus, waits: this.needScan && Boolean(this.settings.values.jellyfinUrl && this.settings.values.jellyfinKey), check: this.checkTrouble ?? null } : null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
       groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, details, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (this.away(i) ? { ...i, away: true } : i)).map((i) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
         : i.rip && !i.tracks ? { ...i, discTracks: planTracks(i.discTracks, this.trackRules(this.groups.get(i.group))) } : i)),
@@ -942,12 +949,21 @@ export class Queue {
 }
 
 // The ones of `files` that Jellyfin knows, also as one of several versions of a movie. Its paths may begin differently from ours.
-export async function findInJellyfin(settings, files, since) {
-  const query = `recursive=true&includeItemTypes=Movie,Episode,Video&fields=Path,MediaSources&enableImages=false${since ? `&minDateLastSaved=${new Date(since).toISOString()}` : ''}`;
-  const { Items: items } = await (await jellyfin(settings, `/Items?${query}`)).json();
+export async function findInJellyfin(settings, files) {
+  // Without collapseBoxSetItems=false, Jellyfin goes on giving the first answer it gave, also when there is something new.
+  const ask = async (query) => (await (await jellyfin(settings, `/Items?${query}&collapseBoxSetItems=false&enableImages=false&enableUserData=false&enableTotalRecordCount=false`, 'GET', 60000)).json()).Items;
   const same = (path) => `/${String(path).replace(/\\/g, '/').normalize('NFC').toLowerCase()}`;
-  const paths = items.flatMap((i) => [i.Path, ...(i.MediaSources ?? []).map((m) => m.Path)]).filter(Boolean).map(same);
-  return new Set(files.filter((f) => { const end = same(posix.relative(f.root, f.path)); return paths.some((p) => p.endsWith(end)); }));
+  // The file with the folder it is in, and for an episode the folder of the show too. What comes before that may be different.
+  const end = (f) => same(posix.relative(f.root, f.path).split('/').slice(-3).join('/'));
+  const find = (rows) => new Set(files.filter((f) => rows.some((r) => r.path.endsWith(end(f)))));
+  const items = (await ask('recursive=true&includeItemTypes=Movie,Episode,Video&fields=Path')).filter((i) => i.Path).map((i) => ({ id: i.Id, path: same(i.Path) }));
+  const found = find(items);
+  // One of several versions is only told about on the page of the movie. That is slow to ask about, so only for those in the same folder.
+  const folders = files.filter((f) => !found.has(f)).map((f) => posix.dirname(end(f)));
+  const near = items.filter((i) => folders.some((d) => d !== '/' && posix.dirname(i.path).endsWith(d))).slice(0, 60);
+  if (!near.length) return found;
+  const versions = (await ask(`ids=${near.map((i) => i.id).join(',')}&fields=Path,MediaSources`)).flatMap((i) => (i.MediaSources ?? []).filter((m) => m.Path).map((m) => ({ path: same(m.Path) })));
+  return new Set([...found, ...find(versions)]);
 }
 // The libraries in Jellyfin that hold the folder of one of ours. The server and Jellyfin may see the same folder under different
 // paths, so the one whose path ends most like ours is chosen, or else the one with the same name. Several when it is a tie.
@@ -974,9 +990,9 @@ export async function scanLibraries(settings, roots, libraries) {
   for (const f of all) await jellyfin(settings, `/Items/${encodeURIComponent(f.ItemId)}/Refresh?Recursive=true&ImageRefreshMode=Default&MetadataRefreshMode=Default&ReplaceAllImages=false&ReplaceAllMetadata=false`, 'POST');
   return all.map((f) => f.Name);
 }
-export async function jellyfin({ jellyfinUrl, jellyfinKey }, path, method = 'GET') {
+export async function jellyfin({ jellyfinUrl, jellyfinKey }, path, method = 'GET', wait = 15000) {
   const res = await fetch(jellyfinUrl.replace(/\/+$/, '') + path, {
-    method, headers: { authorization: `MediaBrowser Token="${jellyfinKey}"` }, signal: AbortSignal.timeout(15000),
+    method, headers: { authorization: `MediaBrowser Token="${jellyfinKey}"` }, signal: AbortSignal.timeout(wait),
   });
   if (!res.ok) throw new Error(res.status === 401 ? 'Jellyfin rejected the API key' : `Jellyfin responded with ${res.status}`);
   return res;

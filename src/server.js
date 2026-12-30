@@ -159,6 +159,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
       case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), drives: drives.state(), power: idle.state(), auto: { rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
+      case 'POST scan': return queue.scanNow();
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
       case 'PUT items/:id/data': return { received: (await queue.receive(id, Number(url.searchParams.get('offset')), req)).received };

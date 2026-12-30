@@ -750,7 +750,18 @@ function placeCard(group, el, signature) {
 }
 
 // --- Transfers ---
-const seenText = { wait: 'Waiting for Jellyfin to find it', yes: 'In Jellyfin', no: 'Jellyfin has not found it. Look for the title there, and check that the library uses this folder' };
+// What Jellyfin has been asked, on both pages.
+const scanLooks = {};
+function showScan(id) {
+  const s = state.scan;
+  const again = s?.again > Date.now() + 90000 ? `in ${Math.ceil((s.again - Date.now()) / 60000)} minutes` : 'in a moment';
+  const text = !s ? '' : s.waits ? (s.ok === false ? `Jellyfin could not be asked to scan: ${s.error}. It is asked again ${again}.` : 'Jellyfin is asked to scan when everything that is on its way is done.')
+    : s.at ? `Jellyfin was asked to scan ${s.names ? new Intl.ListFormat('en').format(s.names) : 'all libraries'} at ${new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.${s.check ? ` It cannot be seen whether the videos have turned up: ${s.check}.` : ''}` : '';
+  if (scanLooks[id] === text) return;
+  scanLooks[id] = text;
+  $(id).replaceChildren(text, ...(s?.waits ? [' ', h('button', { type: 'button', className: 'link', onclick: () => act(() => api('POST', 'scan', {})) }, 'Ask now')] : []));
+}
+const seenText = { wait: 'Jellyfin has not been asked to scan yet', asked: 'Waiting for Jellyfin to scan', yes: 'In Jellyfin', no: 'Jellyfin has not found it. Look for the title there, and check that the library uses this folder' };
 const speedText = (item) => {
   const speed = atSpeed(state.speed, item.size - item.sent);
   return speed && ` at ${speed}`;
@@ -976,7 +987,7 @@ function render() {
   $('transfers').hidden = !moving.length;
   $('transfer-section').hidden = !moving.length && !state.server.length;
   $('clear-done').hidden = !moving.some((i) => i.status === 'done' && !i.local);
-  $('scan').textContent = state.scan ? (state.scan.ok ? `Jellyfin has been asked to scan ${state.scan.names ? new Intl.ListFormat('en').format(state.scan.names) : 'all libraries'}.` : `Jellyfin could not be asked to scan: ${state.scan.error}. It is asked again ${state.scan.again > Date.now() + 90000 ? `in ${Math.ceil((state.scan.again - Date.now()) / 60000)} minutes` : 'in a moment'}.`) : '';
+  showScan('scan');
 }
 let offline = false;
 let failing = null; // since when nothing has come through
@@ -1383,6 +1394,7 @@ const videos = (n) => `${n} ${n === 1 ? 'video' : 'videos'}`;
 function renderReformat() {
   const { jobs, paused, trouble, left, originals } = state.reformat;
   renderOriginals(originals);
+  showScan('scan-copies');
   const look = JSON.stringify([jobs.map((j) => ({ ...j, part: 0, left: 0, speedNow: 0 })), paused, trouble]);
   if (look !== jobLook) {
     jobLook = look;
@@ -1416,7 +1428,7 @@ function jobText(job) {
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
   return { waiting: () => `Waiting · ${bytes(job.size)}`, outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
-    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard, job.seen && seenText[job.seen]].filter(Boolean).join(' · ') }[job.status]();
+    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
 }
 function queueView({ jobs, paused, trouble }) {
   const has = (...statuses) => jobs.some((j) => statuses.includes(j.status));
@@ -1424,7 +1436,7 @@ function queueView({ jobs, paused, trouble }) {
   const row = (job) => {
     const tone = job.status === 'failed' || (job.status === 'ready' && job.error) ? 'bad' : ['ready', 'sent'].includes(job.status) ? 'good' : 'soft';
     const name = job.name.replace(/\.[^.]+$/, '');
-    return h('li', { id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, name), ['working', 'sending'].includes(job.status) && h('progress', { max: 1, value: job.part, 'aria-label': name }), h('p', { className: `job-text ${tone}` }, jobText(job))),
+    return h('li', { id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, name), ['working', 'sending'].includes(job.status) && h('progress', { max: 1, value: job.part, 'aria-label': name }), h('p', { className: `job-text ${tone}` }, jobText(job)), job.status === 'sent' && job.seen && h('p', { className: { yes: 'good', no: 'warn' }[job.seen] ?? 'soft' }, seenText[job.seen])),
       job.hard > 0 && ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => correctText(job) }, 'Check subtitles'),
       ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => jobDetails(job) }, job.status === 'ready' ? 'See the copy' : 'Details'),
       job.status === 'failed' && button('Try again', () => api('POST', 'reformat/retry', { id: job.id })),
@@ -1507,10 +1519,15 @@ function compareCopy({ id, name, compare }) {
     requestAnimationFrame(draw);
     const [w, high] = [video.videoWidth / 2, video.videoHeight];
     if (!w || video.readyState < 2) return;
-    const below = view.side && innerWidth < 720; // not next to each other on a phone
+    const below = view.side && innerWidth < innerHeight; // not next to each other on a phone
+    // As large as there is room for.
+    const across = view.side && !below ? 2 : 1;
+    const ratio = w * across / (high * (below ? 2 : 1));
+    const room = box.classList.contains('full') ? [box.clientWidth, box.clientHeight - controls.offsetHeight] : [box.clientWidth, Math.max(200, innerHeight - 310)];
+    canvas.style.width = `${Math.floor(Math.min(room[0], room[1] * ratio))}px`;
     // As many dots as on the screen, so that zooming in shows the real ones.
     const shown = canvas.clientWidth * devicePixelRatio;
-    const one = Math.round(Math.max(w, Math.min(1920, view.side && !below ? shown / 2 : shown)));
+    const one = Math.round(Math.max(w, Math.min(3840 / across, view.side && !below ? shown / 2 : shown)));
     const tall = Math.round(one * high / w);
     const size = [view.side && !below ? one * 2 : one, below ? tall * 2 : tall];
     if (canvas.width !== size[0] || canvas.height !== size[1]) [canvas.width, canvas.height] = size;
@@ -1538,11 +1555,11 @@ function compareCopy({ id, name, compare }) {
   canvas.onpointerdown = (e) => { from = { x: e.clientX, y: e.clientY, at: { ...view } }; canvas.setPointerCapture(e.pointerId); canvas.onpointermove(e); };
   canvas.onpointermove = (e) => {
     if (!from) return;
-    const box = canvas.getBoundingClientRect();
-    if (view.zoom === 1) { if (!view.side) line.value = 1000 * (e.clientX - box.left) / box.width; return; }
-    const below = view.side && innerWidth < 720;
+    const at = canvas.getBoundingClientRect();
+    if (view.zoom === 1) { if (!view.side) line.value = 1000 * (e.clientX - at.left) / at.width; return; }
+    const below = view.side && innerWidth < innerHeight;
     const move = (key, by, length) => { view[key] = Math.min(1, Math.max(0, from.at[key] - by / length / (view.zoom - 1))); };
-    move('x', e.clientX - from.x, box.width / (view.side && !below ? 2 : 1)); move('y', e.clientY - from.y, box.height / (below ? 2 : 1));
+    move('x', e.clientX - from.x, at.width / (view.side && !below ? 2 : 1)); move('y', e.clientY - from.y, at.height / (below ? 2 : 1));
   };
   canvas.onpointerup = canvas.onpointercancel = () => { from = null; };
   const pressed = (buttons, on) => buttons.forEach((b, n) => b.setAttribute('aria-pressed', String(n === on)));
@@ -1561,10 +1578,18 @@ function compareCopy({ id, name, compare }) {
   video.onplay = video.onpause = () => { play.textContent = video.paused ? 'Play' : 'Pause'; };
   video.onerror = () => { problem.hidden = !video.getAttribute('src'); };
   const open = (n) => { problem.hidden = true; video.src = `/api/reformat/compare?job=${encodeURIComponent(id)}&n=${n}`; video.play().catch(() => {}); };
-  openDialog(name, h('div', { className: 'versus' }, video, canvas, problem, line, h('div', { className: 'tools' }, play,
+  // An iPhone cannot give the whole screen to anything but a video, so there it fills the window.
+  const larger = (on) => { box.classList.toggle('full', on); whole.textContent = on ? 'Smaller' : 'Full screen'; };
+  const whole = h('button', { type: 'button', onclick: () => {
+    if (!box.classList.contains('full')) { larger(true); box.requestFullscreen?.().catch(() => {}); return; }
+    larger(false);
+    if (document.fullscreenElement) document.exitFullscreen();
+  } }, 'Full screen');
+  const controls = h('div', { className: 'controls' }, line, h('div', { className: 'tools' }, play, whole,
     choose('View', ['Slider', 'Side by side'], (n) => { view.side = n === 1; tell(); }), choose('Zoom', ['1x', '2x', '4x'], (n) => { view.zoom = 2 ** n; tell(); }),
-    compare.length > 1 && choose('Place in the film', compare.map((s) => clock(s)), open)), hint,
-  h('p', { className: 'soft' }, 'Short clips without sound. The original is shown as a DVD player would show it.')));
+    compare.length > 1 && choose('Place in the film', compare.map((s) => clock(s)), open)));
+  const box = h('div', { className: 'versus', onfullscreenchange: () => { if (!document.fullscreenElement) larger(false); } }, video, canvas, problem, controls, hint, h('p', { className: 'soft' }, 'Short clips without sound. The original is shown as a DVD player would show it.'));
+  openDialog(name, box);
   tell(); open(0); draw();
 }
 // The picture from the disc above the text that was read, for each that may be wrong.

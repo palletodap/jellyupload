@@ -291,7 +291,8 @@ test('only the libraries with something new are scanned', async () => {
     [['Film'], ['Børn'], ['TV'], ['TV'], ['Film', 'Børn'], []]);
   const asked = [];
   let items = [];
-  const server = createServer((req, res) => { if (req.method === 'POST') asked.push(req.url.split('?')[0]); res.end(JSON.stringify(req.url.startsWith('/Items?') ? { Items: items } : folders)); }).listen(0, '127.0.0.1');
+  const rows = (url) => items.map((i) => ({ ...i, MediaSources: url.includes('ids=') ? i.MediaSources : undefined }));
+  const server = createServer((req, res) => { if (req.method === 'POST') asked.push(req.url.split('?')[0]); res.end(JSON.stringify(req.url.startsWith('/Items?') && req.url.includes('collapseBoxSetItems=false') ? { Items: rows(req.url) } : folders)); }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const settings = { jellyfinUrl: `http://127.0.0.1:${server.address().port}`, jellyfinKey: 'k' };
   assert.deepEqual(await scanLibraries(settings, ['/media/tv', '/srv/kids/movies'], []), ['TV', 'Børn']);
@@ -333,12 +334,16 @@ test('only the libraries with something new are scanned', async () => {
   // Then it looks whether the video is there. Another file with a similar name does not count.
   const look = async () => { queue.checks[0].asked = 1; queue.checkJellyfin(); await queue.checking; return queue.items.get('b').seen; };
   items = [{ Path: '/x/Mere Ærø/Ærø S01E01.mkv' }];
-  assert.equal(await look(), 'wait');
-  items = [{ Path: 'D:\\TV\\Ærø\\ærø S01E01 - Other.mkv', MediaSources: [{ Path: 'D:\\TV\\Ærø\\Ærø S01E01.mkv'.normalize('NFD') }] }];
+  assert.equal(await look(), 'asked');
+  items = [{ Id: 'x', Path: 'D:\\TV\\Ærø\\ærø S01E01 - Other.mkv', MediaSources: [{ Path: 'D:\\TV\\Ærø\\Ærø S01E01.mkv'.normalize('NFD') }] }];
   assert.equal(await look(), 'yes');
   assert.deepEqual(queue.checks, []);
   queue.changed(join(dir, 'tv'), { id: 'b', path: join(dir, 'tv/None.mkv') });
   for (let n = 0; n < 7; n++) assert.equal(await look(), 'wait');
+  values.values.jellyfinUrl = 'http://127.0.0.1:1';
+  await look();
+  assert.equal(queue.state().scan.check, 'Jellyfin does not answer');
+  values.values.jellyfinUrl = url;
   assert.equal(await look(), 'no');
   await queue.close();
   server.close();
