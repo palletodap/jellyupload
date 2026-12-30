@@ -132,7 +132,10 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 ## Copies for browsers (beta)
 
-Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Reformat** you can let the JellyUpload machine do it once instead:
+Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Reformat** you can let the JellyUpload machine do it once instead.
+
+> **Made for DVDs.** This is developed for films from DVDs, and tested with them. Files of the types MKV, MP4, M4V, AVI, MOV, TS, M2TS, MPG, MPEG, WMV and WEBM can be chosen, but films from Blu-ray and in 4K have not been tested. The subtitles on a Blu-ray are pictures of another kind (PGS), and do not come along. The colours of films in HDR may look pale. Keep the original of such films, and look at the copy before you use it.
+
 
 1. Find films and episodes in your library, and tick them. You can tick whole folders, such as a season, and go on ticking in other folders. Press **Make copies**.
 2. Choose how sharp the picture must be, and whether each copy is put in the library by itself when it is ready. Press **Start**.

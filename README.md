@@ -34,7 +34,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 **Get the episodes right**
 - **See the disc's own menu**, with each button marked with the title it plays.
 - **Finds hidden movies.** Some discs are made so that a movie is skipped. JellyUpload can read it anyway.
-- **Copies for browsers (beta).** Tick films, or a whole season, in your library and get copies that play in a browser without Jellyfin converting them, with the DVD subtitles as text. New discs can be converted before the upload. A copy can take the place of the original, which is kept until you delete it. [How it works](docs/guide.md#copies-for-browsers-beta)
+- **Copies for browsers (beta).** Tick films, or a whole season, in your library and get copies that play in a browser without Jellyfin converting them, with the DVD subtitles as text. Made for DVDs, and not tested with Blu-ray. New discs can be converted before the upload. A copy can take the place of the original, which is kept until you delete it. [How it works](docs/guide.md#copies-for-browsers-beta)
 - **Watch what you ripped** in the browser, next to what TMDB says about the episode.
 - **Get a warning** when the length does not match the episode you picked.
 
@@ -96,6 +96,12 @@ npm test
 `image/build.sh` builds the USB image: the official Debian installer with the answers in `image/preseed.cfg` added.
 
 </details>
+
+## Ideas are welcome
+
+I made JellyUpload for my own needs: a shelf of DVDs, and a Jellyfin server to put them on. It is therefore made for DVDs and tested with them. I have no Blu-ray films to test with.
+
+Suggestions are very welcome. If you miss something, or something does not work with your discs, [open an issue](https://github.com/palletodap/jellyupload/issues) and tell about it.
 
 ## Credits
 
