@@ -1528,6 +1528,14 @@ async function openOriginals() {
 // What is ticked, in all folders: path -> { name, size }. Folders have no size.
 const ticked = new Map();
 let pickTurn = 0;
+// The way to the folder that is open. Each folder on the way can be pressed.
+function crumbs({ path, root, library }) {
+  const steps = [{ name: 'Libraries', path: '' }, { name: library, path: root }];
+  for (const name of path.slice(root.length).split('/').filter(Boolean)) steps.push({ name, path: `${steps.at(-1).path.replace(/\/$/, '')}/${name}` });
+  const short = (name) => name.replace(/ \[\w+id-\w+\]$/, '');
+  return h('nav', { className: 'crumbs', 'aria-label': 'Folder' }, h('ol', {}, steps.map((s, n) => h('li', {}, n === steps.length - 1 ? h('span', { 'aria-current': 'page' }, short(s.name))
+    : [h('button', { type: 'button', className: 'link', onclick: () => pickFilm(s.path) }, short(s.name)), icon('forward')]))));
+}
 async function pickFilm(path, again = false) {
   const box = $('reformat-pick');
   const turn = ++pickTurn;
@@ -1578,7 +1586,7 @@ async function pickFilm(path, again = false) {
   const fill = (text) => { shown = rows.filter((r) => r.name.toLowerCase().includes(text.trim().toLowerCase())); draw(); };
   const typing = again && document.activeElement?.type === 'search' && box.contains(document.activeElement);
   const search = rows.length > 8 && h('input', { type: 'search', 'aria-label': 'Search', placeholder: 'Search', value: word, oninput: (e) => fill(e.target.value) });
-  box.replaceChildren(h('div', { className: 'films-head' }, ...[path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : 'Choose films and episodes'), all, search].filter(Boolean)), ul, foot);
+  box.replaceChildren(...(path ? [crumbs(list)] : []), h('div', { className: 'films-head' }, ...[path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : 'Choose films and episodes'), all, search].filter(Boolean)), ul, foot);
   fill(search ? word : '');
   ul.scrollTop = top;
   if (typing && search) search.focus();

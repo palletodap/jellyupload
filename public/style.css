@@ -196,3 +196,5 @@ video.copy{width:100%;border-radius:10px;background:#000;display:block;margin-bo
 @media(max-width:720px){.jobs li{flex-wrap:wrap;padding:12px 14px}.jobs .grow{flex:1 1 calc(100% - 60px)}.jobs li>button:not(.icon){order:1;flex:1 1 auto}.films li>input{margin-left:14px}.films label{padding:8px 14px}.films-head{padding:14px}}
 @media(max-width:720px){.picked p{width:100%}.picked button{flex:1}}
 .originals li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.originals button{flex:none}
+.crumbs{padding:10px 20px 0}.crumbs+.films-head{padding-top:4px}.crumbs ol{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin:0;padding:0;list-style:none}.crumbs li{display:flex;align-items:center;gap:6px;min-width:0;min-height:32px}.crumbs li>*{overflow-wrap:anywhere}.crumbs .link{min-height:32px;padding:0;white-space:normal;text-align:left;font-weight:400}.crumbs svg{width:12px;height:12px;flex:none;color:var(--soft)}.crumbs span{color:var(--soft)}
+@media(max-width:720px){.crumbs{padding:10px 14px 0}.crumbs :is(li,.link){min-height:40px}}
