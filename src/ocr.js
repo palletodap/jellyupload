@@ -26,11 +26,24 @@ export function parseIdx(text) {
   while (palette.length < 16) palette.push([128, 128, 128]);
   const stream = Number(/^id:.*index:\s*(\d+)/m.exec(text)?.[1] ?? 0);
   const times = [...text.matchAll(/^timestamp:\s*([\d:]+),\s*filepos:\s*([0-9a-f]+)/gim)].map((m) => ({ time: clock(m[1]), at: Number.parseInt(m[2], 16) }));
-  return { palette, stream, times };
+  const height = Number(/^size:\s*\d+x(\d+)/m.exec(text)?.[1]) || 576;
+  return { palette, stream, times, height };
+}
+// One picture can have text both at the top and at the bottom. Those are two subtitles, shown at the same time.
+const GAP = 80;
+export function apart(s) {
+  const { width, height, pixels, y } = s.picture;
+  const inked = Array.from({ length: height }, (_, row) => pixels.subarray(row * width, (row + 1) * width).some((p) => s.look.solid[p]));
+  const parts = [];
+  for (let row = 0, last = -Infinity; row < height; row++) if (inked[row]) {
+    if (row - last > GAP) parts.push([row, row]);
+    parts.at(-1)[1] = last = row;
+  }
+  return parts.map(([a, b]) => ({ ...s, picture: { ...s.picture, y: y + a, height: b - a + 1, pixels: pixels.subarray(a * width, (b + 1) * width) } }));
 }
 // Every subtitle: when it is shown, in milliseconds, and its picture.
 export function subtitles(idx, sub) {
-  const { palette, times } = parseIdx(idx);
+  const { palette, times, height } = parseIdx(idx);
   const list = [];
   for (const [n, { time, at }] of times.entries()) {
     const piece = sub.subarray(at, times[n + 1]?.at ?? sub.length);
@@ -45,7 +58,7 @@ export function subtitles(idx, sub) {
     const next = list[n + 1]?.from ?? Infinity;
     s.to = Math.min(s.to ?? s.from + 6000, Math.max(next, s.from + 1)); // it stays until the next one, when the disc does not say
   }
-  return { palette, list };
+  return { palette, list: list.flatMap(apart).map((s) => ({ ...s, top: s.picture.y + s.picture.height / 2 < height * 0.4 })) };
 }
 
 // Black text on white. `way` tells what is text: 'light' for what is bright on the screen, or the number of one of the four colors.
@@ -77,6 +90,9 @@ export function draw({ picture, look }, palette, way, wide = 1) {
 export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'")
   .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
 
+// The curve of a question mark is often seen as a quotation mark too. Without a partner it does not belong there.
+export const unquote = (text) => ((text.match(/"/g) ?? []).length % 2 ? text.replace(/([?!])"/, '$1') : text);
+
 // Reads the words from Tesseract's table: one page for each picture. Returns [{ text, sure }].
 function fromTable(table, count) {
   const pages = Array.from({ length: count }, () => ({ lines: new Map(), sum: 0, letters: 0 }));
@@ -90,7 +106,7 @@ function fromTable(table, count) {
     page.sum += Number(f[10]) * f[11].trim().length;
     page.letters += f[11].trim().length;
   }
-  return pages.map((p) => ({ text: [...p.lines.values()].map((words) => tidy(words.join(' '))).filter(Boolean).join('\n'), sure: p.letters ? p.sum / p.letters : 0 }));
+  return pages.map((p) => ({ text: unquote([...p.lines.values()].map((words) => tidy(words.join(' '))).filter(Boolean).join('\n')), sure: p.letters ? p.sum / p.letters : 0 }));
 }
 async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
   const PAGES = 40; // in one go, since starting Tesseract takes time
@@ -117,14 +133,33 @@ async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
 }
 
 const stamp = (ms) => `${[3600000, 60000, 1000].map((n, i) => String(Math.floor(ms / n) % (i ? 60 : 100)).padStart(2, '0')).join(':')},${String(Math.floor(ms % 1000)).padStart(3, '0')}`;
-export const toSrt = (list) => list.map((s, n) => `${n + 1}\n${stamp(s.from)} --> ${stamp(s.to)}\n${s.text}\n`).join('\n');
-export const toVtt = (srt) => `WEBVTT\n\n${srt.replace(/\r/g, '').replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2')}`;
+export const toSrt = (list) => list.map((s, n) => `${n + 1}\n${stamp(s.from)} --> ${stamp(s.to)}\n${s.top ? '{\\an8}' : ''}${s.text}\n`).join('\n');
+export const toVtt = (srt) => `WEBVTT\n\n${srt.replace(/\r/g, '').replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2').replace(/^(.+ --> .+)\n\{\\an8\}/gm, '$1 line:5%\n')}`;
+// SubStation Alpha: Jellyfin shows an .srt at the bottom always, but puts these where they belong.
+export function toAss(list) {
+  const time = (ms) => `${Math.floor(ms / 3600000)}:${stamp(ms).slice(3, 8)}.${stamp(ms).slice(9, 11)}`;
+  return `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1024
+PlayResY: 576
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,34,&H00F0F0F0,&H00F0F0F0,&H00101010,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,40,40,30,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${list.map((s) => `Dialogue: 0,${time(s.from)},${time(s.to)},Default,,0,0,0,,${s.top ? '{\\an8}' : ''}${s.text.replace(/[{}\\]/g, '').replace(/\n/g, '\\N')}`).join('\n')}
+`;
+}
 
 // Reads the subtitles in `base`.idx and `base`.sub. `wide` is how much wider the picture is shown than it is stored.
-// Returns { srt, count, unsure }, where unsure is the number of subtitles that may have mistakes.
+// Returns { srt, ass, count, unsure, top }, where `ass` is only there when some are at the top, and unsure is the number of subtitles that may have mistakes.
 export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgress = () => {} } = {}) {
   const { palette, list } = subtitles(await fs.readFile(`${base}.idx`, 'utf8'), await fs.readFile(`${base}.sub`));
-  if (!list.length) return { srt: '', count: 0, unsure: 0 };
+  if (!list.length) return { srt: '', ass: null, count: 0, unsure: 0, top: 0 };
   await fs.mkdir(dir, { recursive: true });
   // The letters are nearly always the bright part, but not on every disc. A few of the fullest ones tell.
   const sample = [...list].sort((a, b) => b.picture.width * b.picture.height - a.picture.width * a.picture.height).slice(0, Math.min(8, list.length));
@@ -137,6 +172,7 @@ export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgr
     if (best > 85) break;
   }
   const read = await readPictures(list.map((s) => () => draw(s, palette, way, wide)), MODELS[lang], dir, signal, onProgress);
-  const found = list.map((s, n) => ({ from: s.from, to: s.to, ...read[n] })).filter((s) => s.text);
-  return { srt: toSrt(found), count: list.length, unsure: list.length - found.filter((s) => s.sure >= UNSURE).length };
+  const found = list.map((s, n) => ({ from: s.from, to: s.to, top: s.top, ...read[n] })).filter((s) => s.text);
+  const top = found.filter((s) => s.top).length;
+  return { srt: toSrt(found), ass: top ? toAss(found) : null, top, count: list.length, unsure: list.length - found.filter((s) => s.sure >= UNSURE).length };
 }

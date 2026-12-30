@@ -15,7 +15,8 @@ import { HttpError } from './queue.js';
 const RESERVE = 2 * 1024 ** 3;
 const LABEL = 'Browser'; // Jellyfin shows it as a version of the movie
 const TEXT = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
-const PRESETS = { normal: 'medium', small: 'slow' };
+const QUALITY = { sharp: { preset: 'medium', crf: '16' }, small: { preset: 'slow', crf: '19' } };
+const DEINTERLACE = 'bwdif=mode=send_frame:parity=auto:deint=interlaced';
 
 const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => {
   execFile('nice', ['-n', '15', command, ...args], { signal, killSignal: 'SIGKILL', maxBuffer: 2 ** 26, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (e, out, err) => {
@@ -43,21 +44,42 @@ export async function probe(path, signal) {
 }
 
 // What ffmpeg is asked to do. Only what browsers cannot play is converted; the rest is copied as it is.
-export function plan(info, speed = 'normal') {
+// `whole` is what isWhole found out.
+export function plan(info, quality = 'sharp', whole = false) {
   const { video, audio } = info;
   const keep = video.codec === 'h264' && video.plain && video.progressive;
   const args = ['-map', `0:${video.index}`, ...audio.flatMap((a) => ['-map', `0:${a.index}`]), '-map_metadata', '0', '-map_chapters', '0', '-sn', '-dn'];
   if (keep) args.push('-c:v', 'copy');
   else {
-    // Only pictures that are marked as interlaced are changed. Browsers need square pixels.
-    args.push('-vf', 'bwdif=mode=send_frame:parity=auto:deint=interlaced,scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p',
-      '-c:v', 'libx264', '-preset', PRESETS[speed] ?? PRESETS.normal, '-crf', '18', '-profile:v', 'high', '-g', '125');
+    // Browsers need square pixels.
+    const { preset, crf } = QUALITY[quality] ?? QUALITY.sharp;
+    // With whole pictures, only those few that still have stripes are changed.
+    const match = whole ? 'fieldmatch=mode=pc_n:combmatch=full,' : '';
+    args.push('-vf', `${match}${DEINTERLACE},scale=trunc(iw*sar/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1,format=yuv420p`,
+      '-c:v', 'libx264', '-preset', preset, '-crf', crf, '-tune', 'film', '-profile:v', 'high', '-g', '125');
   }
   audio.forEach((a, n) => {
     if (['aac', 'mp3'].includes(a.codec)) args.push(`-c:a:${n}`, 'copy');
     else args.push(`-c:a:${n}`, 'aac', `-b:a:${n}`, a.channels > 2 ? '384k' : '192k');
   });
   return { args: [...args, '-max_muxing_queue_size', '4096', '-movflags', '+faststart', '-f', 'mp4'], keep };
+}
+
+// Most films on DVD have whole pictures, although the disc says that they are interlaced. Taking away lines that are not there
+// costs sharpness. A few places in the film tell: true when the pictures are whole.
+export async function isWhole(path, info, signal) {
+  const at = info.seconds > 120 ? [0.15, 0.35, 0.55, 0.75].map((p) => info.seconds * p) : [0];
+  const sum = { TFF: 0, BFF: 0, Progressive: 0 };
+  for (const s of at) {
+    const text = await new Promise((resolve, reject) => {
+      execFile('nice', ['-n', '15', 'ffmpeg', '-hide_banner', '-nostats', '-nostdin', '-ss', String(s), '-t', '8', '-i', path, '-map', `0:${info.video.index}`, '-vf', 'idet', '-f', 'null', '-'],
+        { signal, killSignal: 'SIGKILL', maxBuffer: 2 ** 24 }, (e, out, err) => (e?.name === 'AbortError' ? reject(e) : resolve(err)));
+    });
+    const last = text.split('\n').filter((l) => l.includes('Multi frame detection')).at(-1) ?? '';
+    for (const key of Object.keys(sum)) sum[key] += Number(new RegExp(`${key}:\\s*(\\d+)`).exec(last)?.[1] ?? 0);
+  }
+  const { TFF, BFF, Progressive } = sum;
+  return Progressive > 50 && (TFF + BFF) / (TFF + BFF + Progressive) < 0.03;
 }
 
 export class Reformat {
@@ -106,7 +128,7 @@ export class Reformat {
     };
   }
 
-  async start({ path, speed }) {
+  async start({ path, quality }) {
     if (this.starting || this.working) throw new HttpError(409, 'Wait until the other film is done');
     if (this.job?.status === 'ready') throw new HttpError(409, 'Delete the copy you have made first, or put it next to the original');
     const { path: source, library } = this.allowed(path);
@@ -120,7 +142,7 @@ export class Reformat {
       if (free - RESERVE < size * (local ? 1 : 2)) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
       this.sweep(folder);
       const id = randomUUID().slice(0, 8);
-      this.job = { id, path: source, root: library.path, type: library.type, name: posix.basename(source), size, speed: PRESETS[speed] ? speed : 'normal', disk, folder: join(folder, `reformat-${id}`), status: 'working', phase: 'fetching', part: 0, notes: [], started: Date.now() };
+      this.job = { id, path: source, root: library.path, type: library.type, name: posix.basename(source), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'sharp', disk, folder: join(folder, `reformat-${id}`), status: 'working', phase: 'fetching', part: 0, notes: [], started: Date.now() };
       this.save();
     } finally { this.starting = false; }
     this.abort = new AbortController();
@@ -153,8 +175,10 @@ export class Reformat {
     job.before = this.brief(info);
     job.subs = await this.subtitles(job, info, source, signal);
 
+    this.step(job, 'checking');
+    const whole = plan(info).keep || await isWhole(source, info, signal);
     this.step(job, 'converting');
-    const { args, keep } = plan(info, job.speed);
+    const { args, keep } = plan(info, job.quality, whole);
     const result = join(job.folder, 'copy.mp4');
     await this.convert(job, info, ['-i', source, ...args, result], signal);
     const after = await probe(result, signal);
@@ -194,11 +218,13 @@ export class Reformat {
     const models = await readable();
     const pictures = wanted.filter((s) => s.codec === 'dvd_subtitle' && models.includes(s.lang));
     const done = [];
-    const keep = async (s, srt, more) => {
+    const keep = async (s, srt, { ass, ...more }) => {
       if (!srt.trim()) return;
       const file = `sub-${done.length}.srt`;
       await fs.writeFile(join(job.folder, file), srt);
-      done.push({ file, lang: s.lang, forced: s.forced, ...more });
+      const placed = ass ? `sub-${done.length}.ass` : null;
+      if (placed) await fs.writeFile(join(job.folder, placed), ass);
+      done.push({ file, placed, lang: s.lang, forced: s.forced, ...more });
     };
     for (const s of wanted) if (TEXT.has(s.codec)) {
       const out = join(job.folder, 'text.srt');
@@ -214,8 +240,8 @@ export class Reformat {
         this.step(job, 'subtitles');
         const from = Date.now();
         for (const [n, s] of pictures.entries()) {
-          const { srt, count, unsure } = await readSubtitles(base(s), s.lang, join(job.folder, 'ocr'), { wide: info.video.wide, signal, onProgress: (p) => this.progress(job, from, (n + p) / pictures.length) });
-          await keep(s, srt, { read: true, count, unsure });
+          const { srt, ass, count, unsure, top } = await readSubtitles(base(s), s.lang, join(job.folder, 'ocr'), { wide: info.video.wide, signal, onProgress: (p) => this.progress(job, from, (n + p) / pictures.length) });
+          await keep(s, srt, { read: true, ass, count, unsure, top });
         }
       } catch (e) { if (signal.aborted) throw e; job.notes.push(`The subtitles could not be read: ${e.message}`); }
       await Promise.all([fs.rm(join(job.folder, 'ocr'), { recursive: true, force: true }), ...pictures.flatMap((s) => ['idx', 'sub'].map((x) => fs.rm(`${base(s)}.${x}`, { force: true })))]);
@@ -240,10 +266,11 @@ export class Reformat {
     const job = this.ready();
     const base = posix.join(posix.dirname(job.path), `${job.name.replace(/\.[^.]+$/, '')} - ${LABEL}`);
     const seen = new Map();
-    const files = [{ from: 'copy.mp4', to: `${base}.mp4` }, ...job.subs.map((s) => {
-      const name = `${base}.${s.lang ?? 'und'}${s.forced ? '.forced' : ''}`;
+    const files = [{ from: 'copy.mp4', to: `${base}.mp4` }, ...job.subs.flatMap((s) => {
+      const name = `.${s.lang ?? 'und'}${s.forced ? '.forced' : ''}`;
       seen.set(name, (seen.get(name) ?? 0) + 1);
-      return { from: s.file, to: `${name}${seen.get(name) > 1 ? `.${seen.get(name)}` : ''}.srt` };
+      const end = `${name}${seen.get(name) > 1 ? `.${seen.get(name)}` : ''}`;
+      return [{ from: s.file, to: `${base}${end}.srt` }, ...(s.placed ? [{ from: s.placed, to: `${base}.Placed${end}.ass` }] : [])];
     })];
     Object.assign(job, { status: 'sending', error: null });
     this.step(job, 'sending');

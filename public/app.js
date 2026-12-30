@@ -1341,7 +1341,7 @@ async function showSettings() {
 // --- Reformat (beta) ---
 const CODECS = { mpeg2video: 'MPEG-2', mpeg1video: 'MPEG-1', h264: 'H.264', hevc: 'H.265', vc1: 'VC-1', av1: 'AV1', ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', dts: 'DTS', aac: 'AAC', mp3: 'MP3', mp2: 'MP2', truehd: 'TrueHD', flac: 'FLAC' };
 const codec = (name) => CODECS[name] ?? name;
-const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', converting: 'Converting', sending: 'Sending the copy' };
+const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', sending: 'Sending the copy' };
 let jobLook = '';
 function renderReformat() {
   const { reformat: job } = state;
@@ -1377,7 +1377,8 @@ function jobView(job) {
     row('Size', bytes(before.size), bytes(after.size)), row('Video', video(before), video(after)), row('Audio', list(before.audio, sound), list(after.audio, sound)),
     row('Subtitles', list(before.subs, (s) => `${langName(s.lang)}, ${/dvd|pgs|dvb/.test(s.codec) ? 'pictures' : 'text'}`), list(job.subs, (s) => `${langName(s.lang)}, text`))));
   const read = job.subs.filter((s) => s.read);
-  const notes = [...read.map((s) => (s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)), ...job.notes.map((n) => `${n}.`)];
+  const notes = [...read.map((s) => (s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)),
+    ...read.filter((s) => s.top).map((s) => `${langName(s.lang)}: ${s.top} of them are at the top of the picture. Choose Placed in Jellyfin to see them there.`), ...job.notes.map((n) => `${n}.`)];
   const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
   if (job.status === 'sent') {
     return [head('The copy is next to the original', job.sent.map(base).join(', '), 'good'), ...body,
@@ -1417,11 +1418,11 @@ async function pickFilm(path) {
   fill('');
 }
 function confirmFilm(file) {
-  const speed = h('select', { id: 'reformat-speed' }, h('option', { value: 'normal' }, 'Normal'), h('option', { value: 'small' }, 'Slower, for a slightly smaller file'));
+  const quality = h('select', {}, h('option', { value: 'sharp' }, 'Sharpest, often as large as the original'), h('option', { value: 'small' }, 'Smaller file, a little softer and slower'));
   openDialog('Make a copy for browsers', h('p', { className: 'name' }, file.name), h('p', { className: 'soft' }, `${bytes(file.size)}. The original is only read. When the copy is ready, you can watch it here before you decide what to do with it.`),
-    h('label', { className: 'speed' }, 'Speed', speed), h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (e) => {
+    h('label', { className: 'speed' }, 'Picture', quality), h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (e) => {
       e.target.disabled = true;
-      try { await api('POST', 'reformat', { path: file.path, speed: speed.value }); closeDialog(); await poll(); } catch (err) { notice(err.message); e.target.disabled = false; }
+      try { await api('POST', 'reformat', { path: file.path, quality: quality.value }); closeDialog(); await poll(); } catch (err) { notice(err.message); e.target.disabled = false; }
     } }, 'Start')));
 }
 $('nav-reformat').onclick = () => { show('reformat'); jobLook = ''; $('reformat-pick').hidden = true; poll(); };

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Queue } from '../src/queue.js';
 import { plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
-import { parseIdx, readable, tidy, toSrt, toVtt } from '../src/ocr.js';
+import { apart, parseIdx, readable, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
 import { fetchFile } from '../src/target.js';
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } };
@@ -15,6 +15,7 @@ const missing = !(has('ffmpeg', ['-version']) && has('mkvmerge', ['--version']) 
 
 test('subtitle text and what is converted', () => {
   assert.deepEqual(['IIle er væk .', 'l morgen', 'heIt aIene', '-Er du der?', 'Det | dag'].map(tidy), ['Ille er væk.', 'I morgen', 'helt alene', '- Er du der?', 'Det I dag']);
+  assert.deepEqual(['Kan I høre mig?" Kom!', '"Hvad?" sagde du'].map(unquote), ['Kan I høre mig? Kom!', '"Hvad?" sagde du']);
   const srt = toSrt([{ from: 3723004, to: 3725000, text: 'Hej' }]);
   assert.equal(srt, '1\n01:02:03,004 --> 01:02:05,000\nHej\n');
   assert.match(toVtt(srt), /^WEBVTT\n\n1\n01:02:03\.004 --> 01:02:05\.000\nHej/);
@@ -24,6 +25,19 @@ test('subtitle text and what is converted', () => {
   assert.match(dvd.args.join(' '), /libx264.*-c:a:0 aac -b:a:0 384k -c:a:1 copy/);
   assert.ok(plan({ video: { ...video, codec: 'h264', progressive: true }, audio: [] }).keep);
   assert.ok(!plan({ video: { ...video, codec: 'h264' }, audio: [] }).keep); // interlaced
+  assert.ok(!dvd.args.join().includes('fieldmatch'));
+  assert.match(plan({ video, audio: [] }, 'small', true).args.join(' '), /fieldmatch.*-crf 19/);
+
+  // Text at the top and at the bottom in one picture.
+  const pixels = new Uint8Array(4 * 500);
+  pixels.fill(1, 0, 40);
+  pixels.fill(1, 4 * 480);
+  const both = apart({ from: 1000, to: 2000, picture: { x: 0, y: 20, width: 4, height: 500, pixels }, look: { solid: [0, 15, 0, 0] } });
+  assert.deepEqual(both.map((s) => [s.picture.y, s.picture.height, s.picture.pixels.length]), [[20, 10, 40], [500, 20, 80]]);
+  const placed = [{ from: 1000, to: 2500, top: true, text: 'Skilt\n{to}' }];
+  assert.match(toSrt(placed), /\n\{\\an8\}Skilt/);
+  assert.match(toVtt(toSrt(placed)), /00:00:02\.500 line:5%\nSkilt/);
+  assert.match(toAss(placed), /Dialogue: 0,0:00:01\.00,0:00:02\.50,Default,,0,0,0,,\{\\an8\}Skilt\\Nto\n/);
 });
 
 test('fetching a file in pieces that come late and short', async () => {
