@@ -10,7 +10,7 @@ import { Queue, matchLibraries, scanLibraries } from '../src/queue.js';
 import { plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { align } from '../src/compare.js';
-import { agree, apart, parseIdx, readable, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
+import { agree, apart, parseIdx, readable, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
 import { fetchFile } from '../src/target.js';
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } };
@@ -22,6 +22,9 @@ test('subtitle text and what is converted', () => {
   assert.deepEqual(['...l"ve got', '-I"m Peter', "- 'm Peter", "...['ve", '..-in a', "l'll", "Get 'em, l'amour, we've", 'He said "no"'].map(tidy), ["...I've got", "- I'm Peter", "- I'm Peter", "...I've", '...in a', "I'll", "Get 'em, l'amour, we've", 'He said "no"']);
   assert.deepEqual(['...SO We came', '...SOS we', 'We came. We went', 'SO we'].map(tidy), ['...so we came', '...SOS we', 'We came. We went', 'SO we']);
   assert.deepEqual(['[lle er her', '[musik]'].map(unquote), ['Ille er her', '[musik]']);
+  // One line with a dot above a letter, and two lines.
+  const pgm = (lines) => Buffer.concat([Buffer.from(`P5\n4 ${lines.length}\n255\n`), ...lines.map((ink) => Buffer.from([255, ink ? 0 : 255, 255, 255]))]);
+  assert.deepEqual([rows(pgm([0, 1, 0, 1, 1, 1, 1, 1, 0])), rows(pgm([0, 1, 1, 1, 0, 0, 1, 1, 1]))], [1, 2]);
   const read = (text, sure, least = sure) => ({ text, sure, least });
   assert.deepEqual(agree([read('... Yes.\nI wlll', 80), read('...Yes.\nI will', 70), read('Yes.\nI will', 60)]), { text: '... Yes.\nI will', hard: false }); // line by line
   assert.deepEqual(agree([read('VWell, whatever.', 94, 90), read('Well, whatever.', 80), read('Well, whatever.', 70)]), { text: 'Well, whatever.', hard: false });

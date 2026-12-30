@@ -132,6 +132,17 @@ function fromTable(table, count) {
   }
   return pages.map((p) => ({ text: unquote([...p.lines.values()].map((words) => tidy(words.join(' '))).filter(Boolean).join('\n')), sure: p.letters ? p.sum / p.letters : 0, least: p.letters ? p.least : 0 }));
 }
+// How many lines of text there are in a picture. Dots and rings above the letters are not lines.
+export function rows(pgm) {
+  const [, head, width] = /^(P5\s+(\d+)\s+\d+\s+\d+\s)/.exec(pgm.toString('latin1', 0, 40));
+  const bands = [];
+  let tall = 0;
+  for (let at = head.length; at <= pgm.length; at += Number(width)) {
+    if (at < pgm.length && pgm.subarray(at, at + Number(width)).some((v) => v < 128)) tall++;
+    else if (tall) { bands.push(tall); tall = 0; }
+  }
+  return bands.filter((b) => b > Math.max(...bands) * 0.45).length;
+}
 async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
   const PAGES = 40; // in one go, since starting Tesseract takes time
   const parts = [];
@@ -141,14 +152,20 @@ async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
   const work = async () => {
     for (let n; (n = parts.shift()) !== undefined;) {
       signal?.throwIfAborted();
-      const names = [];
-      for (let k = n; k < Math.min(pictures.length, n + PAGES); k++) { names.push(join(dir, `${k}.pgm`)); await fs.writeFile(names.at(-1), pictures[k]()); }
-      const list = join(dir, `list-${n}.txt`);
-      await fs.writeFile(list, `${names.join('\n')}\n`);
-      const table = await run('tesseract', [list, 'stdout', '-l', model, '--psm', '6', '--dpi', '200', 'tsv'], signal);
-      fromTable(table, names.length).forEach((r, k) => { out[n + k] = r; });
-      await Promise.all([list, ...names].map((f) => fs.rm(f, { force: true })));
-      done += names.length;
+      const end = Math.min(pictures.length, n + PAGES);
+      const file = (k) => join(dir, `${k}.pgm`);
+      // Wide letters on one line can look like several short lines, so Tesseract is told when there is only one.
+      const ways = { 6: [], 7: [] };
+      for (let k = n; k < end; k++) { const picture = pictures[k](); ways[rows(picture) === 1 ? 7 : 6].push(k); await fs.writeFile(file(k), picture); }
+      for (const [way, mine] of Object.entries(ways)) {
+        if (!mine.length) continue;
+        const list = join(dir, `list-${n}.txt`);
+        await fs.writeFile(list, `${mine.map(file).join('\n')}\n`);
+        const table = await run('tesseract', [list, 'stdout', '-l', model, '--psm', way, '--dpi', '200', 'tsv'], signal);
+        fromTable(table, mine.length).forEach((r, i) => { out[mine[i]] = r; });
+        await Promise.all([list, ...mine.map(file)].map((f) => fs.rm(f, { force: true })));
+      }
+      done += end - n;
       onDone(done / pictures.length);
     }
   };
