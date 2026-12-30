@@ -1,6 +1,7 @@
 // Beta: makes copies of films from the library that browsers can play without the server having to convert it.
 // The original is only read. A copy stays on this machine until it is put next to the original, or takes its place. Then the
 // original is moved to a folder that Jellyfin does not see, until the user deletes it.
+import { compareClips } from './compare.js';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -33,6 +34,10 @@ const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => 
   });
 });
 
+// What a picture from a DVD goes through to be shown on a screen, which needs whole pictures and square pixels.
+// With whole pictures on the disc, only those few that still have stripes are changed.
+export const picture = (whole) => `${whole ? 'fieldmatch=mode=pc_n:combmatch=full,' : ''}${DEINTERLACE},scale=trunc(iw*sar/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1,format=yuv420p`;
+
 export async function probe(path, signal) {
   const info = JSON.parse(await run('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', path], signal));
   const video = info.streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
@@ -44,7 +49,7 @@ export async function probe(path, signal) {
   const seconds = Math.max(...info.streams.filter((s) => s === video || s.codec_type === 'audio').map(length)) || Number(info.format.duration) || 0;
   return {
     seconds, size: Number(info.format.size) || 0,
-    video: { index: video.index, codec: video.codec_name, width: video.width, height: video.height, wide: ratio(video.sample_aspect_ratio), plain: video.pix_fmt === 'yuv420p', progressive: !['tt', 'bb', 'tb', 'bt'].includes(video.field_order) },
+    video: { index: video.index, codec: video.codec_name, width: video.width, height: video.height, wide: ratio(video.sample_aspect_ratio), rate: /^[1-9]\d*\/[1-9]\d*$/.test(video.avg_frame_rate) ? video.avg_frame_rate : '25/1', plain: video.pix_fmt === 'yuv420p', progressive: !['tt', 'bb', 'tb', 'bt'].includes(video.field_order) },
     audio: info.streams.filter((s) => s.codec_type === 'audio').map((s) => ({ index: s.index, codec: s.codec_name, channels: s.channels ?? 2, lang: tag(s) })),
     subs: info.streams.filter((s) => s.codec_type === 'subtitle').map((s) => ({ index: s.index, codec: s.codec_name, lang: tag(s), forced: Boolean(s.disposition?.forced), on: Boolean(s.disposition?.default) })),
   };
@@ -58,10 +63,7 @@ export function plan(info, whole = false) {
   const args = ['-map', `0:${video.index}`, ...audio.flatMap((a) => ['-map', `0:${a.index}`]), '-map_metadata', '0', '-map_chapters', '0', '-sn', '-dn'];
   if (keep) args.push('-c:v', 'copy');
   else {
-    // Browsers need square pixels.
-    // With whole pictures, only those few that still have stripes are changed.
-    const match = whole ? 'fieldmatch=mode=pc_n:combmatch=full,' : '';
-    args.push('-vf', `${match}${DEINTERLACE},scale=trunc(iw*sar/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1,format=yuv420p`,
+    args.push('-vf', picture(whole),
       '-c:v', 'libx264', '-preset', PRESET, '-crf', CRF, '-tune', 'film', '-profile:v', 'high', '-g', '125');
   }
   audio.forEach((a, n) => {
@@ -118,7 +120,7 @@ export class Reformat {
   back(job, status) { Object.assign(job, { status, phase: null, part: 0, left: null, speedNow: null }); }
   // Folders from jobs that are gone.
   sweep(folder) {
-    const keep = new Set(this.jobs.filter((j) => ['working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && j.subs?.some((s) => s.hard)).map((j) => `reformat-${j.id}`));
+    const keep = new Set(this.jobs.filter((j) => ['working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && (j.compare?.length || j.subs?.some((s) => s.hard))).map((j) => `reformat-${j.id}`));
     try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !keep.has(n)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
   }
   save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals }); }
@@ -145,8 +147,8 @@ export class Reformat {
     const item = this.queue.items.get(id);
     if (!item?.copy || !item.dest || this.queue.away(item)) return null;
     const base = item.dest.replace(/\.[^./]+$/, '');
-    const { subs } = item.copy;
-    return { id, base, subs, item, folder: this.queue.copyPath(item), status: item.status === 'done' ? 'sent' : item.status === 'sending' ? 'sending' : 'ready', root: item.part && posix.dirname(posix.dirname(item.part)), sent: sidecars(base, subs).map((f) => f.to) };
+    const { subs, compare } = item.copy;
+    return { id, base, subs, compare, item, folder: this.queue.copyPath(item), status: item.status === 'done' ? 'sent' : item.status === 'sending' ? 'sending' : 'ready', root: item.part && posix.dirname(posix.dirname(item.part)), sent: sidecars(base, subs).map((f) => f.to) };
   }
   details(id) { const { folder, ...job } = this.find(id); return job; }
   libraries() { return this.settings.values.libraries.filter((l) => l.path); }
@@ -261,7 +263,7 @@ export class Reformat {
       abort.signal.throwIfAborted();
       await fs.rename(join(work.folder, 'copy.mp4'), source);
       delete item.copying;
-      await queue.copyDone(item, { subs: work.subs, notes: work.notes, before: work.before, after: work.after, took: work.took });
+      await queue.copyDone(item, { subs: work.subs, notes: work.notes, compare: work.compare, before: work.before, after: work.after, took: work.took });
     } catch (e) {
       delete item.copying;
       await fs.rm(work.folder, { recursive: true, force: true }).catch(() => {});
@@ -338,6 +340,13 @@ export class Reformat {
     if (!(Math.abs(after.seconds - info.seconds) <= 2) || after.audio.length !== info.audio.length) throw new Error(`The copy does not match the original: ${Math.round(after.seconds)} s and ${after.audio.length} audio tracks, not ${Math.round(info.seconds)} s and ${info.audio.length}`);
     job.after = this.brief(after);
     if (keep) job.notes.push('The video could be played already, so it was copied without any change');
+    // To see the difference afterwards. The copy is just as good without it.
+    job.compare = [];
+    if (!keep && after.video.width <= 1920) {
+      this.step(job, 'comparing');
+      job.compare = await compareClips({ source, copy: result, folder: job.folder, filter: picture(whole), seconds: after.seconds, rate: after.video.rate, signal, onProgress: (part) => { job.part = part; } })
+        .catch((e) => { if (signal.aborted) throw e; console.log(`No comparison for ${job.name}: ${e.message}`); return []; });
+    }
     if (source !== job.path) await fs.rm(source, { force: true });
     Object.assign(job, { status: job.auto ? 'outbox' : 'ready', phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000) });
     console.log(`Convert ${job.name}: ${(job.size / 1e9).toFixed(1)} GB became ${(job.after.size / 1e9).toFixed(1)} GB in ${Math.round(job.took / 60)} min`);
@@ -414,6 +423,7 @@ export class Reformat {
     return done;
   }
 
+  clip(id, n) { return join(this.find(id, ['ready', 'outbox', 'sending', 'sent']).folder, `compare-${Math.trunc(n) || 0}.mp4`); }
   video(id) { return join(this.find(id, ['ready', 'outbox', 'sending']).folder, 'copy.mp4'); }
   async track(id, n) {
     const job = this.find(id, ['ready', 'outbox', 'sending']);
@@ -511,8 +521,8 @@ export class Reformat {
         } catch (e) { for (const p of parts.filter(Boolean)) await target.remove(p).catch(() => {}); throw e; }
       });
       Object.assign(job, { status: 'sent', phase: null, sent: files.map((f) => f.to) });
-      // The subtitles that may be wrong can still be corrected.
-      await fs.rm(job.subs.some((s) => s.hard) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
+      // The subtitles that may be wrong can still be corrected, and the pictures compared.
+      await fs.rm(job.compare?.length || job.subs.some((s) => s.hard) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
       this.queue.changed(job.root, { id: job.id, path: job.sent[0] });
       this.retryAt = 0; // there is more space now
     } catch (e) {

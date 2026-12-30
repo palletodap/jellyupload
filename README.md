@@ -34,7 +34,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 **Get the episodes right**
 - **See the disc's own menu**, with each button marked with the title it plays.
 - **Finds hidden movies.** Some discs are made so that a movie is skipped. JellyUpload can read it anyway.
-- **Convert to MP4 (beta).** Tick films, or a whole season, in your library and get copies that play in a browser without Jellyfin converting them, with the DVD subtitles as text. Made for DVDs, and not tested with Blu-ray. New discs can be converted before the upload. A copy can take the place of the original, which is kept until you delete it. [How it works](docs/guide.md#convert-to-mp4-beta)
+- **Convert to MP4 (beta).** Tick films, or a whole season, in your library and get copies that play in a browser without Jellyfin converting them, with the DVD subtitles as text. You can compare the two pictures with a slider. Made for DVDs, and not tested with Blu-ray. New discs can be converted before the upload. A copy can take the place of the original, which is kept until you delete it. [How it works](docs/guide.md#convert-to-mp4-beta)
 - **Watch what you ripped** in the browser, next to what TMDB says about the episode.
 - **Get a warning** when the length does not match the episode you picked.
 
@@ -117,4 +117,4 @@ JellyUpload stands on the work of others:
 
 [MIT](LICENSE). The programs above have their own licenses.
 
-<sub>Film in the player picture: Big Buck Bunny, (c) Blender Foundation, [peach.blender.org](https://peach.blender.org), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).</sub>
+<sub>Film in the pictures of the player and the comparison: Big Buck Bunny, (c) Blender Foundation, [peach.blender.org](https://peach.blender.org), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).</sub>

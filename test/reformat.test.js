@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { Queue, matchLibraries, scanLibraries } from '../src/queue.js';
 import { plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
+import { align } from '../src/compare.js';
 import { agree, apart, parseIdx, readable, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
 import { fetchFile } from '../src/target.js';
 
@@ -18,7 +19,10 @@ const missing = !(has('ffmpeg', ['-version']) && has('mkvmerge', ['--version']) 
 test('subtitle text and what is converted', () => {
   assert.deepEqual(['IIle er væk .', 'l morgen', 'heIt aIene', '-Er du der?', 'Det | dag'].map(tidy), ['Ille er væk.', 'I morgen', 'helt alene', '- Er du der?', 'Det I dag']);
   assert.deepEqual(['Kan I høre mig?" Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?>', '«Hvad?»'].map(unquote), ['Kan I høre mig? Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?', '«Hvad?»']);
+  assert.deepEqual(['...l"ve got', '-I"m Peter', "- 'm Peter", "...['ve", '..-in a', "l'll", "Get 'em, l'amour, we've", 'He said "no"'].map(tidy), ["...I've got", "- I'm Peter", "- I'm Peter", "...I've", '...in a', "I'll", "Get 'em, l'amour, we've", 'He said "no"']);
+  assert.deepEqual(['[lle er her', '[musik]'].map(unquote), ['Ille er her', '[musik]']);
   const read = (text, sure, least = sure) => ({ text, sure, least });
+  assert.deepEqual(agree([read('... Yes.\nI wlll', 80), read('...Yes.\nI will', 70), read('Yes.\nI will', 60)]), { text: '... Yes.\nI will', hard: false }); // line by line
   assert.deepEqual(agree([read('VWell, whatever.', 94, 90), read('Well, whatever.', 80), read('Well, whatever.', 70)]), { text: 'Well, whatever.', hard: false });
   assert.deepEqual(agree([read('Hvod?', 50), read('Hvad?', 90), read('Hvad ?', 60)]), { text: 'Hvad?', hard: true });
   assert.deepEqual([agree([read('', 0), read('', 0), read('', 0)]).hard, agree([read('xx', 20), read('xx', 20)]).hard], [true, true]);
@@ -59,6 +63,11 @@ test('fetching a file in pieces that come late and short', async () => {
   await assert.rejects(fetchFile(target(100000), 'x', join(dir, 'x'), { size: data.length }), /shorter/);
   assert.equal(closed, 2);
   rmSync(dir, { recursive: true });
+});
+
+test('frames that belong together are found', () => {
+  const frames = Array.from({ length: 20 }, (_, n) => Buffer.alloc(8, n * 10));
+  assert.deepEqual([align(frames, frames), align(frames, frames.slice(1)), align(frames.slice(2), frames)], [[0, 0], [1, 0], [0, 2]]);
 });
 
 test('a copy for browsers', { skip: missing }, async () => {
@@ -108,6 +117,10 @@ test('a copy for browsers', { skip: missing }, async () => {
   const { id, folder, subs } = reformat.jobs[1];
   assert.match(await reformat.track(id, 0), /Hvad laver du her så sent på aftenen\?[\s\S]*Er du sulten\?\n- Nej tak, jeg har lige spist\./);
   assert.deepEqual(reformat.hard(id), []); // nothing was hard to read
+  // The clip to compare with shows the same frame of both all the time. A frame off gives less than 30.
+  assert.deepEqual(reformat.jobs[1].compare, [0]);
+  const { stderr } = spawnSync('ffmpeg', ['-hide_banner', '-i', reformat.clip(id, 0), '-lavfi', 'split[a][b];[a]crop=iw/2:ih:0:0[l];[b]crop=iw/2:ih:iw/2:0[r];[l][r]psnr', '-f', 'null', '-'], { encoding: 'utf8' });
+  assert.ok(Number(/PSNR.* min:([\d.]+)/.exec(stderr)[1]) > 33, stderr);
   const lines = [{ from: 0, to: 900, top: true, text: 'Hvod?', hard: true }, { from: 1000, to: 1900, text: 'Ja', hard: false }];
   writeFileSync(join(folder, 'sub-0.json'), JSON.stringify(lines));
   subs[0].hard = 1;
@@ -231,6 +244,9 @@ test('a title from a disc is converted before it is uploaded', { skip: missing }
   assert.deepEqual(readdirSync(file('Heat (1995)')).sort(), ['Heat (1995).da.default.srt', 'Heat (1995).mp4']);
   assert.equal((await probe(file('Heat (1995)/Heat (1995).mp4'))).video.codec, 'h264');
   assert.match(readFileSync(file('Heat (1995)/Heat (1995).da.default.srt'), 'utf8'), /Hvad laver du her/);
+  // The clip to compare with is there until the title is taken out of the list.
+  assert.ok(existsSync(reformat.clip(heat.id, 0)));
+  await queue.remove(heat.id);
   assert.deepEqual(readdirSync(join(dataDir, 'stage')), []);
 
   // What cannot be converted is uploaded as it is.

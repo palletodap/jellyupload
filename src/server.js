@@ -202,6 +202,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         if (id === 'originals') return reformat.originals;
         if (id === 'details') return reformat.details(job);
         if (id === 'video') return sendVideo(reformat.video(job), req, res);
+        if (id === 'compare') return sendVideo(reformat.clip(job, Number(n)), req, res);
         if (id === 'hard') return reformat.hard(job);
         if (id === 'picture') return sendJpeg(reformat.picture(job, Number(sub), Number(n)), res, 'image/png');
         if (id !== 'subtitles') break;

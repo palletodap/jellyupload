@@ -197,8 +197,8 @@ export class Queue {
     if (this.away(item)) { this.leftovers.push({ id: item.id, disk: item.disk }); return; } // when the disk is back
     await fs.rm(this.stagePath(item), { force: true });
     await fs.rm(this.tilesPath(item), { recursive: true, force: true });
-    // Subtitles that may be wrong can be corrected as long as the video is in the list.
-    if (!(item.status === 'done' && this.items.has(item.id) && item.copy?.subs.some((s) => s.hard))) await fs.rm(this.copyPath(item), { recursive: true, force: true });
+    // Subtitles that may be wrong can be corrected, and the pictures compared, as long as the video is in the list.
+    if (!(item.status === 'done' && this.items.has(item.id) && (item.copy?.compare?.length || item.copy?.subs.some((s) => s.hard)))) await fs.rm(this.copyPath(item), { recursive: true, force: true });
   }
 
   // The space needed by what is on its way in: from browsers, and from discs that are being ripped.

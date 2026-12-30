@@ -10,10 +10,16 @@ const UNSURE = 40; // how sure Tesseract must be of a text that was read the sam
 // Letters that are wide on the disc are read better when they are made narrower. How much is different from disc to disc.
 const WIDTHS = [1, 0.78, 0.62, 0.48];
 const score = (r) => r.sure + r.least; // one bad word matters, also in a long line
-// The same subtitle, read in two or three widths. Mistakes are seldom the same, so what is read twice is right. Otherwise the user must look.
+// The same subtitle, read in two to four widths. Mistakes are seldom the same, so what is read twice is right. Otherwise the user must look.
+const alike = (a, b) => a.replace(/(\.\.\.) /g, '$1') === b.replace(/(\.\.\.) /g, '$1'); // the space there is hard to see
 export function agree(reads) {
   const best = [...reads].sort((a, b) => score(b) - score(a));
-  const twice = best.find((r, n) => r.text && best.some((o, m) => m !== n && o.text === r.text));
+  const twice = best.find((r, n) => r.text && best.some((o, m) => m !== n && alike(o.text, r.text)));
+  const lines = best.map((r) => r.text.split('\n'));
+  if (!twice && lines[0].length > 1 && lines.every((l) => l.length === lines[0].length)) { // each line may have been read twice
+    const same = lines[0].map((_, i) => lines.find((l, n) => lines.some((o, m) => m !== n && alike(o[i], l[i])))?.[i]);
+    if (same.every(Boolean)) return { text: same.join('\n'), hard: best[0].sure < UNSURE };
+  }
   return twice ? { text: twice.text, hard: twice.sure < UNSURE } : { text: best[0].text, hard: true };
 }
 const SCALE = 2; // larger letters gave more mistakes, not fewer
@@ -97,11 +103,14 @@ export function draw({ picture, look }, palette, way, wide = 1) {
 
 // What Tesseract often gets wrong in subtitles. Only what is safe in every language.
 export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'").replace(/…\.*/g, '...')
-  .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+  .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ')
+  // An apostrophe between two letters, I've and I'm, and three dots at the start.
+  .replace(/(?<=[\p{L}[])"(?=\p{L})/gu, "'").replace(/(?<![\p{L}\p{N}])[lI1[]?'(?=(?:ve|m)(?!\p{L}))/gu, "I'").replace(/(?<![\p{L}\p{N}])[l1[]'(?=(?:ll|d)(?!\p{L}))/gu, "I'").replace(/^(- )?\.\.-?(?=\p{L})/u, '$1...').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
 
 // The curve of a question mark is often seen as a quotation mark or > too. Without a partner it does not belong there.
 export function unquote(text) {
-  const out = /[<«‹]/.test(text) ? text : text.replace(/([?!]) ?[>»›]+/g, '$1');
+  let out = /[<«‹]/.test(text) ? text : text.replace(/([?!]) ?[>»›]+/g, '$1');
+  if (!out.includes(']')) out = out.replace(/\[(?=\p{Ll})/gu, 'I'); // a tall letter, and not a bracket
   return (out.match(/"/g) ?? []).length % 2 ? out.replace(/([?!])"/, '$1') : out;
 }
 
@@ -202,11 +211,13 @@ export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgr
   const reader = (widths, items, progress) => readPictures(items.flatMap((s) => widths.map((x) => () => draw(s, palette, way, wide * x))), MODELS[lang], dir, signal, progress);
   const tried = await reader(WIDTHS, sample);
   const total = WIDTHS.map((_, w) => tried.reduce((sum, r, n) => sum + (n % WIDTHS.length === w && r.text ? score(r) : 0), 0));
-  const [first, second, third] = [...WIDTHS.keys()].sort((a, b) => total[b] - total[a]).map((w) => WIDTHS[w]);
+  const [first, second, ...others] = [...WIDTHS.keys()].sort((a, b) => total[b] - total[a]).map((w) => WIDTHS[w]);
   const twice = await reader([first, second], list, (p) => onProgress(p * 0.9));
   const reads = list.map((_, n) => [twice[n * 2], twice[n * 2 + 1]]);
-  const differ = [...reads.keys()].filter((n) => !reads[n][0].text || reads[n][0].text !== reads[n][1].text);
-  (await reader([third], differ.map((n) => list[n]))).forEach((r, k) => reads[differ[k]].push(r));
+  for (const width of others) {
+    const differ = [...reads.keys()].filter((n) => agree(reads[n]).hard);
+    (await reader([width], differ.map((n) => list[n]))).forEach((r, k) => reads[differ[k]].push(r));
+  }
   onProgress(1);
   const all = list.map((s, n) => {
     const { text, hard } = agree(reads[n]);

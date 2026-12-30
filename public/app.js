@@ -521,6 +521,7 @@ function fileRow(group, item, alone) {
       item.copying && h('progress', { id: `copy-${item.id}`, max: 1, value: item.copying.part, 'aria-label': 'Conversion progress' }),
       item.copyFailed && h('p', { className: 'warn' }, `Could not be converted, and is uploaded as it is on the disc: ${item.copyFailed}`),
       item.copy && h('p', { className: 'good' }, `Converted for browsers: ${bytes(item.copy.before.size)} became ${bytes(item.copy.after.size)}`),
+      item.copy?.compare?.length > 0 && item.dest && h('p', {}, compareButton(item)),
       item.copy?.notes.map((n) => h('p', { className: 'warn' }, `${n}.`)),
       hardOf(item) > 0 && h('p', {}, checkButton(item) || h('span', { className: 'soft' }, `${hardOf(item)} subtitles were hard to read. Choose the title first, and then check them`)),
       state.drawing === item.id ? h('p', { className: 'soft' }, 'Making timeline images ...') : item.tiles > 0 ? h('p', {}, h('button', { type: 'button', className: 'link', onclick: () => openTiles(group, item) }, 'Show timeline images')) : item.tiles === 0 && h('p', { className: 'warn' }, 'Timeline images could not be made. Jellyfin can make them instead'),
@@ -583,6 +584,7 @@ function copyText(item) {
   return null;
 }
 const hardOf = (item) => item.copy?.subs.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) ?? 0;
+const compareButton = (item) => item.copy?.compare?.length > 0 && item.dest && h('button', { type: 'button', className: 'link', onclick: () => compareCopy({ id: item.id, name: base(item.dest), compare: item.copy.compare }) }, 'Compare with the disc');
 const checkButton = (item) => hardOf(item) > 0 && item.dest && item.status !== 'sending' && h('button', { type: 'button', className: 'link', onclick: () => correctText({ id: item.id, status: item.status === 'done' ? 'sent' : 'ready' }) }, `Check ${hardOf(item)} ${hardOf(item) === 1 ? 'subtitle' : 'subtitles'}`);
 function libraryRow(group) {
   const options = state.libraries.filter((l) => l.type === group.type);
@@ -775,7 +777,7 @@ function transferRow(item) {
       item.copyFailed && h('p', { className: 'warn' }, `Not converted: ${item.copyFailed}`),
       item.copying && item.status === 'queued' && h('progress', { max: 1, value: item.copying.part, 'aria-label': 'Conversion progress' }),
       (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Progress' })),
-    h('div', { className: 'buttons' }, checkButton(item),
+    h('div', { className: 'buttons' }, compareButton(item), checkButton(item),
       item.tiles > 0 && (item.status !== 'done' || item.local) && button('tiles', 'Show timeline images', 'link'),
       item.status === 'done' ? item.local && [button('remove', 'Delete copy', 'link danger'), button('resend', 'Send again')]
         : [button('remove', 'Cancel', 'link danger'), item.status === 'conflict' && button('overwrite', 'Overwrite'), item.error && button('retry', 'Try now')]));
@@ -1372,7 +1374,7 @@ async function showSettings() {
 // --- Convert (beta) ---
 const CODECS = { mpeg2video: 'MPEG-2', mpeg1video: 'MPEG-1', h264: 'H.264', hevc: 'H.265', vc1: 'VC-1', av1: 'AV1', ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', dts: 'DTS', aac: 'AAC', mp3: 'MP3', mp2: 'MP2', truehd: 'TrueHD', flac: 'FLAC' };
 const codec = (name) => CODECS[name] ?? name;
-const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', sending: 'Sending the copy' };
+const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', comparing: 'Making clips to compare', sending: 'Sending the copy' };
 let jobLook = '';
 let filmLook = null;
 const span = (seconds) => (seconds < 60 ? 'less than a minute' : seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`);
@@ -1464,15 +1466,16 @@ function jobView(job) {
   const notes = [...read.map((s) => (s.checked ? `${langName(s.lang)}: you have checked the ${s.hard} subtitles that were hard to read.` : s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)),
     ...read.filter((s) => s.top).map((s) => `${langName(s.lang)}: ${s.top} of them are at the top of the picture. Choose Placed in Jellyfin to see them there.`), ...job.notes.map((n) => `${n}.`)];
   const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
+  const compare = job.compare?.length > 0 && h('button', { type: 'button', onclick: () => compareCopy(job) }, 'Compare');
   const does = (work) => () => { closeDialog(); act(work); };
   if (job.status === 'sent') {
     return [h('p', { className: 'good' }, job.replace ? 'The copy has taken the place of the original' : 'The copy is next to the original'), h('p', { className: 'soft names' }, job.sent.map(base).join(', ')), ...body,
-      !job.replace && h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original')),
+      (compare || !job.replace) && h('div', { className: 'buttons go' }, compare, !job.replace && h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original')),
       h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Convert you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.')];
   }
   return [h('p', { className: 'good' }, `The copy is ready${job.took ? `, after ${span(job.took)}` : ''}`), h('p', { className: 'soft names' }, 'It is only on this machine until you put it in your library.'), ...body,
     h('div', { className: 'buttons go' }, h('button', { type: 'button', className: 'link danger', onclick: does(() => api('DELETE', `reformat/${job.id}`)) }, 'Delete the copy'),
-      h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
+      compare, h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
       h('button', { type: 'button', className: 'primary', onclick: does(() => api('POST', 'reformat/send', { id: job.id })) }, `${job.replace ? 'Replace the original' : 'Put it next to the original'}`))];
 }
 // The real file, just as a browser gets it from Jellyfin. If it plays here, nothing has to be converted.
@@ -1481,6 +1484,88 @@ function watchCopy(job) {
   const video = h('video', { className: 'copy', controls: true, autoplay: true, playsInline: true, src: `/api/reformat/video?job=${job.id}`, onerror: () => { problem.hidden = false; } },
     job.subs.map((s, n) => h('track', { kind: 'subtitles', src: `/api/reformat/subtitles?job=${job.id}&n=${n}`, srclang: s.lang ?? 'und', label: langName(s.lang), default: n === 0 })));
   openDialog(job.name, video, problem, h('p', { className: 'soft' }, 'This is the copy itself, and nothing is converted while you watch. Look for stripes when something moves, check that sound and picture fit, and read some of the subtitles.'));
+}
+// The original and the copy are in one video, next to each other, so they are always at the same frame. It is drawn on a canvas:
+// on top of each other with a line that can be moved, or side by side.
+function compareCopy({ id, name, compare }) {
+  const canvas = h('canvas', { role: 'img', 'aria-label': 'The original and the copy at the same moment' });
+  const video = h('video', { muted: true, loop: true, autoplay: true, playsInline: true, hidden: true });
+  const problem = h('p', { className: 'bad', hidden: true }, 'This browser cannot play the clip');
+  const line = h('input', { type: 'range', min: 0, max: 1000, value: 500, 'aria-label': 'Where the original ends and the copy begins' });
+  const view = { side: false, zoom: 1, x: 0.5, y: 0.5 };
+  const pen = canvas.getContext('2d');
+  const hint = h('p', { className: 'soft' });
+  const label = (text, x, y, size, right) => {
+    pen.font = `600 ${size}px system-ui, sans-serif`;
+    const wide = pen.measureText(text).width + size;
+    const left = right ? x - wide : x;
+    pen.fillStyle = 'rgb(0 0 0/.6)'; pen.fillRect(left, y, wide, size * 1.7);
+    pen.fillStyle = '#fff'; pen.textBaseline = 'middle'; pen.fillText(text, left + size / 2, y + size * 0.9);
+  };
+  const draw = () => {
+    if (!canvas.isConnected) return;
+    requestAnimationFrame(draw);
+    const [w, high] = [video.videoWidth / 2, video.videoHeight];
+    if (!w || video.readyState < 2) return;
+    const below = view.side && innerWidth < 720; // not next to each other on a phone
+    // As many dots as on the screen, so that zooming in shows the real ones.
+    const shown = canvas.clientWidth * devicePixelRatio;
+    const one = Math.round(Math.max(w, Math.min(1920, view.side && !below ? shown / 2 : shown)));
+    const tall = Math.round(one * high / w);
+    const size = [view.side && !below ? one * 2 : one, below ? tall * 2 : tall];
+    if (canvas.width !== size[0] || canvas.height !== size[1]) [canvas.width, canvas.height] = size;
+    const [sw, sh] = [w / view.zoom, high / view.zoom];
+    const [sx, sy] = [(w - sw) * view.x, (high - sh) * view.y];
+    pen.imageSmoothingEnabled = view.zoom < 4;
+    const text = 13 * canvas.width / canvas.clientWidth;
+    line.style.width = `${canvas.clientWidth}px`;
+    if (view.side) {
+      pen.drawImage(video, sx, sy, sw, sh, 0, 0, one, tall);
+      pen.drawImage(video, w + sx, sy, sw, sh, below ? 0 : one, below ? tall : 0, one, tall);
+      pen.fillStyle = '#fff';
+      if (below) pen.fillRect(0, tall - 1, one, 2); else pen.fillRect(one - 1, 0, 2, tall);
+      label('Original', text / 2, text / 2, text); label('Copy', (below ? 0 : one) + text / 2, (below ? tall : 0) + text / 2, text);
+      return;
+    }
+    const cut = Math.round(one * line.value / 1000);
+    pen.drawImage(video, sx, sy, sw, sh, 0, 0, one, tall);
+    if (cut < one) pen.drawImage(video, w + sx + sw * cut / one, sy, sw * (one - cut) / one, sh, cut, 0, one - cut, tall);
+    pen.fillStyle = '#fff'; pen.fillRect(cut - 1, 0, 3, tall);
+    label('Original', text / 2, text / 2, text); label('Copy', one - text / 2, text / 2, text, true);
+  };
+  // Dragging moves the line, or the picture when it is larger than its frame.
+  let from = null;
+  canvas.onpointerdown = (e) => { from = { x: e.clientX, y: e.clientY, at: { ...view } }; canvas.setPointerCapture(e.pointerId); canvas.onpointermove(e); };
+  canvas.onpointermove = (e) => {
+    if (!from) return;
+    const box = canvas.getBoundingClientRect();
+    if (view.zoom === 1) { if (!view.side) line.value = 1000 * (e.clientX - box.left) / box.width; return; }
+    const below = view.side && innerWidth < 720;
+    const move = (key, by, length) => { view[key] = Math.min(1, Math.max(0, from.at[key] - by / length / (view.zoom - 1))); };
+    move('x', e.clientX - from.x, box.width / (view.side && !below ? 2 : 1)); move('y', e.clientY - from.y, box.height / (below ? 2 : 1));
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => { from = null; };
+  const pressed = (buttons, on) => buttons.forEach((b, n) => b.setAttribute('aria-pressed', String(n === on)));
+  const choose = (label, texts, pick) => {
+    const buttons = texts.map((text, n) => h('button', { type: 'button', onclick: () => { pressed(buttons, n); pick(n); } }, text));
+    pressed(buttons, 0);
+    return h('div', { className: 'segments', role: 'group', 'aria-label': label }, buttons);
+  };
+  const tell = () => {
+    line.hidden = view.side;
+    canvas.style.touchAction = view.zoom > 1 ? 'none' : 'pan-y';
+    canvas.style.cursor = view.zoom > 1 ? 'move' : view.side ? '' : 'ew-resize';
+    hint.textContent = view.zoom > 1 ? 'Drag the picture to look around in it.' : view.side ? 'Zoom in to see the small differences.' : 'Drag the line to see more of one or the other.';
+  };
+  const play = h('button', { type: 'button', onclick: () => (video.paused ? video.play().catch(() => {}) : video.pause()) }, 'Pause');
+  video.onplay = video.onpause = () => { play.textContent = video.paused ? 'Play' : 'Pause'; };
+  video.onerror = () => { problem.hidden = !video.getAttribute('src'); };
+  const open = (n) => { problem.hidden = true; video.src = `/api/reformat/compare?job=${encodeURIComponent(id)}&n=${n}`; video.play().catch(() => {}); };
+  openDialog(name, h('div', { className: 'versus' }, video, canvas, problem, line, h('div', { className: 'tools' }, play,
+    choose('View', ['Slider', 'Side by side'], (n) => { view.side = n === 1; tell(); }), choose('Zoom', ['1x', '2x', '4x'], (n) => { view.zoom = 2 ** n; tell(); }),
+    compare.length > 1 && choose('Place in the film', compare.map((s) => clock(s)), open)), hint,
+  h('p', { className: 'soft' }, 'Short clips without sound. The original is shown as a DVD player would show it.')));
+  tell(); open(0); draw();
 }
 // The picture from the disc above the text that was read, for each that may be wrong.
 async function correctText(job) {

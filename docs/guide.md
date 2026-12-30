@@ -153,6 +153,10 @@ The copy is an MP4 file with H.264 video and AAC audio. When you start, you choo
 
 If you kept both, you can press **Details** and **Replace the original** later, as long as the copy is in the list.
 
+**See the difference.** Press **See the copy** and then **Compare**. The original and the copy lie on top of each other, and you drag a line between them. They are always at the same frame. You can also see them side by side, stop the picture, zoom in, and choose between four places in the film. The clips are made together with the copy, take up to about 40 MB, and are kept until you press **Clear finished**. Titles from a disc have them too, under **Compare with the disc**.
+
+<img src="compare.png" width="700" alt="The original and the copy on top of each other, with a line between them">
+
 **Originals that were replaced** are listed under **Convert**. Press **See them** to put one back, which deletes the copy, or to delete them all for good when you are happy with the copies. An original is not deleted if its copy is not there any more.
 
 - Jellyfin has to scan the library before it shows the change. JellyUpload asks it to, when it is set up under **Settings, Jellyfin**.
