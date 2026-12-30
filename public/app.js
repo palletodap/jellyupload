@@ -1343,31 +1343,82 @@ const CODECS = { mpeg2video: 'MPEG-2', mpeg1video: 'MPEG-1', h264: 'H.264', hevc
 const codec = (name) => CODECS[name] ?? name;
 const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', sending: 'Sending the copy' };
 let jobLook = '';
+let filmLook = null;
+const span = (seconds) => (seconds < 60 ? 'less than a minute' : seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`);
+const videos = (n) => `${n} ${n === 1 ? 'video' : 'videos'}`;
 function renderReformat() {
-  const { reformat: job } = state;
-  const look = JSON.stringify(job && { ...job, part: 0, left: 0, speedNow: 0 });
+  const { jobs, paused, trouble, left } = state.reformat;
+  const look = JSON.stringify([jobs.map((j) => ({ ...j, part: 0, left: 0, speedNow: 0 })), paused, trouble]);
   if (look !== jobLook) {
     jobLook = look;
-    $('reformat-job').hidden = !job;
-    if (job) $('reformat-job').replaceChildren(...jobView(job));
-    const free = !job || ['failed', 'sent'].includes(job.status);
-    if (free && $('reformat-pick').hidden) pickFilm($('reformat-pick').dataset.path ?? '');
-    $('reformat-pick').hidden = !free;
+    $('reformat-job').hidden = !jobs.length;
+    if (jobs.length) {
+      const top = $('reformat-job').querySelector('.jobs')?.scrollTop ?? 0;
+      $('reformat-job').replaceChildren(...queueView(state.reformat));
+      $('reformat-job').querySelector('.jobs').scrollTop = top;
+    }
   }
-  if (job && $('reformat-bar')) {
-    $('reformat-bar').value = job.part;
-    const text = [`${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${job.left < 60 ? 'less than a minute' : minutes(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
-    if ($('reformat-text').textContent !== text) $('reformat-text').textContent = text;
+  for (const job of jobs) {
+    const row = document.getElementById(`job-${job.id}`);
+    if (!row?.querySelector('progress')) continue;
+    row.querySelector('progress').value = job.part;
+    const text = jobText(job);
+    if (row.querySelector('.job-text').textContent !== text) row.querySelector('.job-text').textContent = text;
   }
+  const sum = jobs.length ? queueText(jobs, left) : '';
+  if (jobs.length && $('reformat-sum').textContent !== sum) $('reformat-sum').textContent = sum;
+  // What is in the list, or has a copy by now, cannot be chosen.
+  const now = JSON.stringify(jobs.map((j) => [j.id, ['sent', 'failed'].includes(j.status)]));
+  if (now !== filmLook) { filmLook = now; pickFilm($('reformat-pick').dataset.path ?? '', true); }
+}
+function queueText(jobs, left) {
+  const count = (...statuses) => jobs.filter((j) => statuses.includes(j.status)).length;
+  const rest = count('waiting', 'working');
+  return [rest && `${rest} to go${left ? `, about ${span(left)}` : ''}`, count('ready') && `${count('ready')} ready`, count('sent') && `${count('sent')} done`, count('failed') && `${count('failed')} failed`].filter(Boolean).join(' · ') || 'Sending';
+}
+function jobText(job) {
+  if (['working', 'sending'].includes(job.status)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
+  const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
+  const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
+  return { waiting: () => `Waiting · ${bytes(job.size)}`, outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
+    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => ['Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
+}
+function queueView({ jobs, paused, trouble }) {
+  const has = (...statuses) => jobs.some((j) => statuses.includes(j.status));
+  const button = (text, work, className = '') => h('button', { type: 'button', className, onclick: () => act(work) }, text);
+  const row = (job) => {
+    const tone = job.status === 'failed' || (job.status === 'ready' && job.error) ? 'bad' : ['ready', 'sent'].includes(job.status) ? 'good' : 'soft';
+    const name = job.name.replace(/\.[^.]+$/, '');
+    return h('li', { id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, name), ['working', 'sending'].includes(job.status) && h('progress', { max: 1, value: job.part, 'aria-label': name }), h('p', { className: `job-text ${tone}` }, jobText(job))),
+      job.hard > 0 && ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => correctText(job) }, 'Check subtitles'),
+      ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => jobDetails(job) }, job.status === 'ready' ? 'See the copy' : 'Details'),
+      job.status === 'failed' && button('Try again', () => api('POST', 'reformat/retry', { id: job.id })),
+      job.status !== 'ready' && h('button', { type: 'button', className: 'icon', icon: 'close', title: ['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove from the list', 'aria-label': `${['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove'} ${name}`, onclick: () => act(() => api('DELETE', `reformat/${job.id}`)) }));
+  };
+  const order = ['working', 'sending', 'ready', 'failed', 'outbox', 'waiting', 'sent'];
+  const sorted = [...jobs].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+  return [h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, paused ? 'Copies, paused' : 'Copies'), h('p', { id: 'reformat-sum', className: 'soft' })),
+    (paused || has('waiting')) && button(paused ? 'Go on' : 'Pause', () => api('POST', 'reformat/pause', { on: !paused }))),
+  paused && has('working') && h('p', { className: 'job-notes soft' }, 'The film that is being made is finished first.'), trouble && h('p', { className: 'job-notes bad' }, `Waiting: ${trouble}`),
+  h('ul', { className: 'jobs' }, sorted.map(row)),
+  has('waiting', 'sent', 'failed', 'ready') && h('div', { className: 'card-foot' },
+    has('waiting') ? button('Remove those waiting', () => api('POST', 'reformat/stop', {}), 'link danger') : h('span'),
+    has('sent', 'failed') && h('button', { type: 'button', onclick: () => clearCopies(jobs) }, 'Clear finished'),
+    has('ready') && button(jobs.filter((j) => j.status === 'ready').length === 1 ? 'Put it next to the original' : 'Put all next to the originals', () => api('POST', 'reformat/send', {}), 'primary'))].filter(Boolean);
+}
+function clearCopies(jobs) {
+  const work = () => api('POST', 'reformat/clear', {});
+  const hard = jobs.filter((j) => j.status === 'sent' && j.hard).length;
+  if (!hard) return act(work);
+  return openDialog('Clear finished', h('p', {}, `${videos(hard)} ${hard === 1 ? 'has' : 'have'} subtitles you have not checked. After this you can only correct them in a text editor.`),
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: () => { closeDialog(); act(work); } }, 'Clear')));
+}
+async function jobDetails({ id }) {
+  let job;
+  try { job = await api('GET', `reformat/details?job=${id}`); } catch (e) { notice(e.message); return; }
+  openDialog(job.name, h('div', { className: 'made' }, jobView(job)));
 }
 function jobView(job) {
-  const drop = (text, className) => h('button', { type: 'button', className, onclick: () => act(() => api('DELETE', 'reformat')) }, text);
-  const head = (title, note, tone = 'soft') => h('div', { className: 'job-head' }, h('div', { className: 'grow' }, h('h3', {}, job.name), h('p', { className: tone }, title), note && h('p', { className: 'soft' }, note)));
-  if (['working', 'sending'].includes(job.status)) {
-    return [head(PHASES[job.phase] ?? 'Starting', job.phase === 'converting' && 'This can take as long as the film, depending on the machine. You can close the page.'),
-      h('div', { className: 'job-part' }, h('progress', { id: 'reformat-bar', max: 1, value: job.part, 'aria-label': PHASES[job.phase] ?? 'Starting' }), h('p', { id: 'reformat-text', className: 'soft' })), h('div', { className: 'card-foot' }, drop('Cancel', ''))];
-  }
-  if (job.status === 'failed') return [head(job.error, 'The original has not been changed.', 'bad'), h('div', { className: 'card-foot' }, drop('Close', ''))];
   const list = (tracks, one) => (tracks.length ? tracks.map((t) => h('span', { className: 'line' }, one(t))) : 'None');
   const row = (name, a, b) => h('tr', {}, h('th', { scope: 'row' }, name), h('td', {}, a), h('td', {}, b));
   const { before, after } = job;
@@ -1380,26 +1431,27 @@ function jobView(job) {
   const notes = [...read.map((s) => (s.checked ? `${langName(s.lang)}: you have checked the ${s.hard} subtitles that were hard to read.` : s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)),
     ...read.filter((s) => s.top).map((s) => `${langName(s.lang)}: ${s.top} of them are at the top of the picture. Choose Placed in Jellyfin to see them there.`), ...job.notes.map((n) => `${n}.`)];
   const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
+  const does = (work) => () => { closeDialog(); act(work); };
   if (job.status === 'sent') {
-    return [head('The copy is next to the original', job.sent.map(base).join(', '), 'good'), ...body,
-      h('p', { className: 'job-notes soft' }, job.type === 'tv' ? 'Jellyfin may show the episode twice. Delete the one you do not want there.' : 'In Jellyfin, choose Browser under Version on the page of the movie.'), h('div', { className: 'card-foot' }, drop('Close', ''))];
+    return [h('p', { className: 'good' }, 'The copy is next to the original'), h('p', { className: 'soft names' }, job.sent.map(base).join(', ')), ...body,
+      h('p', { className: 'job-notes soft' }, job.type === 'tv' ? 'Jellyfin may show the episode twice. Delete the one you do not want there.' : 'In Jellyfin, choose Browser under Version on the page of the movie.')];
   }
-  return [head(`The copy is ready${job.took ? `, after ${job.took < 60 ? 'less than a minute' : minutes(job.took)}` : ''}`, 'It is only on this machine until you put it in your library.', 'good'), ...body,
-    h('div', { className: 'card-foot' }, drop('Delete the copy', 'link danger'), job.subs.some((s) => s.hard) && h('button', { type: 'button', onclick: () => correctText(job) }, 'Check subtitles'),
+  return [h('p', { className: 'good' }, `The copy is ready${job.took ? `, after ${span(job.took)}` : ''}`), h('p', { className: 'soft names' }, 'It is only on this machine until you put it in your library.'), ...body,
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', className: 'link danger', onclick: does(() => api('DELETE', `reformat/${job.id}`)) }, 'Delete the copy'),
       h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
-      h('button', { type: 'button', className: 'primary', onclick: () => act(() => api('POST', 'reformat/send')) }, 'Put it next to the original'))];
+      h('button', { type: 'button', className: 'primary', onclick: does(() => api('POST', 'reformat/send', { id: job.id })) }, 'Put it next to the original'))];
 }
 // The real file, just as a browser gets it from Jellyfin. If it plays here, nothing has to be converted.
 function watchCopy(job) {
   const problem = h('p', { className: 'bad', hidden: true }, 'This browser cannot play the copy');
-  const video = h('video', { className: 'copy', controls: true, autoplay: true, playsInline: true, src: '/api/reformat/video', onerror: () => { problem.hidden = false; } },
-    job.subs.map((s, n) => h('track', { kind: 'subtitles', src: `/api/reformat/subtitles?n=${n}`, srclang: s.lang ?? 'und', label: langName(s.lang), default: n === 0 })));
+  const video = h('video', { className: 'copy', controls: true, autoplay: true, playsInline: true, src: `/api/reformat/video?job=${job.id}`, onerror: () => { problem.hidden = false; } },
+    job.subs.map((s, n) => h('track', { kind: 'subtitles', src: `/api/reformat/subtitles?job=${job.id}&n=${n}`, srclang: s.lang ?? 'und', label: langName(s.lang), default: n === 0 })));
   openDialog(job.name, video, problem, h('p', { className: 'soft' }, 'This is the copy itself, and nothing is converted while you watch. Look for stripes when something moves, check that sound and picture fit, and read some of the subtitles.'));
 }
 // The picture from the disc above the text that was read, for each that may be wrong.
 async function correctText(job) {
   let tracks;
-  try { tracks = await api('GET', 'reformat/hard'); } catch (e) { notice(e.message); return; }
+  try { tracks = await api('GET', `reformat/hard?job=${job.id}`); } catch (e) { notice(e.message); return; }
   const fields = [];
   const line = (sub, { n, from, text, top }) => {
     const field = h('textarea', { rows: 2, defaultValue: text, 'aria-label': 'Text', spellcheck: true });
@@ -1408,43 +1460,93 @@ async function correctText(job) {
   };
   const save = h('button', { type: 'button', className: 'primary', onclick: async () => {
     save.disabled = true;
-    try { await api('POST', 'reformat/hard', { changes: fields.map(({ sub, n, field }) => ({ sub, n, text: field.value })) }); closeDialog(); await poll(); } catch (e) { notice(e.message); save.disabled = false; }
+    try { await api('POST', 'reformat/hard', { id: job.id, changes: fields.map(({ sub, n, field }) => ({ sub, n, text: field.value })) }); closeDialog(); await poll(); } catch (e) { notice(e.message); save.disabled = false; }
   } }, 'Save');
-  openDialog('Check subtitles', h('p', { className: 'soft' }, 'These were hard to read. Compare the text with the picture from the disc, and correct it. Empty the field to leave a subtitle out.'),
+  openDialog('Check subtitles', h('p', { className: 'soft' }, `These were hard to read. Compare the text with the picture from the disc, and correct it. Empty the field to leave a subtitle out.${job.status === 'sent' ? ' The files in your library are replaced.' : ''}`),
     ...tracks.map((t) => h('section', {}, h('h3', {}, langName(t.lang)), h('ul', { className: 'hard' }, t.lines.map((l) => line(t.sub, l))))),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), save));
 }
-async function pickFilm(path) {
+// What is ticked, in all folders: path -> { name, size }. Folders have no size.
+const ticked = new Map();
+let pickTurn = 0;
+async function pickFilm(path, again = false) {
   const box = $('reformat-pick');
+  const turn = ++pickTurn;
   let list;
-  box.classList.add('busy');
-  try { ({ list } = await api('GET', `reformat?path=${encodeURIComponent(path)}`)); } catch (e) {
-    if (path) { notice(e.message); return pickFilm(''); }
+  box.hidden = false;
+  if (!again) box.classList.add('busy');
+  try { list = await api('GET', `reformat?path=${encodeURIComponent(path)}`); } catch (e) {
+    if (turn !== pickTurn) return;
+    if (path) { notice(e.message); pickFilm(''); return; }
     box.replaceChildren(h('p', { className: 'job-notes bad' }, e.message), h('div', { className: 'card-foot' }, h('button', { type: 'button', onclick: () => pickFilm('') }, 'Try again')));
     return;
-  } finally { box.classList.remove('busy'); }
+  } finally { if (turn === pickTurn) box.classList.remove('busy'); }
+  if (turn !== pickTurn) return; // another folder was opened meanwhile
+  const word = again ? box.querySelector('[type=search]')?.value ?? '' : '';
+  const top = again ? box.querySelector('.films')?.scrollTop ?? 0 : 0;
   box.dataset.path = path;
   const back = path && (path === list.root ? '' : parent(path).join('/'));
-  const rows = [...list.dirs.map((d) => ({ ...d, open: () => pickFilm(d.path), icon: 'folder' })), ...list.files.map((f) => ({ ...f, open: () => confirmFilm(f), icon: 'film' }))];
+  for (const f of list.files) if (f.copy || f.listed) ticked.delete(f.path);
+  const rows = [...list.dirs.map((d) => ({ ...d, dir: true })), ...list.files];
+  const above = [...ticked.keys()].some((t) => path === t || path.startsWith(`${t}/`)); // the folder itself is ticked
+  const free = (r) => !above && !r.copy && !r.listed;
   const ul = h('ul', { className: 'films' });
-  const fill = (word) => {
-    const found = rows.filter((r) => r.name.toLowerCase().includes(word.trim().toLowerCase()));
-    ul.replaceChildren(...found.slice(0, 200).map((r) => h('li', {}, h('button', { type: 'button', onclick: r.open }, icon(r.icon), h('span', { className: 'grow' }, r.name), r.size !== undefined && h('span', { className: 'soft' }, bytes(r.size))))),
-      ...(found.length > 200 ? [h('li', { className: 'soft more' }, `${found.length - 200} more. Search to find them`)] : []), ...(!found.length ? [h('li', { className: 'soft more' }, rows.length ? 'Nothing found' : path ? 'There are no video files here' : 'Add a library under Settings first')] : []));
+  const foot = h('div', { className: 'card-foot picked' });
+  const all = h('button', { type: 'button', className: 'link' });
+  let shown = rows;
+  const count = () => {
+    const usable = shown.filter(free);
+    const every = usable.length > 0 && usable.every((r) => ticked.has(r.path));
+    all.hidden = !path || !usable.length;
+    all.textContent = every ? 'Select none' : 'Select all';
+    all.onclick = () => { for (const r of usable) if (every) ticked.delete(r.path); else ticked.set(r.path, r); draw(); };
+    foot.hidden = !ticked.size;
+    const dirs = [...ticked.values()].filter((t) => t.dir).length;
+    const size = [...ticked.values()].reduce((sum, t) => sum + (t.size ?? 0), 0);
+    foot.replaceChildren(h('p', {}, [dirs && `${dirs} ${dirs === 1 ? 'folder' : 'folders'}`, ticked.size > dirs && `${videos(ticked.size - dirs)}, ${bytes(size)}`].filter(Boolean).join(' and ')),
+      h('button', { type: 'button', onclick: () => { ticked.clear(); pickFilm(path, true); } }, 'Clear'), h('button', { type: 'button', className: 'primary', onclick: confirmFilms }, 'Make copies'));
   };
-  box.replaceChildren(...[h('div', { className: 'films-head' }, path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : 'Choose a film or an episode'),
-    rows.length > 8 && h('input', { type: 'search', 'aria-label': 'Search', placeholder: 'Search', oninput: (e) => fill(e.target.value) })), ul]);
-  fill('');
+  const line = (r) => {
+    const box = h('input', { type: 'checkbox', checked: above || ticked.has(r.path), disabled: !free(r), 'aria-label': `Select ${r.name}`, onchange: () => { if (box.checked) ticked.set(r.path, r); else ticked.delete(r.path); count(); } });
+    const inside = [icon(r.dir ? 'folder' : 'film'), h('span', { className: 'grow' }, r.name), !r.dir && h('span', { className: 'soft' }, r.copy ? 'Has a copy' : r.listed ? 'In the list' : bytes(r.size))];
+    return h('li', {}, r.dir ? [box, h('button', { type: 'button', onclick: () => pickFilm(r.path) }, inside)] : h('label', { className: free(r) ? '' : 'off' }, box, inside));
+  };
+  const draw = () => {
+    ul.replaceChildren(...shown.slice(0, 200).map(line), ...(shown.length > 200 ? [h('li', { className: 'soft more' }, `${shown.length - 200} more. Search to find them`)] : []),
+      ...(!shown.length ? [h('li', { className: 'soft more' }, rows.length ? 'Nothing found' : path ? 'There are no video files here' : 'Add a library under Settings first')] : []));
+    count();
+  };
+  const fill = (text) => { shown = rows.filter((r) => r.name.toLowerCase().includes(text.trim().toLowerCase())); draw(); };
+  const typing = again && document.activeElement?.type === 'search' && box.contains(document.activeElement);
+  const search = rows.length > 8 && h('input', { type: 'search', 'aria-label': 'Search', placeholder: 'Search', value: word, oninput: (e) => fill(e.target.value) });
+  box.replaceChildren(h('div', { className: 'films-head' }, ...[path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : 'Choose films and episodes'), all, search].filter(Boolean)), ul, foot);
+  fill(search ? word : '');
+  ul.scrollTop = top;
+  if (typing && search) search.focus();
 }
-function confirmFilm(file) {
-  const quality = h('select', {}, h('option', { value: 'balanced' }, 'Sharp, usually smaller than the original'), h('option', { value: 'sharp' }, 'Sharpest, often larger than the original'), h('option', { value: 'small' }, 'Smaller file, a little softer'));
-  openDialog('Make a copy for browsers', h('p', { className: 'name' }, file.name), h('p', { className: 'soft' }, `${bytes(file.size)}. The original is only read. When the copy is ready, you can watch it here before you decide what to do with it.`),
-    h('label', { className: 'speed' }, 'Picture', quality), h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (e) => {
-      e.target.disabled = true;
-      try { await api('POST', 'reformat', { path: file.path, quality: quality.value }); closeDialog(); await poll(); } catch (err) { notice(err.message); e.target.disabled = false; }
+async function confirmFilms(e) {
+  const button = e.target;
+  button.disabled = true;
+  button.textContent = 'Looking in the folders';
+  let found;
+  try { found = await api('POST', 'reformat/expand', { paths: [...ticked.keys()] }); } catch (error) { notice(error.message); return; } finally { button.disabled = false; button.textContent = 'Make copies'; }
+  const { files, have } = found;
+  const skipped = have > 0 && `${videos(have)} ${have === 1 ? 'has a copy or is' : 'have a copy or are'} in the list already, and will be left out.`;
+  if (!files.length) { openDialog('Nothing to do', h('p', {}, skipped || 'There are no videos in what you have selected.')); return; }
+  const size = files.reduce((sum, f) => sum + f.size, 0);
+  const { rate } = state.reformat;
+  const quality = h('select', {}, h('option', { value: 'balanced' }, 'Sharp, about the same size as a DVD'), h('option', { value: 'sharp' }, 'Sharpest, often larger than the original'), h('option', { value: 'small' }, 'Smaller file, a little softer'));
+  const auto = h('input', { type: 'checkbox', checked: files.length > 1 });
+  openDialog(files.length === 1 ? 'Make a copy for browsers' : `Make ${files.length} copies for browsers`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
+    h('p', {}, `${bytes(size)}${rate ? `, about ${span(size * rate)} on this machine` : ''}. The originals are only read, and stay where they are.`), skipped && h('p', { className: 'soft' }, skipped),
+    h('label', { className: 'speed' }, 'Picture', quality), h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put the copy next to the original when it is ready' : 'Put each copy next to its original when it is ready'),
+    h('p', { className: 'soft hint' }, 'Otherwise the copies wait here, so that you can watch them first. Subtitles that were hard to read can be corrected in both cases.'),
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
+      event.target.disabled = true;
+      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), quality: quality.value, auto: auto.checked }); ticked.clear(); closeDialog(); await poll(); scrollTo(0, 0); } catch (err) { notice(err.message); event.target.disabled = false; }
     } }, 'Start')));
 }
-$('nav-reformat').onclick = () => { show('reformat'); jobLook = ''; $('reformat-pick').hidden = true; poll(); };
+$('nav-reformat').onclick = () => { show('reformat'); jobLook = ''; filmLook = null; poll(); };
 
 $('nav-queue').onclick = () => { show('queue'); poll(); };
 $('nav-settings').onclick = () => showSettings().catch((e) => notice(e.message));

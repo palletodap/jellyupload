@@ -70,48 +70,78 @@ test('a copy for browsers', { skip: missing }, async () => {
   settings.update(settings.merge({ storage: 'local', subLangs: 'da', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
   const queue = new Queue({ dataDir, settings, pollMs: 1e6 });
   const reformat = new Reformat({ dataDir, settings, queue });
-  assert.deepEqual((await reformat.list(film)).files.map((f) => f.name), ['Heat (1995).mkv']);
+  assert.deepEqual((await reformat.list(film)).files.map((f) => [f.name, f.copy]), [['Heat (1995).mkv', false]]);
   await assert.rejects(reformat.list(join(dir, 'movies', '..', 'data')), /libraries/);
-  await assert.rejects(reformat.start({ path: join(dataDir, 'x.mkv') }), /libraries/);
+  await assert.rejects(reformat.expand([join(dataDir, 'x')]), /libraries/);
+  assert.throws(() => reformat.add({ files: [{ path: join(dataDir, 'x.mkv') }] }), /libraries/);
 
-  // Stopped on the way: nothing is left.
-  await reformat.start({ path: original });
-  await assert.rejects(reformat.start({ path: original }), /Wait/);
-  await reformat.drop();
-  assert.equal(reformat.job.error, 'Cancelled');
-  assert.ok(!existsSync(reformat.job.folder));
+  // A folder means all films in it, but not extra material, or those that have a copy.
+  const second = join(film, 'Heat 2 (2027).mkv');
+  writeFileSync(second, 'not a film');
+  mkdirSync(join(film, 'extras'));
+  for (const n of ['extras/Interview.mkv', 'Old.avi', 'Old - Browser.mp4']) writeFileSync(join(film, n), 'x');
+  const { files, have } = await reformat.expand([join(dir, 'movies', 'Heat (1995)'), original]);
+  assert.deepEqual([files.map((f) => f.name), have], [['Heat (1995).mkv', 'Heat 2 (2027).mkv'], 1]);
 
-  await reformat.start({ path: original });
-  await reformat.run;
-  assert.equal(reformat.job.status, 'ready', reformat.job.error);
-  assert.match(await reformat.track(0), /Hvad laver du her så sent på aftenen\?[\s\S]*Er du sulten\?\n- Nej tak, jeg har lige spist\./);
-  assert.deepEqual(reformat.hard(), []); // nothing was hard to read
+  const until = async (test) => { for (let n = 0; !test(); n++) { assert.ok(n < 600, JSON.stringify(reformat.state())); await new Promise((r) => { setTimeout(r, 50); }); } };
+  const at = (n) => reformat.jobs[n]?.status;
+  // Cancelled on the way: nothing is left. Paused: nothing more is started.
+  reformat.add({ files, auto: true });
+  assert.throws(() => reformat.add({ files }), /already/);
+  await until(() => at(0) === 'working');
+  reformat.pause(true);
+  await reformat.drop(reformat.jobs[0].id);
+  assert.deepEqual(readdirSync(join(dataDir, 'stage')), []);
+  assert.deepEqual(reformat.jobs.map((j) => [j.name, j.status]), [['Heat 2 (2027).mkv', 'waiting']]);
+
+  // One that fails does not stop the next one. Without `auto`, the copy waits for the user.
+  reformat.add({ files: [files[0]] });
+  reformat.pause(false);
+  await until(() => at(1) === 'ready');
+  assert.equal(at(0), 'failed');
+  const { id, folder, subs } = reformat.jobs[1];
+  assert.match(await reformat.track(id, 0), /Hvad laver du her så sent på aftenen\?[\s\S]*Er du sulten\?\n- Nej tak, jeg har lige spist\./);
+  assert.deepEqual(reformat.hard(id), []); // nothing was hard to read
   const lines = [{ from: 0, to: 900, top: true, text: 'Hvod?', hard: true }, { from: 1000, to: 1900, text: 'Ja', hard: false }];
-  writeFileSync(join(reformat.job.folder, 'sub-0.json'), JSON.stringify(lines));
-  reformat.job.subs[0].hard = 1;
-  assert.deepEqual(reformat.hard()[0].lines, [{ n: 0, from: 0, to: 900, top: true, text: 'Hvod?' }]);
-  await reformat.correct([{ sub: 0, n: 0, text: ' Hvad?\n\nNej. ' }, { sub: 0, n: 1, text: 'not hard' }, { sub: 7, n: 0, text: 'x' }]);
-  assert.match(await reformat.track(0), /line:5%\nHvad\?\nNej\.\n\n2\n.*\nJa\n/);
-  assert.deepEqual([reformat.job.subs[0].placed, reformat.job.subs[0].checked], ['sub-0.ass', true]);
-  await reformat.correct([{ sub: 0, n: 0, text: '' }]);
-  assert.ok(!(await reformat.track(0)).includes('Hvad') && reformat.job.subs[0].placed === null);
-  const copy = await probe(reformat.video());
+  writeFileSync(join(folder, 'sub-0.json'), JSON.stringify(lines));
+  subs[0].hard = 1;
+  assert.deepEqual(reformat.hard(id)[0].lines, [{ n: 0, from: 0, to: 900, top: true, text: 'Hvod?' }]);
+  await reformat.correct(id, [{ sub: 0, n: 0, text: ' Hvad?\n\nNej. ' }, { sub: 0, n: 1, text: 'not hard' }, { sub: 7, n: 0, text: 'x' }]);
+  assert.match(await reformat.track(id, 0), /line:5%\nHvad\?\nNej\.\n\n2\n.*\nJa\n/);
+  assert.deepEqual([subs[0].placed, subs[0].checked], ['sub-0.ass', true]);
+  const copy = await probe(reformat.video(id));
   assert.deepEqual([copy.video.codec, copy.video.width, copy.audio.map((a) => [a.codec, a.lang])], ['h264', 1024, [['aac', 'da']]]);
-  assert.ok(new Reformat({ dataDir, settings, queue }).job.status === 'ready' && existsSync(reformat.video())); // after a restart
 
   // Never over another file.
   writeFileSync(join(film, 'Heat (1995) - Browser.mp4'), 'mine');
-  await reformat.send();
-  await reformat.run;
-  assert.match(reformat.job.error, /already there/);
+  reformat.approve(id);
+  await until(() => at(1) === 'ready');
+  assert.match(reformat.jobs[1].error, /already there/);
   assert.equal(readFileSync(join(film, 'Heat (1995) - Browser.mp4'), 'utf8'), 'mine');
   rmSync(join(film, 'Heat (1995) - Browser.mp4'));
-  await reformat.send();
-  await reformat.run;
-  assert.equal(reformat.job.status, 'sent', reformat.job.error);
-  assert.deepEqual(readdirSync(film).sort(), ['Heat (1995) - Browser.da.srt', 'Heat (1995) - Browser.mp4', 'Heat (1995).mkv']);
+  reformat.approve();
+  await until(() => at(1) === 'sent');
+  const there = () => readdirSync(film).filter((n) => n.startsWith('Heat (1995)')).sort();
+  assert.deepEqual(there(), ['Heat (1995) - Browser.Placed.da.ass', 'Heat (1995) - Browser.da.srt', 'Heat (1995) - Browser.mp4', 'Heat (1995).mkv']);
   assert.ok(readFileSync(original).equals(before));
-  assert.deepEqual(readdirSync(join(dataDir, 'stage')), []);
+
+  // The text can still be corrected. Nothing is at the top any more, so that file goes away.
+  await reformat.correct(id, [{ sub: 0, n: 0, text: '' }]);
+  assert.deepEqual(there(), ['Heat (1995) - Browser.da.srt', 'Heat (1995) - Browser.mp4', 'Heat (1995).mkv']);
+  assert.ok(!readFileSync(join(film, 'Heat (1995) - Browser.da.srt'), 'utf8').includes('Hvad'));
+  await reformat.clear(['sent', 'failed']);
+  assert.deepEqual([reformat.jobs, readdirSync(join(dataDir, 'stage'))], [[], []]);
+
+  // After a restart it goes on by itself, and puts the copy in place.
+  for (const n of there().filter((x) => x.includes('Browser'))) rmSync(join(film, n));
+  reformat.add({ files: [files[0]], quality: 'small', auto: true });
+  await until(() => at(0) === 'working');
+  await reformat.close();
+  assert.equal(JSON.parse(readFileSync(join(dataDir, 'reformat.json'), 'utf8')).jobs[0].status, 'waiting');
+  const again = new Reformat({ dataDir, settings, queue });
+  for (let n = 0; again.jobs[0].status !== 'sent'; n++) { assert.ok(n < 600, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
+  assert.ok(existsSync(join(film, 'Heat (1995) - Browser.mp4')));
+  await again.close();
   await queue.close();
   rmSync(dir, { recursive: true });
 });

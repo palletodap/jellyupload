@@ -1,10 +1,11 @@
-// Beta: makes a copy of one film from the library that browsers can play without the server having to convert it.
-// The original is only ever read. The copy stays on this machine until the user puts it next to the original.
+// Beta: makes copies of films from the library that browsers can play without the server having to convert it.
+// The original is only ever read. A copy stays on this machine until it is put next to the original.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { rmSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { EXTRAS } from './naming.js';
 import { kindOf } from './parse.js';
 import { language, languageList } from './tracks.js';
 import { readable, readSubtitles, toVtt, write } from './ocr.js';
@@ -14,6 +15,9 @@ import { HttpError } from './queue.js';
 
 const RESERVE = 2 * 1024 ** 3;
 const LABEL = 'Browser'; // Jellyfin shows it as a version of the movie
+const copyName = (name) => `${name.replace(/\.[^.]+$/, '')} - ${LABEL}`;
+const isCopy = (name) => new RegExp(` - ${LABEL}\\.[^.]+$`).test(name);
+const PLAYS = ['aac', 'mp3'];
 const TEXT = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
 const QUALITY = { balanced: { preset: 'slow', crf: '17' }, sharp: { preset: 'medium', crf: '16' }, small: { preset: 'slow', crf: '19' } };
 const DEINTERLACE = 'bwdif=mode=send_frame:parity=auto:deint=interlaced';
@@ -59,7 +63,7 @@ export function plan(info, quality = 'balanced', whole = false) {
       '-c:v', 'libx264', '-preset', preset, '-crf', crf, '-tune', 'film', '-profile:v', 'high', '-g', '125');
   }
   audio.forEach((a, n) => {
-    if (['aac', 'mp3'].includes(a.codec)) args.push(`-c:a:${n}`, 'copy');
+    if (PLAYS.includes(a.codec)) args.push(`-c:a:${n}`, 'copy');
     else args.push(`-c:a:${n}`, 'aac', `-b:a:${n}`, a.channels > 2 ? '384k' : '192k');
   });
   return { args: [...args, '-max_muxing_queue_size', '4096', '-movflags', '+faststart', '-f', 'mp4'], keep };
@@ -84,26 +88,47 @@ export async function isWhole(path, info, signal) {
 
 export class Reformat {
   constructor({ dataDir, settings, queue }) {
-    Object.assign(this, { settings, queue, file: join(dataDir, 'reformat.json') });
-    this.job = readJson(this.file, null);
-    // Nothing can go on after a restart, but a finished copy is still there, also when it was being sent.
-    if (this.job?.status === 'sending') Object.assign(this.job, { status: 'ready', phase: null, error: 'It was interrupted when JellyUpload was restarted. Try again' });
-    if (this.job && this.job.status !== 'ready' && this.job.status !== 'sent') Object.assign(this.job, { status: 'failed', phase: null, error: 'It was interrupted when JellyUpload was restarted' });
+    Object.assign(this, { settings, queue, file: join(dataDir, 'reformat.json'), aborts: new Map(), making: null, sending: null, trouble: null, retryAt: 0, closing: false });
+    const saved = readJson(this.file, null);
+    this.jobs = saved?.jobs ?? (saved?.id ? [saved] : []); // there used to be only one
+    this.paused = saved?.paused ?? false;
+    for (const job of this.jobs) {
+      if (job.status === 'sending') this.back(job, 'outbox');
+      // It has to start over. A film that stops the program every time must not do so forever.
+      if (job.status === 'working') { if ((job.tries = (job.tries ?? 0) + 1) < 3) this.back(job, 'waiting'); else Object.assign(job, { status: 'failed', phase: null, error: 'It was interrupted several times' }); }
+    }
     this.sweep(this.queue.stage);
     // The queue shows what is on the disks, and must leave this alone.
-    this.queue.keeps = (name, disk) => Boolean(this.job && ['working', 'ready', 'sending'].includes(this.job.status)) && (name ? name === `reformat-${this.job.id}` : this.job.disk === disk);
+    this.queue.keeps = (name, disk) => this.jobs.some((j) => (name ? name === `reformat-${j.id}` : j.disk === disk && ['working', 'ready', 'outbox', 'sending'].includes(j.status)));
+    this.timer = setInterval(() => this.pump(), 5000);
+    this.timer.unref();
+    this.pump();
   }
+  back(job, status) { Object.assign(job, { status, phase: null, part: 0, left: null, speedNow: null }); }
   // Folders from jobs that are gone.
   sweep(folder) {
-    try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !(this.job && ['ready', 'working', 'sending'].includes(this.job.status) && n === `reformat-${this.job.id}`)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
+    const keep = new Set(this.jobs.filter((j) => ['working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && j.subs?.some((s) => s.hard)).map((j) => `reformat-${j.id}`));
+    try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !keep.has(n)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
   }
-  save() { writeJson(this.file, this.job); }
-  get working() { return ['working', 'sending'].includes(this.job?.status); }
+  save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused }); }
+  get working() { return Boolean(this.making || this.sending); }
+  // What the page asks for every second, so only the little that a line in the list needs.
   state() {
-    if (!this.job) return null;
-    const { folder, ...job } = this.job;
+    const timed = this.jobs.filter((j) => j.took && j.size).slice(-10);
+    const rate = timed.reduce((sum, j) => sum + j.took, 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
+    const left = this.jobs.reduce((sum, j) => sum + (j.status === 'waiting' ? j.size * rate : j.status === 'working' ? Math.max(j.left ?? 0, j.size * rate - (Date.now() - j.started) / 1000) : 0), 0);
+    return {
+      paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs }) => ({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+    };
+  }
+  find(id, statuses = null) {
+    const job = this.jobs.find((j) => j.id === id);
+    if (!job) throw new HttpError(404, 'It is no longer in the list');
+    if (statuses && !statuses.includes(job.status)) throw new HttpError(409, 'There is no finished copy');
     return job;
   }
+  details(id) { const { folder, ...job } = this.find(id); return job; }
   libraries() { return this.settings.values.libraries.filter((l) => l.path); }
   // Only inside the libraries.
   allowed(path) {
@@ -124,35 +149,105 @@ export class Reformat {
     return {
       path: at, library: library.name, root: library.path,
       dirs: dirs.filter((n) => !n.startsWith('.') && !n.endsWith('.trickplay')).map((name) => ({ name, path: posix.join(at, name) })).sort(order),
-      files: files.filter((f) => !f.name.startsWith('.') && kindOf(f.name) === 'video').map((f) => ({ ...f, path: posix.join(at, f.name) })).sort(order),
+      files: this.films(at, files).sort(order),
     };
   }
-
-  async start({ path, quality }) {
-    if (this.starting || this.working) throw new HttpError(409, 'Wait until the other film is done');
-    if (this.job?.status === 'ready') throw new HttpError(409, 'Delete the copy you have made first, or put it next to the original');
-    const { path: source, library } = this.allowed(path);
-    if (kindOf(source) !== 'video') throw new HttpError(415, 'Choose a video file');
-    this.starting = true;
-    try {
-      const local = this.settings.values.storage === 'local';
-      const size = await this.withTarget((t) => t.size(source));
-      if (size === null) throw new HttpError(404, 'The file is no longer there');
-      const { folder, disk, free } = await this.queue.room();
-      if (free - RESERVE < size * (local ? 1 : 2)) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
-      this.sweep(folder);
-      const id = randomUUID().slice(0, 8);
-      this.job = { id, path: source, root: library.path, type: library.type, name: posix.basename(source), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'balanced', disk, folder: join(folder, `reformat-${id}`), status: 'working', phase: 'fetching', part: 0, notes: [], started: Date.now() };
-      this.save();
-    } finally { this.starting = false; }
-    this.abort = new AbortController();
-    this.run = this.make(this.job, this.abort.signal).catch((e) => this.fail(this.job, e)).finally(() => { this.save(); });
-    return this.state();
+  // The films in a folder, without the copies, and whether they have one.
+  films(dir, files) {
+    const names = new Set(files.map((f) => f.name));
+    const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
+    return files.filter((f) => !f.name.startsWith('.') && kindOf(f.name) === 'video' && !isCopy(f.name))
+      .map((f) => ({ ...f, path: posix.join(dir, f.name), copy: names.has(`${copyName(f.name)}.mp4`), listed: active.has(posix.join(dir, f.name)) }));
   }
-  async fail(job, e) {
-    Object.assign(job, { status: 'failed', phase: null, error: this.abort.signal.aborted ? 'Cancelled' : e.message });
+  // Every film in the files and folders that were ticked.
+  async expand(paths) {
+    const start = (Array.isArray(paths) ? paths : []).slice(0, 5000).map((p) => this.allowed(p).path);
+    const found = new Map();
+    let have = 0;
+    await this.withTarget(async (target) => {
+      const looks = new Map();
+      const look = (dir) => { if (!looks.has(dir)) looks.set(dir, target.look(dir)); return looks.get(dir); };
+      const take = (f) => { if (f.copy || f.listed) have += found.has(f.path) ? 0 : 1; else found.set(f.path, f); };
+      const todo = start.map((path) => ({ path, depth: 0 }));
+      const work = async () => {
+        for (let next; (next = todo.shift());) {
+          const { path, depth } = next;
+          if (depth === 0 && kindOf(path) === 'video') {
+            const dir = posix.dirname(path);
+            const file = this.films(dir, (await look(dir)).files).find((f) => f.path === path);
+            if (file) take(file);
+            continue;
+          }
+          const { dirs, files } = await look(path);
+          this.films(path, files).forEach(take);
+          if (depth < 4) todo.push(...dirs.filter((n) => !n.startsWith('.') && !n.endsWith('.trickplay') && !Object.hasOwn(EXTRAS, n.toLowerCase())).map((n) => ({ path: posix.join(path, n), depth: depth + 1 })));
+        }
+      };
+      // Several at a time. One that finds more folders goes on with them itself.
+      await Promise.all(Array.from({ length: 6 }, work));
+    });
+    return { files: [...found.values()].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })), have };
+  }
+
+  add({ files, quality, auto }) {
+    const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
+    const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0 }))
+      .filter(({ path }) => kindOf(path) === 'video' && !isCopy(path) && !active.has(path) && active.add(path));
+    if (!fresh.length) throw new HttpError(400, 'Choose at least one film that is not in the list already');
+    const paths = new Set(fresh.map((f) => f.path));
+    this.jobs = this.jobs.filter((j) => !(j.status === 'failed' && paths.has(j.path)));
+    for (const { path, library, size } of fresh) {
+      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'balanced', auto: Boolean(auto), status: 'waiting', phase: null, part: 0, notes: [] });
+    }
+    this.go();
+  }
+  // Something has changed, so what could not be done before may be possible now.
+  go() { this.retryAt = 0; this.save(); this.pump(); }
+  pause(on) { this.paused = Boolean(on); this.go(); }
+  // One film is converted at a time, while the one before it is sent.
+  pump() {
+    if (this.closing) return;
+    const now = Date.now();
+    const next = !this.making && !this.paused && now >= this.retryAt && this.jobs.find((j) => j.status === 'waiting');
+    if (next) this.making = this.work(next).catch((e) => { console.error(e); this.later(e.message); }).finally(() => { this.making = null; this.save(); this.pump(); });
+    else if (!this.making && !this.jobs.some((j) => j.status === 'waiting')) this.trouble = null;
+    const out = !this.sending && this.jobs.find((j) => j.status === 'outbox' && (j.again ?? 0) <= now);
+    if (out) this.sending = this.send(out).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
+  }
+  // The server or a disk is away, or there is no space. The films wait.
+  later(message) { this.trouble = message; this.retryAt = Date.now() + 30000; }
+  async work(job) {
+    const local = this.settings.values.storage === 'local';
+    let size;
+    let copy;
+    let room;
+    try {
+      [size, copy] = await this.withTarget(async (t) => [await t.size(job.path), await t.size(posix.join(posix.dirname(job.path), `${copyName(job.name)}.mp4`))]);
+      room = await this.queue.room();
+    } catch (e) { return this.later(e.message); }
+    if (!this.jobs.includes(job) || this.closing) return null;
+    if (size === null || copy !== null) return this.fail(job, new Error(size === null ? 'The file is no longer there' : 'There is already a copy next to it'));
+    if (room.free - RESERVE < size * (local ? 1 : 2)) {
+      return this.later(this.jobs.some((j) => j.status === 'ready') ? 'There is not enough space. Put the finished copies in your library, or delete them' : 'There is not enough space on this machine. Deleting local copies may help');
+    }
+    this.trouble = null;
+    this.sweep(room.folder);
+    const abort = new AbortController();
+    this.aborts.set(job.id, abort);
+    Object.assign(job, { size, disk: room.disk, folder: join(room.folder, `reformat-${job.id}`), status: 'working', phase: 'fetching', part: 0, notes: [], error: null, started: Date.now() });
+    this.save();
+    try { await this.make(job, abort.signal); } catch (e) {
+      const { phase } = job;
+      await fs.rm(job.folder, { recursive: true, force: true }).catch(() => {});
+      if (abort.signal.aborted) this.back(job, 'waiting'); // stopping the program. One that was cancelled is out of the list
+      else if (phase === 'fetching' && (job.misses = (job.misses ?? 0) + 1) < 5) { this.back(job, 'waiting'); this.later(e.message); } else this.fail(job, e);
+    } finally { this.aborts.delete(job.id); }
+    return null;
+  }
+  fail(job, e) {
+    this.back(job, 'failed');
+    job.error = e.message;
     console.log(`Reformat ${job.name}: ${job.error}`);
-    await fs.rm(job.folder, { recursive: true, force: true }).catch(() => {});
   }
   step(job, phase) { Object.assign(job, { phase, part: 0, speedNow: null, left: null }); }
   progress(job, from, part, extra) {
@@ -172,6 +267,7 @@ export class Reformat {
     }
     this.step(job, 'reading');
     const info = await probe(source, signal);
+    if (/\.(mp4|m4v)$/i.test(job.name) && plan(info).keep && info.audio.every((a) => PLAYS.includes(a.codec))) throw new Error('Browsers can play this file already');
     job.before = this.brief(info);
     job.subs = await this.subtitles(job, info, source, signal);
 
@@ -186,7 +282,7 @@ export class Reformat {
     job.after = this.brief(after);
     if (keep) job.notes.push('The video could be played already, so it was copied without any change');
     if (source !== job.path) await fs.rm(source, { force: true });
-    Object.assign(job, { status: 'ready', phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000) });
+    Object.assign(job, { status: job.auto ? 'outbox' : 'ready', phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000) });
     console.log(`Reformat ${job.name}: ${(job.size / 1e9).toFixed(1)} GB became ${(job.after.size / 1e9).toFixed(1)} GB in ${Math.round(job.took / 60)} min`);
   }
   brief(i) { return { size: i.size, seconds: Math.round(i.seconds), video: i.video.codec, width: Math.round(i.video.width * i.video.wide), height: i.video.height, audio: i.audio.map(({ codec, channels, lang }) => ({ codec, channels, lang })), subs: i.subs.map(({ codec, lang }) => ({ codec, lang })) }; }
@@ -260,30 +356,29 @@ export class Reformat {
     return done;
   }
 
-  ready() {
-    if (this.job?.status !== 'ready') throw new HttpError(409, 'There is no finished copy');
-    return this.job;
+  video(id) { return join(this.find(id, ['ready', 'outbox', 'sending']).folder, 'copy.mp4'); }
+  async track(id, n) {
+    const job = this.find(id, ['ready', 'outbox', 'sending']);
+    if (!job.subs[n]) throw new HttpError(404, 'Not found');
+    return toVtt(await fs.readFile(join(job.folder, job.subs[n].file), 'utf8'));
   }
-  video() { return join(this.ready().folder, 'copy.mp4'); }
-  async track(n) {
-    const sub = this.ready().subs[n];
-    if (!sub) throw new HttpError(404, 'Not found');
-    return toVtt(await fs.readFile(join(this.job.folder, sub.file), 'utf8'));
-  }
-  // The subtitles that may be wrong, for the user to look at, and what the user made of them.
-  hard() {
-    const { subs, folder } = this.ready();
+  // The subtitles that may be wrong, for the user to look at, and what the user made of them. Also after the copy was sent.
+  hard(id) {
+    const { subs, folder } = this.find(id, ['ready', 'sent']);
     return subs.flatMap((s, sub) => (s.hard ? [{ sub, lang: s.lang, lines: readJson(join(folder, `sub-${sub}.json`), []).flatMap(({ hard, ...line }, n) => (hard ? [{ n, ...line }] : [])) }] : []));
   }
-  picture(sub, n) { return join(this.ready().folder, `hard-${Math.trunc(sub) || 0}-${Math.trunc(n) || 0}.png`); }
-  async correct(changes) {
-    const { subs, folder } = this.ready();
+  picture(id, sub, n) { return join(this.find(id, ['ready', 'sent']).folder, `hard-${Math.trunc(sub) || 0}-${Math.trunc(n) || 0}.png`); }
+  async correct(id, changes) {
+    const job = this.find(id, ['ready', 'sent']);
+    const { subs, folder } = job;
     if (!Array.isArray(changes)) throw new HttpError(400, 'Nothing to save');
+    const before = this.files(job);
+    const touched = [];
     for (const [sub, s] of subs.entries()) {
       const mine = changes.filter((c) => c?.sub === sub);
-      if (!s.hard || !mine.length) continue;
       const file = join(folder, `sub-${sub}.json`);
       const lines = readJson(file, []);
+      if (!s.hard || !mine.length || !lines.length) continue;
       // An empty line would end the subtitle in the file.
       for (const { n, text } of mine) if (lines[n]?.hard) lines[n].text = String(text ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n').slice(0, 500);
       writeJson(file, lines);
@@ -291,60 +386,106 @@ export class Reformat {
       await fs.writeFile(join(folder, s.file), srt);
       const placed = ass ? s.file.replace(/srt$/, 'ass') : null;
       if (placed) await fs.writeFile(join(folder, placed), ass);
+      touched.push(s.file, placed);
       Object.assign(s, { placed, top, checked: true });
     }
+    if (job.status === 'sent' && touched.length) {
+      const after = this.files(job);
+      await this.withTarget(async (target) => {
+        for (const [n, f] of after.entries()) if (touched.includes(f.from)) {
+          const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-${n}.part`);
+          await target.mkdirp(posix.dirname(part));
+          await sendFile(target, join(folder, f.from), part, { offset: 0, exists: false });
+          await target.rename(part, f.to, true);
+        }
+        // Only files that this copy brought itself.
+        for (const f of before) if (job.sent.includes(f.to) && !after.some((x) => x.to === f.to)) await target.remove(f.to).catch(() => {});
+      });
+      job.sent = after.map((f) => f.to);
+      this.queue.needScan = true;
+    }
     this.save();
-    return this.state();
   }
-  // Puts the copy in the folder of the original, with a name of its own. Never over another file.
-  async send() {
-    const job = this.ready();
-    const base = posix.join(posix.dirname(job.path), `${job.name.replace(/\.[^.]+$/, '')} - ${LABEL}`);
+  // Every file of a copy, and where it goes: the folder of the original, with a name of its own.
+  files(job) {
+    const base = posix.join(posix.dirname(job.path), copyName(job.name));
     const seen = new Map();
-    const files = [{ from: 'copy.mp4', to: `${base}.mp4` }, ...job.subs.flatMap((s) => {
+    return [{ from: 'copy.mp4', to: `${base}.mp4` }, ...job.subs.flatMap((s) => {
       const name = `.${s.lang ?? 'und'}${s.forced ? '.forced' : ''}`;
       seen.set(name, (seen.get(name) ?? 0) + 1);
       const end = `${name}${seen.get(name) > 1 ? `.${seen.get(name)}` : ''}`;
       return [{ from: s.file, to: `${base}${end}.srt` }, ...(s.placed ? [{ from: s.placed, to: `${base}.Placed${end}.ass` }] : [])];
     })];
+  }
+  // One, or all that are finished.
+  approve(id) {
+    for (const job of id ? [this.find(id, ['ready'])] : this.jobs.filter((j) => j.status === 'ready')) Object.assign(job, { status: 'outbox', error: null, again: 0, sends: 0 });
+    this.go();
+  }
+  // Never over another file.
+  async send(job) {
+    const files = this.files(job);
+    const abort = new AbortController();
+    const { signal } = abort;
+    this.aborts.set(job.id, abort);
     Object.assign(job, { status: 'sending', error: null });
     this.step(job, 'sending');
-    this.abort = new AbortController();
-    const { signal } = this.abort;
-    this.run = this.withTarget(async (target) => {
-      const sizes = await Promise.all(files.map(async (f) => (await fs.stat(join(job.folder, f.from))).size));
-      const total = sizes.reduce((a, b) => a + b, 0);
-      for (const f of files) if ((await target.size(f.to)) !== null) throw new Error(`${posix.basename(f.to)} is already there. Remove it first`);
-      const from = Date.now();
-      let before = 0;
-      const parts = [];
-      try {
-        for (const [n, f] of files.entries()) {
-          const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-${n}.part`);
-          await target.mkdirp(posix.dirname(part));
-          parts.push(part);
-          await sendFile(target, join(job.folder, f.from), part, { offset: 0, exists: false, signal, onProgress: (p) => this.progress(job, from, (before + p) / total) });
-          if ((await target.size(part)) !== sizes[n]) throw new Error('The file on the server has the wrong size');
-          before += sizes[n];
-        }
-        for (const [n, f] of files.entries()) {
-          if ((await target.size(f.to)) !== null) throw new Error(`${posix.basename(f.to)} is already there. Remove it first`);
-          await target.rename(parts[n], f.to);
-        }
-      } catch (e) { for (const p of parts) await target.remove(p).catch(() => {}); throw e; }
+    const taken = (f) => Object.assign(new Error(`${posix.basename(f.to)} is already there. Remove it first`), { final: true });
+    try {
+      await this.withTarget(async (target) => {
+        const sizes = await Promise.all(files.map(async (f) => (await fs.stat(join(job.folder, f.from))).size));
+        const total = sizes.reduce((a, b) => a + b, 0);
+        for (const f of files) if ((await target.size(f.to)) !== null) throw taken(f);
+        const from = Date.now();
+        let before = 0;
+        const parts = [];
+        try {
+          for (const [n, f] of files.entries()) {
+            const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-${n}.part`);
+            await target.mkdirp(posix.dirname(part));
+            parts.push(part);
+            await sendFile(target, join(job.folder, f.from), part, { offset: 0, exists: false, signal, onProgress: (p) => this.progress(job, from, (before + p) / total) });
+            if ((await target.size(part)) !== sizes[n]) throw new Error('The file on the server has the wrong size');
+            before += sizes[n];
+          }
+          for (const [n, f] of files.entries()) {
+            if ((await target.size(f.to)) !== null) throw taken(f);
+            await target.rename(parts[n], f.to);
+          }
+        } catch (e) { for (const p of parts) await target.remove(p).catch(() => {}); throw e; }
+      });
       Object.assign(job, { status: 'sent', phase: null, sent: files.map((f) => f.to) });
-      await fs.rm(job.folder, { recursive: true, force: true });
+      // The subtitles that may be wrong can still be corrected.
+      await fs.rm(job.subs.some((s) => s.hard) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
       this.queue.needScan = true;
-    }).catch((e) => { Object.assign(job, { status: 'ready', phase: null, error: signal.aborted ? 'Cancelled' : e.message }); }).finally(() => this.save());
+      this.retryAt = 0; // there is more space now
+    } catch (e) {
+      if (this.closing) this.back(job, 'outbox');
+      else if (signal.aborted || e.final || (job.sends = (job.sends ?? 0) + 1) >= 20) Object.assign(job, { status: 'ready', phase: null, error: signal.aborted ? null : e.message });
+      else { this.back(job, 'outbox'); Object.assign(job, { error: e.message, again: Date.now() + 60000 }); }
+    } finally { this.aborts.delete(job.id); }
   }
-  // Stops what is going on, or forgets the copy that was made.
-  async drop() {
-    const { job } = this;
-    if (!job) return;
-    if (this.working) { this.abort.abort(); await this.run; return; }
-    await fs.rm(job.folder, { recursive: true, force: true });
-    this.job = null;
+  retry(id) { Object.assign(this.find(id, ['failed']), { status: 'waiting', error: null, misses: 0, tries: 0 }); this.go(); }
+  // Takes one out of the list, with the copy when it has not been sent. One that is being sent goes back to being ready.
+  async drop(id) {
+    const job = this.find(id);
+    if (job.status === 'sending') { this.aborts.get(id)?.abort(); await this.sending; return; }
+    this.jobs = this.jobs.filter((j) => j !== job);
+    if (job.status === 'working') { this.aborts.get(id)?.abort(); await this.making; }
+    if (job.folder) await fs.rm(job.folder, { recursive: true, force: true });
+    this.go();
+  }
+  async clear(statuses) {
+    const gone = this.jobs.filter((j) => statuses.includes(j.status));
+    this.jobs = this.jobs.filter((j) => !gone.includes(j));
+    for (const j of gone) if (j.folder) await fs.rm(j.folder, { recursive: true, force: true });
+    this.go();
+  }
+  async close() {
+    this.closing = true;
+    clearInterval(this.timer);
+    for (const a of this.aborts.values()) a.abort();
+    await Promise.all([this.making, this.sending]);
     this.save();
   }
-  async close() { if (this.working) { this.abort.abort(); await this.run; } }
 }

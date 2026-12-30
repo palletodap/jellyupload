@@ -134,23 +134,27 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Reformat** you can let the JellyUpload machine do it once instead:
 
-1. Find a film or an episode in your library, and press **Start**. It takes a while, often between a quarter and all of the length of the film. You can close the page, and rip discs meanwhile, but everything goes a little slower.
-2. Press **Watch it here**. This plays the copy itself, just as a browser gets it from Jellyfin.
-3. Press **Put it next to the original**, or delete the copy.
+1. Find films and episodes in your library, and tick them. You can tick whole folders, such as a season, and go on ticking in other folders. Press **Make copies**.
+2. Choose how sharp the picture must be, and whether each copy is put next to its original by itself when it is ready. Press **Start**.
+3. The copies are made one after the other, often in between a quarter and all of the length of the film. You can close the page, add more to the list, and rip discs meanwhile, but everything goes a little slower.
 
-<img src="reformat.png" width="700" alt="A finished copy compared with the original">
+<img src="reformat.png" width="700" alt="The list of copies: one is being made, one is ready, and others are waiting">
+
+When the copies are not put in place by themselves, press **See the copy** and **Watch it here**. This plays the copy itself, just as a browser gets it from Jellyfin. Then press **Put it next to the original**, or delete the copy.
 
 **The original is never changed.** The copy is an MP4 file with H.264 video and AAC audio, called *Name - Browser.mp4*. For movies, Jellyfin shows it under **Version**. Jellyfin may show an episode twice, so delete the one you do not want.
 
 Good to know:
 
 - **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. When you start, you can choose **Sharpest**, which often makes the file larger than the original, or **Smaller file**, which is a little softer. **Sharp** is in between. What browsers can play already is copied without any change.
-- **Subtitles become text**, in the languages you have chosen under **Settings, DVD**, or all of them when none of those are there. The machine reads the pictures, and makes mistakes now and then, such as *I* for *l*. You are told how many were hard to read. Press **Check subtitles** to see each of them next to the picture from the disc, and correct the text before you put the copy in your library.
+- **Subtitles become text**, in the languages you have chosen under **Settings, DVD**, or all of them when none of those are there. The machine reads the pictures, and makes mistakes now and then, such as *I* for *l*. You are told how many were hard to read. Press **Check subtitles** to see each of them next to the picture from the disc, and correct the text. You can also do that after the copy was put in your library, until you clear it from the list.
   <img src="subtitles.png" width="600" alt="Subtitles that were hard to read, each with the picture from the disc and a field with the text">
 - **Text at the top.** Jellyfin shows `.srt` files at the bottom only. When a disc also has text at the top, you get the same subtitles once more, called **Placed**, which are shown where they were on the disc. Use the ordinary ones on a TV or an app that cannot play the film with *Placed* directly.
 - **Files with text.** The subtitles are saved next to the film as `.srt` files, and `.ass` for *Placed*, which you can also correct later in any text editor.
-- **Space.** The machine needs room for the film twice while it works.
-- **One film at a time.** If the machine is restarted, it has to start over.
+- **Space.** The machine needs room for the film twice while it works, and for the copies that wait for you.
+- **Pause.** The one that is being made is finished first. The rest wait until you press **Go on**.
+- **When something goes wrong.** One that fails does not stop the others. If the server is away or the disk is full, the list waits and goes on by itself. After a restart it starts over with the one it was making, and keeps the rest.
+- **Films that have a copy already** cannot be chosen, and are left out when you tick a folder.
 
 ## Timeline images
 

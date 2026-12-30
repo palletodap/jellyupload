@@ -48,7 +48,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
   const reformat = new Reformat({ dataDir, settings, queue });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
-    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? 'Wait until the film under Reformat is done, or cancel it' : null) });
+    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? 'Wait until the film under Reformat is done. If more are waiting, press Pause there first' : null) });
   const idle = new Idle({ settings, queue, drives, updater, reformat });
 
   async function withTarget(draft, work) {
@@ -177,21 +177,30 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET groups/:id/menu-button': return sendJpeg(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}-${Math.trunc(Number(url.searchParams.get('b'))) || 0}.png`), res, 'image/png');
       case 'GET groups/:id/menu-video': return sendVideo(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.mp4`), req, res);
       case 'POST groups/:id/stop': return queue.stopRip(id);
-      case 'GET reformat': return { job: reformat.state(), list: await reformat.list(url.searchParams.get('path')) };
-      case 'POST reformat': return reformat.start(await json(req));
-      case 'DELETE reformat': return reformat.drop();
+      case 'GET reformat': return reformat.list(url.searchParams.get('path'));
+      case 'POST reformat': return reformat.add(await json(req));
+      case 'DELETE reformat/:id': return reformat.drop(id);
       case 'POST reformat/:id': {
-        if (id === 'send') return reformat.send();
-        if (id === 'hard') return reformat.correct((await json(req)).changes);
+        const body = await json(req);
+        if (id === 'expand') return reformat.expand(body.paths);
+        if (id === 'pause') return reformat.pause(body.on);
+        if (id === 'clear') return reformat.clear(['sent', 'failed']);
+        if (id === 'stop') return reformat.clear(['waiting']);
+        if (id === 'send') return reformat.approve(body.id);
+        if (id === 'retry') return reformat.retry(body.id);
+        if (id === 'hard') return reformat.correct(body.id, body.changes);
         break;
       }
       case 'GET reformat/:id': {
-        if (id === 'video') return sendVideo(reformat.video(), req, res);
-        if (id === 'hard') return reformat.hard();
-        if (id === 'picture') return sendJpeg(reformat.picture(Number(url.searchParams.get('sub')), Number(url.searchParams.get('n'))), res, 'image/png');
+        const [job, n, sub] = ['job', 'n', 'sub'].map((k) => url.searchParams.get(k));
+        if (id === 'details') return reformat.details(job);
+        if (id === 'video') return sendVideo(reformat.video(job), req, res);
+        if (id === 'hard') return reformat.hard(job);
+        if (id === 'picture') return sendJpeg(reformat.picture(job, Number(sub), Number(n)), res, 'image/png');
         if (id !== 'subtitles') break;
+        const text = await reformat.track(job, Math.trunc(Number(n)) || 0);
         res.setHeader('content-type', 'text/vtt; charset=utf-8');
-        res.end(await reformat.track(Math.trunc(Number(url.searchParams.get('n'))) || 0));
+        res.end(text);
         return res;
       }
       case 'GET system': return systemInfo({ stage: queue.stage, copies: [...queue.items.values()].filter((i) => i.status === 'done' && i.local && !i.disk).flatMap((i) => [queue.stagePath(i), queue.tilesPath(i)]) });
