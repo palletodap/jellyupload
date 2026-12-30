@@ -22,7 +22,7 @@ const isCopy = (name) => new RegExp(` - ${LABEL}\\.[^.]+$`).test(name);
 const PLAYS = ['aac', 'mp3'];
 const TEXT = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
 // As close to the DVD as makes sense: a film takes about the same space as before. A lower crf makes larger files, and hardly a better picture.
-const PRESET = 'slow';
+const PRESET = 'medium'; // slow takes nearly twice as long, for a difference that can be measured but hardly seen
 const CRF = '17';
 const DEINTERLACE = 'bwdif=mode=send_frame:parity=auto:deint=interlaced';
 
