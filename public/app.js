@@ -568,12 +568,12 @@ function trackRows(group, items) {
     }), type === 'subtitles' && list.length > 1 && h('button', { type: 'button', className: 'link', id: `subs-${group.id}`, onclick: () => save(Object.fromEntries(list.map((t) => [t.key, !on]))) }, on ? 'None' : 'All'));
   });
 }
-const FORMATS = { original: 'As on the disc, MKV', balanced: 'For browsers, sharp', sharp: 'For browsers, sharpest', small: 'For browsers, smaller file' };
+const FORMATS = { original: 'As on the disc, MKV', mp4: 'For browsers, MP4' };
 function formatRow(group, items) {
   const open = items.filter((i) => i.rip && !i.copy && !i.copying && !i.copyFailed);
   if (!group.disc || !open.length) return null;
   const select = h('select', { id: `format-${group.id}`, onchange: () => act(() => api('PATCH', `groups/${group.id}`, { format: select.value })) }, Object.entries(FORMATS).map(([value, text]) => h('option', { value }, text)));
-  select.value = open[0].format ?? 'original';
+  select.value = (open[0].format ?? 'original') === 'original' ? 'original' : 'mp4';
   return h('div', { className: 'numbering library' }, h('label', {}, 'Format', select), select.value !== 'original' && h('p', { className: 'soft' }, 'Converted after the rip, and uploaded instead of the MKV file.'));
 }
 // Where a title from a disc is with being converted, if it is going to be.
@@ -1602,18 +1602,17 @@ async function confirmFilms(e) {
   if (!files.length) { openDialog('Nothing to do', h('p', {}, skipped || 'There are no videos in what you have selected.')); return; }
   const size = files.reduce((sum, f) => sum + f.size, 0);
   const { rate } = state.reformat;
-  const quality = h('select', {}, h('option', { value: 'balanced' }, 'Sharp, about the same size as a DVD'), h('option', { value: 'sharp' }, 'Sharpest, often larger than the original'), h('option', { value: 'small' }, 'Smaller file, a little softer'));
   const auto = h('input', { type: 'checkbox', checked: files.length > 1 });
   const replace = h('select', {}, h('option', { value: '' }, 'Stays, so there are two files'), h('option', { value: 'yes' }, 'Is replaced by the copy'));
   const moved = h('p', { className: 'soft', hidden: true }, 'The original disappears from Jellyfin, but is not deleted. It is moved to a folder that Jellyfin does not see, and still takes up space, until you delete it under Convert. You can put it back until then.');
   replace.onchange = () => { moved.hidden = !replace.value; };
   openDialog(files.length === 1 ? 'Make a copy for browsers' : `Make ${files.length} copies for browsers`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
     h('p', {}, `${bytes(size)}${rate ? `, ${about(size * rate)} on this machine` : ''}.`), skipped && h('p', { className: 'soft' }, skipped),
-    h('label', { className: 'speed' }, 'Picture', quality), h('label', { className: 'speed' }, 'The original', replace), moved, h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put the copy in the library when it is ready' : 'Put each copy in the library when it is ready'),
+    h('label', { className: 'speed' }, 'The original', replace), moved, h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put the copy in the library when it is ready' : 'Put each copy in the library when it is ready'),
     h('p', { className: 'soft hint' }, 'Otherwise the copies wait here, so that you can watch them first. Subtitles that were hard to read can be corrected in both cases.'),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
       event.target.disabled = true;
-      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), quality: quality.value, auto: auto.checked, replace: Boolean(replace.value) }); ticked.clear(); closeDialog(); await poll(); scrollTo(0, 0); } catch (err) { notice(err.message); event.target.disabled = false; }
+      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), auto: auto.checked, replace: Boolean(replace.value) }); ticked.clear(); closeDialog(); await poll(); scrollTo(0, 0); } catch (err) { notice(err.message); event.target.disabled = false; }
     } }, 'Start')));
 }
 $('nav-reformat').onclick = () => { show('reformat'); jobLook = ''; filmLook = null; poll(); };

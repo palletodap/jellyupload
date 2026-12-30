@@ -20,7 +20,9 @@ const copyName = (name) => `${name.replace(/\.[^.]+$/, '')} - ${LABEL}`;
 const isCopy = (name) => new RegExp(` - ${LABEL}\\.[^.]+$`).test(name);
 const PLAYS = ['aac', 'mp3'];
 const TEXT = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
-const QUALITY = { balanced: { preset: 'slow', crf: '17' }, sharp: { preset: 'medium', crf: '16' }, small: { preset: 'slow', crf: '19' } };
+// As close to the DVD as makes sense: a film takes about the same space as before. A lower crf makes larger files, and hardly a better picture.
+const PRESET = 'slow';
+const CRF = '17';
 const DEINTERLACE = 'bwdif=mode=send_frame:parity=auto:deint=interlaced';
 
 const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => {
@@ -50,18 +52,17 @@ export async function probe(path, signal) {
 
 // What ffmpeg is asked to do. Only what browsers cannot play is converted; the rest is copied as it is.
 // `whole` is what isWhole found out.
-export function plan(info, quality = 'balanced', whole = false) {
+export function plan(info, whole = false) {
   const { video, audio } = info;
   const keep = video.codec === 'h264' && video.plain && video.progressive;
   const args = ['-map', `0:${video.index}`, ...audio.flatMap((a) => ['-map', `0:${a.index}`]), '-map_metadata', '0', '-map_chapters', '0', '-sn', '-dn'];
   if (keep) args.push('-c:v', 'copy');
   else {
     // Browsers need square pixels.
-    const { preset, crf } = QUALITY[quality] ?? QUALITY.balanced;
     // With whole pictures, only those few that still have stripes are changed.
     const match = whole ? 'fieldmatch=mode=pc_n:combmatch=full,' : '';
     args.push('-vf', `${match}${DEINTERLACE},scale=trunc(iw*sar/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1,format=yuv420p`,
-      '-c:v', 'libx264', '-preset', preset, '-crf', crf, '-tune', 'film', '-profile:v', 'high', '-g', '125');
+      '-c:v', 'libx264', '-preset', PRESET, '-crf', CRF, '-tune', 'film', '-profile:v', 'high', '-g', '125');
   }
   audio.forEach((a, n) => {
     if (PLAYS.includes(a.codec)) args.push(`-c:a:${n}`, 'copy');
@@ -209,7 +210,7 @@ export class Reformat {
     return { files: [...found.values()].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })), have };
   }
 
-  add({ files, quality, auto, replace }) {
+  add({ files, auto, replace }) {
     const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
     const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0 }))
       .filter(({ path }) => kindOf(path) === 'video' && !isCopy(path) && !active.has(path) && active.add(path));
@@ -217,7 +218,7 @@ export class Reformat {
     const paths = new Set(fresh.map((f) => f.path));
     this.jobs = this.jobs.filter((j) => !(j.status === 'failed' && paths.has(j.path)));
     for (const { path, library, size } of fresh) {
-      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'balanced', auto: Boolean(auto), replace: Boolean(replace), status: 'waiting', phase: null, part: 0, notes: [] });
+      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, auto: Boolean(auto), replace: Boolean(replace), status: 'waiting', phase: null, part: 0, notes: [] });
     }
     this.go();
   }
@@ -251,7 +252,7 @@ export class Reformat {
     this.aborts.set(item.id, abort);
     // What is shown while it goes on. The rest is only needed here.
     const job = item.copying = { phase: 'reading', part: 0, left: null, speedNow: null };
-    const work = { path: source, here: true, name: item.rel, size: item.size, quality: item.format, folder: queue.copyPath(item), notes: [], started: Date.now() };
+    const work = { path: source, here: true, name: item.rel, size: item.size, folder: queue.copyPath(item), notes: [], started: Date.now() };
     const both = new Proxy(work, { set(o, key, value) { o[key] = value; if (Object.hasOwn(job, key)) job[key] = value; return true; } });
     queue.save();
     try {
@@ -330,7 +331,7 @@ export class Reformat {
     this.step(job, 'checking');
     const whole = plan(info).keep || await isWhole(source, info, signal);
     this.step(job, 'converting');
-    const { args, keep } = plan(info, job.quality, whole);
+    const { args, keep } = plan(info, whole);
     const result = join(job.folder, 'copy.mp4');
     await this.convert(job, info, ['-i', source, ...args, result], signal);
     const after = await probe(result, signal);

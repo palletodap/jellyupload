@@ -20,7 +20,7 @@ export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const RESERVE = 1024 ** 3; // always leave 1 GB free
-const FORMATS = ['original', 'balanced', 'sharp', 'small']; // as on the disc, or a kind of copy that browsers can play
+const FORMATS = ['original', 'mp4']; // as on the disc, or a copy that browsers can play
 const CHECKS = [10, 30, 90, 180, 360, 600, 1200, 1800]; // seconds after Jellyfin was asked to scan
 const DVD = 7e9; // what a typical disc takes, to tell how many there is room for
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
@@ -216,7 +216,7 @@ export class Queue {
   }
 
   // --- Copies for browsers instead of what is on the disc ---
-  formatOf(group) { return group.format ?? (this.itemsOf(group).some((i) => i.rip === 'pending') ? this.settings.values.ripFormat : 'original'); }
+  formatOf(group) { return group.format ? (group.format === 'original' ? 'original' : 'mp4') : this.itemsOf(group).some((i) => i.rip === 'pending') ? this.settings.values.ripFormat : 'original'; }
   // Gives the files the right ending. What has been converted, or is being, stays as it is.
   applyFormat(group) {
     if (!group.disc) return;

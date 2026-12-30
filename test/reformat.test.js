@@ -32,7 +32,7 @@ test('subtitle text and what is converted', () => {
   assert.ok(plan({ video: { ...video, codec: 'h264', progressive: true }, audio: [] }).keep);
   assert.ok(!plan({ video: { ...video, codec: 'h264' }, audio: [] }).keep); // interlaced
   assert.ok(!dvd.args.join().includes('fieldmatch'));
-  assert.match(plan({ video, audio: [] }, 'small', true).args.join(' '), /fieldmatch.*-crf 19/);
+  assert.match(plan({ video, audio: [] }, true).args.join(' '), /fieldmatch.*-crf 17/);
 
   // Text at the top and at the bottom in one picture.
   const pixels = new Uint8Array(4 * 500);
@@ -140,7 +140,7 @@ test('a copy for browsers', { skip: missing }, async () => {
 
   // After a restart it goes on by itself, and puts the copy in place.
   for (const n of there().filter((x) => x.includes('Browser'))) rmSync(join(film, n));
-  reformat.add({ files: [files[0]], quality: 'small', auto: true });
+  reformat.add({ files: [files[0]], auto: true });
   await until(() => at(0) === 'working');
   await reformat.close();
   assert.equal(JSON.parse(readFileSync(join(dataDir, 'reformat.json'), 'utf8')).jobs[0].status, 'waiting');
@@ -165,7 +165,7 @@ test('a copy for browsers', { skip: missing }, async () => {
   assert.ok(readFileSync(original).equals(before));
 
   // The same from the start. Stopped after the original was moved, it goes on where it was.
-  again.add({ files: [files[0]], quality: 'small', auto: false, replace: true });
+  again.add({ files: [files[0]], auto: false, replace: true });
   for (let n = 0; again.jobs[0].status !== 'ready'; n++) { assert.ok(n < 600, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
   const target = { rename: 0 };
   const real = again.withTarget.bind(again);
@@ -204,7 +204,10 @@ test('a title from a disc is converted before it is uploaded', { skip: missing }
   const dataDir = join(dir, 'data');
   const settings = new Settings(join(dataDir, 'settings.json'));
   // Danish is not among the languages, but was kept in the rip, and must not get lost here.
-  settings.update(settings.merge({ storage: 'local', subLangs: 'en', trickplay: 'off', ripFormat: 'small', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
+  // An older choice of quality still means a copy for browsers.
+  writeFileSync(join(dir, 'old.json'), JSON.stringify({ values: { ripFormat: 'sharp' } }));
+  assert.equal(new Settings(join(dir, 'old.json')).values.ripFormat, 'mp4');
+  settings.update(settings.merge({ storage: 'local', subLangs: 'en', trickplay: 'off', ripFormat: 'mp4', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
   const queue = new Queue({ dataDir, settings, tmdbBase: 'http://127.0.0.1:1' });
   const reformat = new Reformat({ dataDir, settings, queue });
   const rip = async (title, from, format) => {

@@ -42,6 +42,7 @@ export class Settings {
     const saved = readJson(file, {});
     this.auth = saved.auth ?? null;
     this.values = { ...DEFAULTS, ...saved.values };
+    if (this.values.ripFormat !== 'original') this.values.ripFormat = 'mp4'; // there were several kinds once
     if (saved.values && !saved.values.libraries) { // saved before there could be several
       this.values.libraries = cleanLibraries([{ ...DEFAULTS.libraries[0], path: saved.values.moviesDir }, { ...DEFAULTS.libraries[1], path: saved.values.showsDir }]);
     }
@@ -62,7 +63,7 @@ export class Settings {
     if (/[^\w@-]/.test(next.makemkvKey)) throw new Error('The MakeMKV key contains invalid characters');
     if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
     for (const key of ['trickplay', 'episodeTitles']) if (next[key] !== 'off') next[key] = 'on';
-    if (!['original', 'balanced', 'sharp', 'small'].includes(next.ripFormat)) next.ripFormat = 'original';
+    if (next.ripFormat !== 'original') next.ripFormat = 'mp4';
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
     if (!isId(next.disk)) next.disk = next.diskName = '';
     for (const key of ['autoRip', 'autoUpload']) if (next[key] !== 'on') next[key] = 'off';

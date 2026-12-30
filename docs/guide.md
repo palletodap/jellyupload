@@ -139,7 +139,7 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 
 
 1. Find films and episodes in your library, and tick them. You can tick whole folders, such as a season, and go on ticking in other folders. The way to the open folder is shown at the top. Press a name there to go back to it. Press **Make copies**.
-2. Choose how sharp the picture must be, and whether each copy is put in the library by itself when it is ready. Press **Start**.
+2. Choose what happens to the original, and whether each copy is put in the library by itself when it is ready. Press **Start**.
 3. The copies are made one after the other, often in between a quarter and all of the length of the film. You can close the page, add more to the list, and rip discs meanwhile, but everything goes a little slower.
 
 <img src="reformat.png" width="700" alt="The list of copies: one is being made, one is ready, and others are waiting">
@@ -161,7 +161,7 @@ If you kept both, you can press **Details** and **Replace the original** later, 
 
 Good to know:
 
-- **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. When you start, you can choose **Sharpest**, which often makes the file larger than the original, or **Smaller file**, which is a little softer. **Sharp** is in between. What browsers can play already is copied without any change.
+- **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. A film takes about the same space as on the DVD. What browsers can play already is copied without any change.
 - **Subtitles become text**, in the languages you have chosen under **Settings, DVD**, or all of them when none of those are there. The machine reads the pictures, and makes mistakes now and then, such as *I* for *l*. Each is therefore read two or three times in different ways. You are told how many it could not agree on. Press **Check subtitles** to see each of them next to the picture from the disc, and correct the text. You can also do that after the copy was put in your library, until you clear it from the list.
   <img src="subtitles.png" width="600" alt="Subtitles that were hard to read, each with the picture from the disc and a field with the text">
 - **Text at the top.** Jellyfin shows `.srt` files at the bottom only. When a disc also has text at the top, you get the same subtitles once more, called **Placed**, which are shown where they were on the disc. Use the ordinary ones on a TV or an app that cannot play the film with *Placed* directly.
