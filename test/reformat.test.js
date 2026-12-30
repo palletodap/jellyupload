@@ -270,7 +270,8 @@ test('only the libraries with something new are scanned', async () => {
   assert.deepEqual([{ path: '/media/movies' }, { path: '/srv/kids/movies' }, { path: '/media/tv/danish' }, { path: '/x/shows', name: 'tv' }, { path: '/movies' }, { path: '/x/y', name: 'z' }].map(names),
     [['Film'], ['Børn'], ['TV'], ['TV'], ['Film', 'Børn'], []]);
   const asked = [];
-  const server = createServer((req, res) => { if (req.method === 'POST') asked.push(req.url.split('?')[0]); res.end(JSON.stringify(folders)); }).listen(0, '127.0.0.1');
+  let items = [];
+  const server = createServer((req, res) => { if (req.method === 'POST') asked.push(req.url.split('?')[0]); res.end(JSON.stringify(req.url.startsWith('/Items?') ? { Items: items } : folders)); }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const settings = { jellyfinUrl: `http://127.0.0.1:${server.address().port}`, jellyfinKey: 'k' };
   assert.deepEqual(await scanLibraries(settings, ['/media/tv', '/srv/kids/movies'], []), ['TV', 'Børn']);
@@ -296,6 +297,29 @@ test('only the libraries with something new are scanned', async () => {
   queue.kick();
   await queue.working;
   assert.deepEqual([asked, queue.needScan, queue.state().scan.names], [['/Items/id2/Refresh'], false, ['TV']]);
+
+  // When Jellyfin does not answer, it is asked again later. The machine may turn off meanwhile.
+  const url = values.values.jellyfinUrl;
+  values.values.jellyfinUrl = 'http://127.0.0.1:1';
+  queue.items.set('b', { id: 'b', status: 'done' });
+  queue.changed(join(dir, 'tv'), { id: 'b', path: join(dir, 'tv/Ærø/Ærø S01E01.mkv') });
+  await queue.scan();
+  assert.deepEqual([queue.scanStatus.error, queue.needScan, queue.mayScan(), queue.items.get('b').seen, queue.checks[0].asked], ['Jellyfin does not answer', true, false, 'wait', null]);
+  values.values.jellyfinUrl = url;
+  queue.nextScan = 0;
+  assert.equal(queue.mayScan(), true);
+  await queue.scan();
+  assert.deepEqual([queue.scanStatus.ok, queue.needScan], [true, false]);
+  // Then it looks whether the video is there. Another file with a similar name does not count.
+  const look = async () => { queue.checks[0].asked = 1; queue.checkJellyfin(); await queue.checking; return queue.items.get('b').seen; };
+  items = [{ Path: '/x/Mere Ærø/Ærø S01E01.mkv' }];
+  assert.equal(await look(), 'wait');
+  items = [{ Path: 'D:\\TV\\Ærø\\ærø S01E01 - Other.mkv', MediaSources: [{ Path: 'D:\\TV\\Ærø\\Ærø S01E01.mkv'.normalize('NFD') }] }];
+  assert.equal(await look(), 'yes');
+  assert.deepEqual(queue.checks, []);
+  queue.changed(join(dir, 'tv'), { id: 'b', path: join(dir, 'tv/None.mkv') });
+  for (let n = 0; n < 7; n++) assert.equal(await look(), 'wait');
+  assert.equal(await look(), 'no');
   await queue.close();
   server.close();
   rmSync(dir, { recursive: true });

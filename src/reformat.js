@@ -106,6 +106,7 @@ export class Reformat {
     Object.assign(this, { item: null, itemRetryAt: 0 });
     this.queue.onCopy = () => { this.itemRetryAt = 0; this.pump(); };
     this.queue.stopCopy = async (item) => { if (this.item === item) { this.aborts.get(item.id)?.abort(); await this.making; } };
+    this.queue.onSeen = (id, seen) => { const job = this.jobs.find((j) => j.id === id); if (job) { job.seen = seen; this.save(); } };
     // Jellyfin is asked to scan when these are done.
     this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
     this.queue.makingCopies = () => !this.paused && !this.trouble && this.jobs.some((j) => j.auto && ['waiting', 'working'].includes(j.status));
@@ -129,7 +130,7 @@ export class Reformat {
     return {
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace }) => ({ replace, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen }) => ({ replace, seen, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -511,7 +512,7 @@ export class Reformat {
       Object.assign(job, { status: 'sent', phase: null, sent: files.map((f) => f.to) });
       // The subtitles that may be wrong can still be corrected.
       await fs.rm(job.subs.some((s) => s.hard) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
-      this.queue.changed(job.root);
+      this.queue.changed(job.root, { id: job.id, path: job.sent[0] });
       this.retryAt = 0; // there is more space now
     } catch (e) {
       if (this.closing) this.back(job, 'outbox');
@@ -566,7 +567,7 @@ export class Reformat {
       const files = this.files(job);
       await this.withTarget((target) => this.place(target, job, files.map((f, n) => ({ from: from[n], to: f.to })), (f) => new HttpError(409, `${posix.basename(f.to)} is already there. Remove it first`)));
       job.sent = files.map((f) => f.to);
-      this.queue.changed(job.root);
+      this.queue.changed(job.root, { id: job.id, path: job.sent[0] });
     } catch (e) { if (!job.moved) job.replace = false; throw e; } finally { this.swapping = false; this.save(); }
   }
   // Puts an original back, and deletes the copy that took its place.

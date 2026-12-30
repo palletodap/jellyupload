@@ -748,6 +748,7 @@ function placeCard(group, el, signature) {
 }
 
 // --- Transfers ---
+const seenText = { wait: 'Waiting for Jellyfin to find it', yes: 'In Jellyfin', no: 'Jellyfin has not found it. Look for the title there, and check that the library uses this folder' };
 const speedText = (item) => {
   const speed = atSpeed(state.speed, item.size - item.sent);
   return speed && ` at ${speed}`;
@@ -770,6 +771,7 @@ function transferRow(item) {
       h('p', { className: 'name', title: item.dest }, base(item.dest)),
       h('p', { className: 'soft' }, tail(parent(item.dest), type === 'tv' ? 3 : 2)),
       h('p', { className: tone }, status),
+      item.status === 'done' && item.seen && h('p', { className: { yes: 'good', no: 'warn' }[item.seen] ?? 'soft' }, seenText[item.seen]),
       item.copyFailed && h('p', { className: 'warn' }, `Not converted: ${item.copyFailed}`),
       item.copying && item.status === 'queued' && h('progress', { max: 1, value: item.copying.part, 'aria-label': 'Conversion progress' }),
       (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Progress' })),
@@ -972,7 +974,7 @@ function render() {
   $('transfers').hidden = !moving.length;
   $('transfer-section').hidden = !moving.length && !state.server.length;
   $('clear-done').hidden = !moving.some((i) => i.status === 'done' && !i.local);
-  $('scan').textContent = state.scan ? (state.scan.ok ? `Jellyfin has been asked to scan ${state.scan.names ? new Intl.ListFormat('en').format(state.scan.names) : 'all libraries'}.` : `Jellyfin scan failed: ${state.scan.error}`) : '';
+  $('scan').textContent = state.scan ? (state.scan.ok ? `Jellyfin has been asked to scan ${state.scan.names ? new Intl.ListFormat('en').format(state.scan.names) : 'all libraries'}.` : `Jellyfin could not be asked to scan: ${state.scan.error}. It is asked again ${state.scan.again > Date.now() + 90000 ? `in ${Math.ceil((state.scan.again - Date.now()) / 60000)} minutes` : 'in a moment'}.`) : '';
 }
 let offline = false;
 let failing = null; // since when nothing has come through
@@ -1412,7 +1414,7 @@ function jobText(job) {
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
   return { waiting: () => `Waiting · ${bytes(job.size)}`, outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
-    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
+    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard, job.seen && seenText[job.seen]].filter(Boolean).join(' · ') }[job.status]();
 }
 function queueView({ jobs, paused, trouble }) {
   const has = (...statuses) => jobs.some((j) => statuses.includes(j.status));

@@ -18,7 +18,7 @@ export class Idle {
   async busy() {
     const { queue } = this;
     const items = [...queue.items.values()];
-    return Boolean(this.drives.working || queue.receiving.size || queue.working || queue.drawing || queue.needScan || this.playing || this.reformat?.working
+    return Boolean(this.drives.working || queue.receiving.size || queue.working || queue.drawing || (queue.needScan && !queue.nextScan) || this.playing || this.reformat?.working
       || items.some((i) => ['queued', 'sending'].includes(i.status) || ['waiting', 'ripping'].includes(i.rip))
       || [...queue.groups.values()].some((g) => g.disc && g.auto && g.match && queue.itemsOf(g, 'review').some((i) => i.rip === 'done')) // about to be uploaded
       || await this.updater.running()

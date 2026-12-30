@@ -117,6 +117,7 @@ Rips are kept on the JellyUpload machine until they are uploaded. If its own dis
 - If the connection drops, the upload continues where it left off.
 - If a file with the same name exists, you are asked before it is replaced.
 - Jellyfin can be asked to scan afterwards. Set it up under **Settings, Jellyfin**. It happens when all uploads are done, and only the libraries that got something new are scanned. If a disc is still being ripped with **Upload when ripped**, or more copies are on their way, JellyUpload waits for them, but not for more than an hour. **Test Jellyfin** tells which library in Jellyfin belongs to each of yours. When one cannot be found, all are scanned.
+- If Jellyfin does not answer, it is asked again until it does, also after a restart. After the scan, JellyUpload looks whether each video has turned up, and shows **In Jellyfin** next to it. That can take a while in a big library. If a video has not turned up after half an hour, you are told.
 - Finished files are deleted from the JellyUpload machine right away. Under **Settings, Storage** you can keep them longer.
 
 ## Names and folders

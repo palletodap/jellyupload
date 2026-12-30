@@ -21,6 +21,7 @@ export class HttpError extends Error {
 }
 const RESERVE = 1024 ** 3; // always leave 1 GB free
 const FORMATS = ['original', 'balanced', 'sharp', 'small']; // as on the disc, or a kind of copy that browsers can play
+const CHECKS = [10, 30, 90, 180, 360, 600, 1200, 1800]; // seconds after Jellyfin was asked to scan
 const DVD = 7e9; // what a typical disc takes, to tell how many there is room for
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
 
@@ -41,6 +42,8 @@ export class Queue {
     this.groups = new Map(saved.groups.map((g) => [g.id, { ...g, searching: false, ...(g.menus === 'reading' && { menus: 0 }) }]));
     this.toScan = new Set(saved.toScan ?? []); // our libraries with something new that Jellyfin has not been told about
     this.scanSince = Date.now();
+    this.nextScan = 0; // after a failure
+    this.checks = saved.checks ?? []; // what Jellyfin should have found: { id, path, root, at, asked, tries }
     this.leftovers = saved.leftovers ?? [];
     this.receiving = new Set();
     this.present = new Set();
@@ -54,7 +57,7 @@ export class Queue {
 
   save() {
     this.dirty = false;
-    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], toScan: [...this.toScan], leftovers: this.leftovers });
+    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], toScan: [...this.toScan], checks: this.checks, leftovers: this.leftovers });
   }
   applySettings() {
     this.abort?.abort(new Error('The settings were changed'));
@@ -65,6 +68,7 @@ export class Queue {
     this.listings = new Map();
     this.server = [];
     this.serverMeasured = 0;
+    this.nextScan = this.scanFails = 0;
     for (const item of this.items.values()) item.nextTry = 0;
     for (const group of this.groups.values()) this.identify(group, !group.match && !group.manual);
   }
@@ -798,6 +802,7 @@ export class Queue {
     this.autoApprove();
     this.expire();
     this.draw();
+    this.checkJellyfin();
     if (this.working) return;
     const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.away(i) && !this.needsTiles(i) && !this.needsCopy(i));
     const work = next ? this.send(next) : this.needScan && this.mayScan() ? this.scan() : null;
@@ -844,7 +849,7 @@ export class Queue {
       this.listings.clear(); // the server has something new
       Object.assign(item, { status: 'done', sent: item.size, finished: Date.now(), attempts: 0, local: true });
       this.serverMeasured = 0; // there is less room now
-      this.changed(posix.dirname(posix.dirname(item.part)));
+      this.changed(posix.dirname(posix.dirname(item.part)), item.kind === 'video' && !item.extra ? { id: item.id, path: item.dest } : null);
       this.listings.clear();
       await this.expire();
     } catch (e) {
@@ -859,8 +864,14 @@ export class Queue {
     }
   }
 
-  // Something new is in the library at `root`.
-  changed(root) {
+  // Something new is in the library at `root`. `file` is a video that Jellyfin should show afterwards.
+  changed(root, file = null) {
+    const { jellyfinUrl, jellyfinKey } = this.settings.values;
+    if (file && jellyfinUrl && jellyfinKey) {
+      this.checks = this.checks.filter((c) => c.id !== file.id);
+      this.checks.push({ ...file, root, at: Date.now(), asked: null, tries: 0 });
+      this.setSeen(file.id, 'wait');
+    }
     if (!this.toScan.size) this.scanSince = Date.now();
     this.toScan.add(root);
     this.dirty = true;
@@ -868,6 +879,7 @@ export class Queue {
   get needScan() { return this.toScan.size > 0; }
   // Not before all uploads are done. More that is on its way from a disc or from Convert is waited for too, but not for more than an hour.
   mayScan() {
+    if (Date.now() < this.nextScan) return false;
     const items = [...this.items.values()];
     if (items.some((i) => i.status === 'queued' && !this.needsCopy(i)) || this.sendingCopy?.()) return false;
     const more = items.some((i) => (i.status === 'queued') || (['waiting', 'ripping'].includes(i.rip) && this.groups.get(i.group)?.auto)) || this.makingCopies?.();
@@ -877,11 +889,43 @@ export class Queue {
     const roots = [...this.toScan];
     this.toScan.clear();
     this.dirty = true;
+    const began = Date.now();
     const { jellyfinUrl, jellyfinKey } = this.settings.values;
-    if (!jellyfinUrl || !jellyfinKey) return;
+    if (!jellyfinUrl || !jellyfinKey) { for (const c of this.checks.splice(0)) this.setSeen(c.id, null); return; }
     try {
       this.scanStatus = { ok: true, at: Date.now(), names: await scanLibraries(this.settings.values, roots, this.settings.libraries()) };
-    } catch (e) { this.scanStatus = { ok: false, at: Date.now(), error: e.message }; }
+      this.nextScan = this.scanFails = 0;
+      for (const c of this.checks) if (roots.includes(c.root) && c.at <= began) Object.assign(c, { asked: Date.now(), tries: 0 });
+    } catch (e) {
+      // Asked again until it answers, also after a restart.
+      for (const root of roots) this.toScan.add(root);
+      this.scanFails = (this.scanFails ?? 0) + 1;
+      this.nextScan = Date.now() + Math.min(900000, 30000 * 2 ** (this.scanFails - 1));
+      this.scanStatus = { ok: false, at: Date.now(), error: e.cause?.code === 'ECONNREFUSED' || e.message === 'fetch failed' ? 'Jellyfin does not answer' : e.message, again: this.nextScan };
+    }
+  }
+  setSeen(id, seen) {
+    const item = this.items.get(id);
+    if (item) item.seen = seen; else this.onSeen?.(id, seen);
+    this.dirty = true;
+  }
+  // Looks whether the new videos have turned up in Jellyfin. A scan can take a while, so it looks several times during half an hour.
+  checkJellyfin() {
+    if (this.checking || !this.checks.length) return;
+    const due = this.checks.filter((c) => c.asked && Date.now() >= c.asked + CHECKS[c.tries] * 1000);
+    if (!due.length) return;
+    // Every third time it looks through everything, in case the file was in Jellyfin before, or the clocks differ.
+    const since = due.some((c) => c.tries % 3 === 2) ? null : Math.min(...due.map((c) => c.at)) - 3600000;
+    this.checking = findInJellyfin(this.settings.values, due, since).then((found) => {
+      for (const c of due) {
+        if (!this.checks.includes(c)) continue; // uploaded once more meanwhile
+        const seen = found.has(c);
+        if (!seen && ++c.tries < CHECKS.length) continue;
+        this.checks.splice(this.checks.indexOf(c), 1);
+        this.setSeen(c.id, seen ? 'yes' : 'no');
+      }
+      this.dirty = true;
+    }, () => { for (const c of due) c.asked += 60000; }).finally(() => { this.checking = null; }); // it is not answering
   }
 
   state() {
@@ -897,6 +941,14 @@ export class Queue {
   }
 }
 
+// The ones of `files` that Jellyfin knows, also as one of several versions of a movie. Its paths may begin differently from ours.
+export async function findInJellyfin(settings, files, since) {
+  const query = `recursive=true&includeItemTypes=Movie,Episode,Video&fields=Path,MediaSources&enableImages=false${since ? `&minDateLastSaved=${new Date(since).toISOString()}` : ''}`;
+  const { Items: items } = await (await jellyfin(settings, `/Items?${query}`)).json();
+  const same = (path) => `/${String(path).replace(/\\/g, '/').normalize('NFC').toLowerCase()}`;
+  const paths = items.flatMap((i) => [i.Path, ...(i.MediaSources ?? []).map((m) => m.Path)]).filter(Boolean).map(same);
+  return new Set(files.filter((f) => { const end = same(posix.relative(f.root, f.path)); return paths.some((p) => p.endsWith(end)); }));
+}
 // The libraries in Jellyfin that hold the folder of one of ours. The server and Jellyfin may see the same folder under different
 // paths, so the one whose path ends most like ours is chosen, or else the one with the same name. Several when it is a tie.
 export function matchLibraries(folders, { path, name }) {
