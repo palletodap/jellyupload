@@ -1367,7 +1367,7 @@ async function showSettings() {
   show('settings');
 }
 
-// --- Reformat (beta) ---
+// --- Convert (beta) ---
 const CODECS = { mpeg2video: 'MPEG-2', mpeg1video: 'MPEG-1', h264: 'H.264', hevc: 'H.265', vc1: 'VC-1', av1: 'AV1', ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', dts: 'DTS', aac: 'AAC', mp3: 'MP3', mp2: 'MP2', truehd: 'TrueHD', flac: 'FLAC' };
 const codec = (name) => CODECS[name] ?? name;
 const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', sending: 'Sending the copy' };
@@ -1466,7 +1466,7 @@ function jobView(job) {
   if (job.status === 'sent') {
     return [h('p', { className: 'good' }, job.replace ? 'The copy has taken the place of the original' : 'The copy is next to the original'), h('p', { className: 'soft names' }, job.sent.map(base).join(', ')), ...body,
       !job.replace && h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original')),
-      h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Reformat you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.')];
+      h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Convert you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.')];
   }
   return [h('p', { className: 'good' }, `The copy is ready${job.took ? `, after ${span(job.took)}` : ''}`), h('p', { className: 'soft names' }, 'It is only on this machine until you put it in your library.'), ...body,
     h('div', { className: 'buttons go' }, h('button', { type: 'button', className: 'link danger', onclick: does(() => api('DELETE', `reformat/${job.id}`)) }, 'Delete the copy'),
@@ -1595,7 +1595,7 @@ async function confirmFilms(e) {
   const quality = h('select', {}, h('option', { value: 'balanced' }, 'Sharp, about the same size as a DVD'), h('option', { value: 'sharp' }, 'Sharpest, often larger than the original'), h('option', { value: 'small' }, 'Smaller file, a little softer'));
   const auto = h('input', { type: 'checkbox', checked: files.length > 1 });
   const replace = h('select', {}, h('option', { value: '' }, 'Stays, so there are two files'), h('option', { value: 'yes' }, 'Is replaced by the copy'));
-  const moved = h('p', { className: 'soft', hidden: true }, 'The original disappears from Jellyfin, but is not deleted. It is moved to a folder that Jellyfin does not see, and still takes up space, until you delete it under Reformat. You can put it back until then.');
+  const moved = h('p', { className: 'soft', hidden: true }, 'The original disappears from Jellyfin, but is not deleted. It is moved to a folder that Jellyfin does not see, and still takes up space, until you delete it under Convert. You can put it back until then.');
   replace.onchange = () => { moved.hidden = !replace.value; };
   openDialog(files.length === 1 ? 'Make a copy for browsers' : `Make ${files.length} copies for browsers`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
     h('p', {}, `${bytes(size)}${rate ? `, ${about(size * rate)} on this machine` : ''}.`), skipped && h('p', { className: 'soft' }, skipped),

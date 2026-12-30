@@ -264,7 +264,7 @@ export class Reformat {
       delete item.copying;
       await fs.rm(work.folder, { recursive: true, force: true }).catch(() => {});
       if (abort.signal.aborted) item.copyTries--; // cancelled, or the program is stopping
-      else { console.log(`Reformat ${work.name}: ${e.message}`); queue.copyFailed(item, e.message); }
+      else { console.log(`Convert ${work.name}: ${e.message}`); queue.copyFailed(item, e.message); }
     } finally { this.aborts.delete(item.id); }
     return null;
   }
@@ -302,7 +302,7 @@ export class Reformat {
   fail(job, e) {
     this.back(job, 'failed');
     job.error = e.message;
-    console.log(`Reformat ${job.name}: ${job.error}`);
+    console.log(`Convert ${job.name}: ${job.error}`);
   }
   step(job, phase) { Object.assign(job, { phase, part: 0, speedNow: null, left: null }); }
   progress(job, from, part, extra) {
@@ -338,7 +338,7 @@ export class Reformat {
     if (keep) job.notes.push('The video could be played already, so it was copied without any change');
     if (source !== job.path) await fs.rm(source, { force: true });
     Object.assign(job, { status: job.auto ? 'outbox' : 'ready', phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000) });
-    console.log(`Reformat ${job.name}: ${(job.size / 1e9).toFixed(1)} GB became ${(job.after.size / 1e9).toFixed(1)} GB in ${Math.round(job.took / 60)} min`);
+    console.log(`Convert ${job.name}: ${(job.size / 1e9).toFixed(1)} GB became ${(job.after.size / 1e9).toFixed(1)} GB in ${Math.round(job.took / 60)} min`);
   }
   brief(i) { return { size: i.size, seconds: Math.round(i.seconds), video: i.video.codec, width: Math.round(i.video.width * i.video.wide), height: i.video.height, audio: i.audio.map(({ codec, channels, lang }) => ({ codec, channels, lang })), subs: i.subs.map(({ codec, lang }) => ({ codec, lang })) }; }
 

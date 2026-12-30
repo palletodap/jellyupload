@@ -48,7 +48,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
   const reformat = new Reformat({ dataDir, settings, queue });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
-    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? reformat.item ? 'Wait until the title from the disc has been converted' : 'Wait until the film under Reformat is done. If more are waiting, press Pause there first' : null) });
+    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? reformat.item ? 'Wait until the title from the disc has been converted' : 'Wait until the film under Convert is done. If more are waiting, press Pause there first' : null) });
   const idle = new Idle({ settings, queue, drives, updater, reformat });
 
   async function withTarget(draft, work) {

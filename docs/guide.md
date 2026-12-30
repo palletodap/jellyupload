@@ -130,9 +130,9 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 - Folders you already have are reused, also when they are named a little differently.
 - Under **Settings, Titles** you choose whether folders carry an id, and whether episode files carry the title. Jellyfin goes by the season and episode number and finds the title itself.
 
-## Copies for browsers (beta)
+## Convert to MP4 (beta)
 
-Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Reformat** you can let the JellyUpload machine do it once instead.
+Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Convert** you can let the JellyUpload machine do it once instead.
 
 > **Made for DVDs.** This is developed for films from DVDs, and tested with them. Files of the types MKV, MP4, M4V, AVI, MOV, TS, M2TS, MPG, MPEG, WMV and WEBM can be chosen, but films from Blu-ray and in 4K have not been tested. The subtitles on a Blu-ray are pictures of another kind (PGS), and do not come along. The colours of films in HDR may look pale. Keep the original of such films, and look at the copy before you use it.
 
@@ -152,7 +152,7 @@ The copy is an MP4 file with H.264 video and AAC audio. When you start, you choo
 
 If you kept both, you can press **Details** and **Replace the original** later, as long as the copy is in the list.
 
-**Originals that were replaced** are listed under **Reformat**. Press **See them** to put one back, which deletes the copy, or to delete them all for good when you are happy with the copies. An original is not deleted if its copy is not there any more.
+**Originals that were replaced** are listed under **Convert**. Press **See them** to put one back, which deletes the copy, or to delete them all for good when you are happy with the copies. An original is not deleted if its copy is not there any more.
 
 - Jellyfin has to scan the library before it shows the change. JellyUpload asks it to, when it is set up under **Settings, Jellyfin**.
 - Jellyfin remembers what you have watched when it knows the TMDB or TVDB number of the title. Without a number, the copy is shown as not watched.
@@ -174,11 +174,11 @@ Good to know:
 
 You can get new DVDs in this format from the start. Choose it at **Format** on the disc before you rip, or for all discs under **Settings, DVD**. Each title is then converted after it was ripped, and uploaded as *Name.mp4* with its subtitles **instead of** the MKV file, so there is only one in your library.
 
-- You can rip the next disc meanwhile. Titles from discs go before the list under **Reformat**.
+- You can rip the next disc meanwhile. Titles from discs go before the list under **Convert**.
 - All audio and subtitles that you keep in the rip come along.
 - Press **Check subtitles** on the title before you upload it, or under **Transfers** afterwards, until you press **Clear finished**.
 - If a title cannot be converted, it is uploaded as it is on the disc, and you are told why.
-- With **As on the disc**, nothing is lost. You can always make a copy later under **Reformat**.
+- With **As on the disc**, nothing is lost. You can always make a copy later under **Convert**.
 
 ## Timeline images
 
