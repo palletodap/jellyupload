@@ -6,7 +6,16 @@ import { join } from 'node:path';
 import { decode, describe, packets, png } from './subpicture.js';
 
 const MODELS = { da: 'dan', en: 'eng', no: 'nor', sv: 'swe', fi: 'fin', is: 'isl', de: 'deu', fr: 'fra', es: 'spa', it: 'ita', nl: 'nld' };
-const UNSURE = 65; // how sure Tesseract must be of a line, from 0 to 100
+const UNSURE = 40; // how sure Tesseract must be of a text that was read the same way twice, from 0 to 100
+// Letters that are wide on the disc are read better when they are made narrower. How much is different from disc to disc.
+const WIDTHS = [1, 0.78, 0.62, 0.48];
+const score = (r) => r.sure + r.least; // one bad word matters, also in a long line
+// The same subtitle, read in two or three widths. Mistakes are seldom the same, so what is read twice is right. Otherwise the user must look.
+export function agree(reads) {
+  const best = [...reads].sort((a, b) => score(b) - score(a));
+  const twice = best.find((r, n) => r.text && best.some((o, m) => m !== n && o.text === r.text));
+  return twice ? { text: twice.text, hard: twice.sure < UNSURE } : { text: best[0].text, hard: true };
+}
 const SCALE = 2; // larger letters gave more mistakes, not fewer
 const EDGE = 24;
 
@@ -87,7 +96,7 @@ export function draw({ picture, look }, palette, way, wide = 1) {
 }
 
 // What Tesseract often gets wrong in subtitles. Only what is safe in every language.
-export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'")
+export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'").replace(/…\.*/g, '...')
   .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
 
 // The curve of a question mark is often seen as a quotation mark or > too. Without a partner it does not belong there.
@@ -98,7 +107,7 @@ export function unquote(text) {
 
 // Reads the words from Tesseract's table: one page for each picture. Returns [{ text, sure }].
 function fromTable(table, count) {
-  const pages = Array.from({ length: count }, () => ({ lines: new Map(), sum: 0, letters: 0 }));
+  const pages = Array.from({ length: count }, () => ({ lines: new Map(), sum: 0, letters: 0, least: 100 }));
   for (const row of table.split('\n')) {
     const f = row.split('\t');
     if (f[0] !== '5' || !f[11]?.trim()) continue;
@@ -108,8 +117,9 @@ function fromTable(table, count) {
     page.lines.set(key, [...(page.lines.get(key) ?? []), f[11].trim()]);
     page.sum += Number(f[10]) * f[11].trim().length;
     page.letters += f[11].trim().length;
+    if (/[\p{L}\p{N}]/u.test(f[11])) page.least = Math.min(page.least, Number(f[10]));
   }
-  return pages.map((p) => ({ text: unquote([...p.lines.values()].map((words) => tidy(words.join(' '))).filter(Boolean).join('\n')), sure: p.letters ? p.sum / p.letters : 0 }));
+  return pages.map((p) => ({ text: unquote([...p.lines.values()].map((words) => tidy(words.join(' '))).filter(Boolean).join('\n')), sure: p.letters ? p.sum / p.letters : 0, least: p.letters ? p.least : 0 }));
 }
 async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
   const PAGES = 40; // in one go, since starting Tesseract takes time
@@ -189,10 +199,18 @@ export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgr
     if (sure > best + (w === 'light' ? 0 : 5)) { best = sure; way = w; }
     if (best > 85) break;
   }
-  const read = await readPictures(list.map((s) => () => draw(s, palette, way, wide)), MODELS[lang], dir, signal, onProgress);
+  const reader = (widths, items, progress) => readPictures(items.flatMap((s) => widths.map((x) => () => draw(s, palette, way, wide * x))), MODELS[lang], dir, signal, progress);
+  const tried = await reader(WIDTHS, sample);
+  const total = WIDTHS.map((_, w) => tried.reduce((sum, r, n) => sum + (n % WIDTHS.length === w && r.text ? score(r) : 0), 0));
+  const [first, second, third] = [...WIDTHS.keys()].sort((a, b) => total[b] - total[a]).map((w) => WIDTHS[w]);
+  const twice = await reader([first, second], list, (p) => onProgress(p * 0.9));
+  const reads = list.map((_, n) => [twice[n * 2], twice[n * 2 + 1]]);
+  const differ = [...reads.keys()].filter((n) => !reads[n][0].text || reads[n][0].text !== reads[n][1].text);
+  (await reader([third], differ.map((n) => list[n]))).forEach((r, k) => reads[differ[k]].push(r));
+  onProgress(1);
   const all = list.map((s, n) => {
-    const hard = !read[n].text || read[n].sure < UNSURE;
-    return { from: s.from, to: s.to, top: s.top, text: read[n].text, picture: hard ? toPng(draw(s, palette, way, wide)) : null };
+    const { text, hard } = agree(reads[n]);
+    return { from: s.from, to: s.to, top: s.top, text, picture: hard ? toPng(draw(s, palette, way, wide)) : null };
   });
   return { ...write(all), list: all, unsure: all.filter((s) => s.picture).length };
 }

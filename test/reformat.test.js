@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { Queue, matchLibraries, scanLibraries } from '../src/queue.js';
 import { plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
-import { apart, parseIdx, readable, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
+import { agree, apart, parseIdx, readable, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
 import { fetchFile } from '../src/target.js';
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } };
@@ -18,6 +18,10 @@ const missing = !(has('ffmpeg', ['-version']) && has('mkvmerge', ['--version']) 
 test('subtitle text and what is converted', () => {
   assert.deepEqual(['IIle er væk .', 'l morgen', 'heIt aIene', '-Er du der?', 'Det | dag'].map(tidy), ['Ille er væk.', 'I morgen', 'helt alene', '- Er du der?', 'Det I dag']);
   assert.deepEqual(['Kan I høre mig?" Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?>', '«Hvad?»'].map(unquote), ['Kan I høre mig? Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?', '«Hvad?»']);
+  const read = (text, sure, least = sure) => ({ text, sure, least });
+  assert.deepEqual(agree([read('VWell, whatever.', 94, 90), read('Well, whatever.', 80), read('Well, whatever.', 70)]), { text: 'Well, whatever.', hard: false });
+  assert.deepEqual(agree([read('Hvod?', 50), read('Hvad?', 90), read('Hvad ?', 60)]), { text: 'Hvad?', hard: true });
+  assert.deepEqual([agree([read('', 0), read('', 0), read('', 0)]).hard, agree([read('xx', 20), read('xx', 20)]).hard], [true, true]);
   const srt = toSrt([{ from: 3723004, to: 3725000, text: 'Hej' }]);
   assert.equal(srt, '1\n01:02:03,004 --> 01:02:05,000\nHej\n');
   assert.match(toVtt(srt), /^WEBVTT\n\n1\n01:02:03\.004 --> 01:02:05\.000\nHej/);
