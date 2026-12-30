@@ -190,12 +190,16 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         if (id === 'clear') return reformat.clear(['sent', 'failed']);
         if (id === 'stop') return reformat.clear(['waiting']);
         if (id === 'send') return reformat.approve(body.id);
+        if (id === 'replace') return reformat.replace(body.id);
+        if (id === 'restore') return reformat.restore(body.id);
+        if (id === 'delete-originals') return reformat.deleteOriginals(body.ids);
         if (id === 'retry') return reformat.retry(body.id);
         if (id === 'hard') return reformat.correct(body.id, body.changes);
         break;
       }
       case 'GET reformat/:id': {
         const [job, n, sub] = ['job', 'n', 'sub'].map((k) => url.searchParams.get(k));
+        if (id === 'originals') return reformat.originals;
         if (id === 'details') return reformat.details(job);
         if (id === 'video') return sendVideo(reformat.video(job), req, res);
         if (id === 'hard') return reformat.hard(job);

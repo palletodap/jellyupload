@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -143,6 +143,48 @@ test('a copy for browsers', { skip: missing }, async () => {
   const again = new Reformat({ dataDir, settings, queue });
   for (let n = 0; again.jobs[0].status !== 'sent'; n++) { assert.ok(n < 600, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
   assert.ok(existsSync(join(film, 'Heat (1995) - Browser.mp4')));
+
+  // Taking the place of the original moves it out of the way, and back again. A name that is taken changes nothing.
+  const job = again.jobs[0];
+  const kept = join(dir, 'movies/.jellyupload/originals/Heat (1995)/Heat (1995).mkv');
+  writeFileSync(join(film, 'Heat (1995).da.srt'), 'mine');
+  const all = there();
+  await assert.rejects(again.replace(job.id), /already there/);
+  assert.deepEqual([there(), existsSync(kept), again.originals, job.replace], [all, false, [], false]);
+  rmSync(join(film, 'Heat (1995).da.srt'));
+  await again.replace(job.id);
+  assert.deepEqual(there(), ['Heat (1995).da.srt', 'Heat (1995).mp4']);
+  assert.ok(readFileSync(kept).equals(before));
+  assert.equal((await again.list(film)).files.find((f) => f.name === 'Heat (1995).mp4').copy, true);
+  await again.restore(job.id);
+  assert.deepEqual([there(), again.originals, again.jobs], [['Heat (1995).mkv'], [], []]);
+  assert.ok(readFileSync(original).equals(before));
+
+  // The same from the start. Stopped after the original was moved, it goes on where it was.
+  again.add({ files: [files[0]], quality: 'small', auto: false, replace: true });
+  for (let n = 0; again.jobs[0].status !== 'ready'; n++) { assert.ok(n < 600, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
+  const target = { rename: 0 };
+  const real = again.withTarget.bind(again);
+  again.withTarget = (work) => real((t) => { const { rename } = t; t.rename = (...args) => { if (++target.rename > 2) throw new Error('No connection'); return rename.apply(t, args); }; return work(t); });
+  again.approve();
+  for (let n = 0; !again.jobs[0].error; n++) { assert.ok(n < 100); await new Promise((r) => { setTimeout(r, 50); }); }
+  assert.deepEqual([existsSync(original), existsSync(kept), again.originals.length], [false, true, 1]);
+  await assert.rejects(again.drop(again.jobs[0].id), /moved already/);
+  again.withTarget = real;
+  again.jobs[0].again = 0;
+  again.go();
+  for (let n = 0; again.jobs[0].status !== 'sent'; n++) { assert.ok(n < 100, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
+  assert.deepEqual(there(), ['Heat (1995).da.srt', 'Heat (1995).mp4']);
+
+  // Deleted only when the copy is there.
+  const [{ id: old }] = again.originals;
+  assert.deepEqual(await again.deleteOriginals(['x']), { deleted: 0, kept: [] });
+  renameSync(join(film, 'Heat (1995).mp4'), join(dir, 'away.mp4'));
+  assert.deepEqual(await again.deleteOriginals([old]), { deleted: 0, kept: ['Heat (1995).mkv'] });
+  assert.ok(existsSync(kept));
+  renameSync(join(dir, 'away.mp4'), join(film, 'Heat (1995).mp4'));
+  assert.deepEqual(await again.deleteOriginals([old]), { deleted: 1, kept: [] });
+  assert.deepEqual([existsSync(kept), again.originals], [false, []]);
   await again.close();
   await queue.close();
   rmSync(dir, { recursive: true });

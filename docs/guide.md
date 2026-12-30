@@ -135,14 +135,25 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Reformat** you can let the JellyUpload machine do it once instead:
 
 1. Find films and episodes in your library, and tick them. You can tick whole folders, such as a season, and go on ticking in other folders. Press **Make copies**.
-2. Choose how sharp the picture must be, and whether each copy is put next to its original by itself when it is ready. Press **Start**.
+2. Choose how sharp the picture must be, and whether each copy is put in the library by itself when it is ready. Press **Start**.
 3. The copies are made one after the other, often in between a quarter and all of the length of the film. You can close the page, add more to the list, and rip discs meanwhile, but everything goes a little slower.
 
 <img src="reformat.png" width="700" alt="The list of copies: one is being made, one is ready, and others are waiting">
 
-When the copies are not put in place by themselves, press **See the copy** and **Watch it here**. This plays the copy itself, just as a browser gets it from Jellyfin. Then press **Put it next to the original**, or delete the copy.
+When the copies are not put in place by themselves, press **See the copy** and **Watch it here**. This plays the copy itself, just as a browser gets it from Jellyfin. Then put it in the library, or delete the copy.
 
-**The original is never changed.** The copy is an MP4 file with H.264 video and AAC audio, called *Name - Browser.mp4*. For movies, Jellyfin shows it under **Version**. Jellyfin may show an episode twice, so delete the one you do not want.
+The copy is an MP4 file with H.264 video and AAC audio. When you start, you choose what happens with the original:
+
+- **Stays, so there are two files.** The copy is called *Name - Browser.mp4*. For movies, Jellyfin shows it under **Version**. An episode may be shown twice.
+- **Is replaced by the copy.** The copy gets the name of the original, so there is only one in Jellyfin. The original is not deleted, but moved to the folder `.jellyupload/originals` in the library, which Jellyfin does not look in. It still takes up space there.
+
+If you kept both, you can press **Details** and **Replace the original** later, as long as the copy is in the list.
+
+**Originals that were replaced** are listed under **Reformat**. Press **See them** to put one back, which deletes the copy, or to delete them all for good when you are happy with the copies. An original is not deleted if its copy is not there any more.
+
+- Jellyfin has to scan the library before it shows the change. JellyUpload asks it to, when it is set up under **Settings, Jellyfin**.
+- Jellyfin remembers what you have watched when it knows the TMDB or TVDB number of the title. Without a number, the copy is shown as not watched.
+- Do not use **Delete** in Jellyfin to remove an original that has a copy next to it. For a movie it deletes the whole folder, with the copy in it.
 
 Good to know:
 

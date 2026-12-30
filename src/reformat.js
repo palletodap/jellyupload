@@ -1,5 +1,6 @@
 // Beta: makes copies of films from the library that browsers can play without the server having to convert it.
-// The original is only ever read. A copy stays on this machine until it is put next to the original.
+// The original is only read. A copy stays on this machine until it is put next to the original, or takes its place. Then the
+// original is moved to a folder that Jellyfin does not see, until the user deletes it.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -92,6 +93,7 @@ export class Reformat {
     const saved = readJson(this.file, null);
     this.jobs = saved?.jobs ?? (saved?.id ? [saved] : []); // there used to be only one
     this.paused = saved?.paused ?? false;
+    this.originals = saved?.originals ?? []; // those that a copy took the place of, and where they are now
     for (const job of this.jobs) {
       if (job.status === 'sending') this.back(job, 'outbox');
       // It has to start over. A film that stops the program every time must not do so forever.
@@ -117,7 +119,7 @@ export class Reformat {
     const keep = new Set(this.jobs.filter((j) => ['working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && j.subs?.some((s) => s.hard)).map((j) => `reformat-${j.id}`));
     try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !keep.has(n)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
   }
-  save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused }); }
+  save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals }); }
   get working() { return Boolean(this.making || this.sending); }
   // What the page asks for every second, so only the little that a line in the list needs.
   state() {
@@ -125,8 +127,9 @@ export class Reformat {
     const rate = timed.reduce((sum, j) => sum + j.took, 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
     const left = this.jobs.reduce((sum, j) => sum + (j.status === 'waiting' ? j.size * rate : j.status === 'working' ? Math.max(j.left ?? 0, j.size * rate - (Date.now() - j.started) / 1000) : 0), 0);
     return {
+      originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs }) => ({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace }) => ({ replace, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -171,8 +174,9 @@ export class Reformat {
   films(dir, files) {
     const names = new Set(files.map((f) => f.name));
     const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
+    const copies = new Set(this.originals.map((o) => o.files[0]));
     return files.filter((f) => !f.name.startsWith('.') && kindOf(f.name) === 'video' && !isCopy(f.name))
-      .map((f) => ({ ...f, path: posix.join(dir, f.name), copy: names.has(`${copyName(f.name)}.mp4`), listed: active.has(posix.join(dir, f.name)) }));
+      .map((f) => ({ ...f, path: posix.join(dir, f.name), copy: names.has(`${copyName(f.name)}.mp4`) || copies.has(posix.join(dir, f.name)), listed: active.has(posix.join(dir, f.name)) }));
   }
   // Every film in the files and folders that were ticked.
   async expand(paths) {
@@ -204,7 +208,7 @@ export class Reformat {
     return { files: [...found.values()].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })), have };
   }
 
-  add({ files, quality, auto }) {
+  add({ files, quality, auto, replace }) {
     const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
     const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0 }))
       .filter(({ path }) => kindOf(path) === 'video' && !isCopy(path) && !active.has(path) && active.add(path));
@@ -212,7 +216,7 @@ export class Reformat {
     const paths = new Set(fresh.map((f) => f.path));
     this.jobs = this.jobs.filter((j) => !(j.status === 'failed' && paths.has(j.path)));
     for (const { path, library, size } of fresh) {
-      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'balanced', auto: Boolean(auto), status: 'waiting', phase: null, part: 0, notes: [] });
+      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, quality: Object.hasOwn(QUALITY, quality ?? '') ? quality : 'balanced', auto: Boolean(auto), replace: Boolean(replace), status: 'waiting', phase: null, part: 0, notes: [] });
     }
     this.go();
   }
@@ -272,7 +276,8 @@ export class Reformat {
     let copy;
     let room;
     try {
-      [size, copy] = await this.withTarget(async (t) => [await t.size(job.path), await t.size(posix.join(posix.dirname(job.path), `${copyName(job.name)}.mp4`))]);
+      const to = `${posix.join(posix.dirname(job.path), job.replace ? job.name.replace(/\.[^.]+$/, '') : copyName(job.name))}.mp4`;
+      [size, copy] = await this.withTarget(async (t) => [await t.size(job.path), to === job.path ? null : await t.size(to)]);
       room = await this.queue.room();
     } catch (e) { return this.later(e.message); }
     if (!this.jobs.includes(job) || this.closing) return null;
@@ -457,9 +462,9 @@ export class Reformat {
     }
     if (job.item) this.queue.save(); else this.save();
   }
-  // Every file of a copy, and where it goes: the folder of the original, with a name of its own.
+  // Every file of a copy, and where it goes: the folder of the original, with a name of its own, or that of the original.
   files(job) {
-    const base = job.base ?? posix.join(posix.dirname(job.path), copyName(job.name));
+    const base = job.base ?? posix.join(posix.dirname(job.path), job.replace ? job.name.replace(/\.[^.]+$/, '') : copyName(job.name));
     return [{ from: 'copy.mp4', to: `${base}.mp4` }, ...sidecars(base, job.subs)];
   }
   // One, or all that are finished.
@@ -480,24 +485,28 @@ export class Reformat {
       await this.withTarget(async (target) => {
         const sizes = await Promise.all(files.map(async (f) => (await fs.stat(join(job.folder, f.from))).size));
         const total = sizes.reduce((a, b) => a + b, 0);
-        for (const f of files) if ((await target.size(f.to)) !== null) throw taken(f);
+        // After an interruption, some may be in place already.
+        const placed = new Set();
+        for (const [n, f] of files.entries()) {
+          const there = await target.size(f.to);
+          if (there !== null && job.moved && there === sizes[n]) placed.add(f);
+          else if (there !== null && !(job.replace && !job.moved && f.to === job.path)) throw taken(f);
+        }
         const from = Date.now();
         let before = 0;
         const parts = [];
         try {
           for (const [n, f] of files.entries()) {
+            if (placed.has(f)) continue;
             const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-${n}.part`);
             await target.mkdirp(posix.dirname(part));
-            parts.push(part);
+            parts[n] = part;
             await sendFile(target, join(job.folder, f.from), part, { offset: 0, exists: false, signal, onProgress: (p) => this.progress(job, from, (before + p) / total) });
             if ((await target.size(part)) !== sizes[n]) throw new Error('The file on the server has the wrong size');
             before += sizes[n];
           }
-          for (const [n, f] of files.entries()) {
-            if ((await target.size(f.to)) !== null) throw taken(f);
-            await target.rename(parts[n], f.to);
-          }
-        } catch (e) { for (const p of parts) await target.remove(p).catch(() => {}); throw e; }
+          await this.place(target, job, files.map((f, n) => ({ from: parts[n], to: f.to })).filter((f) => f.from), taken);
+        } catch (e) { for (const p of parts.filter(Boolean)) await target.remove(p).catch(() => {}); throw e; }
       });
       Object.assign(job, { status: 'sent', phase: null, sent: files.map((f) => f.to) });
       // The subtitles that may be wrong can still be corrected.
@@ -510,10 +519,94 @@ export class Reformat {
       else { this.back(job, 'outbox'); Object.assign(job, { error: e.message, again: Date.now() + 60000 }); }
     } finally { this.aborts.delete(job.id); }
   }
+  // Gives the files their names. When the original is to be replaced, it is moved out of the way first, and back if something
+  // goes wrong. Never deleted: asking Jellyfin to delete it would take the copy or its subtitles too.
+  async place(target, job, moves, taken) {
+    if (job.replace && !job.moved) {
+      if ((await target.size(job.path)) !== job.size) throw Object.assign(new Error('The original is not the same file any more'), { final: true });
+      // Jellyfin does not look in folders with a dot. It is on the same disk, so nothing is copied.
+      const kept = posix.join(job.root, '.jellyupload', 'originals', posix.relative(job.root, job.path));
+      if ((await target.size(kept)) !== null) throw Object.assign(new Error('There is already an original with this name among those that were replaced'), { final: true });
+      await target.mkdirp(posix.dirname(kept));
+      job.moved = true;
+      this.originals.push({ id: job.id, name: job.name, path: job.path, kept, size: job.size, copy: job.after.size, root: job.root, files: this.files(job).map((f) => f.to), at: Date.now() });
+      this.save(); // before it is done, so that it is never lost
+      try { await target.rename(job.path, kept); } catch (e) { if ((await target.size(job.path).catch(() => null)) !== null) this.unmoved(job); throw e; }
+    }
+    const done = [];
+    try {
+      for (const m of moves) {
+        if ((await target.size(m.to)) !== null) throw taken(m);
+        await target.rename(m.from, m.to);
+        done.push(m);
+      }
+    } catch (e) {
+      // If the connection is gone, it goes on from here at the next try.
+      try {
+        for (const m of done.reverse()) await target.rename(m.to, m.from);
+        const original = this.originals.find((o) => o.id === job.id);
+        if (job.moved && original) { await target.rename(original.kept, job.path); this.unmoved(job); }
+      } catch { /* the original is in the list of those that were replaced */ }
+      throw e;
+    }
+  }
+  unmoved(job) {
+    job.moved = false;
+    this.originals = this.originals.filter((o) => o.id !== job.id);
+    this.save();
+  }
+  // Lets a copy that is next to the original take its place.
+  async replace(id) {
+    const job = this.find(id, ['sent']);
+    if (job.replace || job.item || this.swapping) throw new HttpError(409, 'The original has been replaced already');
+    this.swapping = true;
+    const from = job.sent;
+    job.replace = true;
+    try {
+      const files = this.files(job);
+      await this.withTarget((target) => this.place(target, job, files.map((f, n) => ({ from: from[n], to: f.to })), (f) => new HttpError(409, `${posix.basename(f.to)} is already there. Remove it first`)));
+      job.sent = files.map((f) => f.to);
+      this.queue.changed(job.root);
+    } catch (e) { if (!job.moved) job.replace = false; throw e; } finally { this.swapping = false; this.save(); }
+  }
+  // Puts an original back, and deletes the copy that took its place.
+  async restore(id) {
+    const o = this.originals.find((x) => x.id === id);
+    if (!o) throw new HttpError(404, 'It is no longer in the list');
+    if (this.jobs.some((j) => j.id === id && ['outbox', 'sending'].includes(j.status))) throw new HttpError(409, 'Wait until the copy has been sent');
+    await this.withTarget(async (target) => {
+      if ((await target.size(o.kept)) === null) throw new HttpError(404, 'The original is not there any more');
+      const there = await target.size(o.path);
+      if (there !== null && !(o.files[0] === o.path && there === o.copy)) throw new HttpError(409, `There is another file called ${o.name}`);
+      if (there !== null) await target.remove(o.path);
+      await target.rename(o.kept, o.path);
+      for (const f of o.files) if (f !== o.path && (await target.size(f)) !== null) await target.remove(f);
+    });
+    this.originals = this.originals.filter((x) => x !== o);
+    const job = this.jobs.find((j) => j.id === id);
+    if (job) { this.jobs = this.jobs.filter((j) => j !== job); await fs.rm(job.folder, { recursive: true, force: true }); }
+    this.queue.changed(o.root);
+    this.go();
+  }
+  // For good, and only those the user has seen. Not when the copy is gone.
+  async deleteOriginals(ids) {
+    const mine = this.originals.filter((o) => Array.isArray(ids) && ids.includes(o.id));
+    const kept = [];
+    await this.withTarget(async (target) => {
+      for (const o of mine) {
+        if ((await target.size(o.files[0])) !== o.copy) { kept.push(o.name); continue; }
+        if ((await target.size(o.kept)) !== null) await target.remove(o.kept);
+        this.originals = this.originals.filter((x) => x !== o);
+        this.save();
+      }
+    });
+    return { deleted: mine.length - kept.length, kept };
+  }
   retry(id) { Object.assign(this.find(id, ['failed']), { status: 'waiting', error: null, misses: 0, tries: 0 }); this.go(); }
   // Takes one out of the list, with the copy when it has not been sent. One that is being sent goes back to being ready.
   async drop(id) {
     const job = this.find(id);
+    if (job.moved && job.status !== 'sent') throw new HttpError(409, 'The original has been moved already. Send the copy, or put the original back');
     if (job.status === 'sending') { this.aborts.get(id)?.abort(); await this.sending; return; }
     this.jobs = this.jobs.filter((j) => j !== job);
     if (job.status === 'working') { this.aborts.get(id)?.abort(); await this.making; }

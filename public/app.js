@@ -1374,9 +1374,11 @@ const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the fil
 let jobLook = '';
 let filmLook = null;
 const span = (seconds) => (seconds < 60 ? 'less than a minute' : seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`);
+const about = (seconds) => (seconds < 60 ? span(seconds) : `about ${span(seconds)}`);
 const videos = (n) => `${n} ${n === 1 ? 'video' : 'videos'}`;
 function renderReformat() {
-  const { jobs, paused, trouble, left } = state.reformat;
+  const { jobs, paused, trouble, left, originals } = state.reformat;
+  renderOriginals(originals);
   const look = JSON.stringify([jobs.map((j) => ({ ...j, part: 0, left: 0, speedNow: 0 })), paused, trouble]);
   if (look !== jobLook) {
     jobLook = look;
@@ -1403,14 +1405,14 @@ function renderReformat() {
 function queueText(jobs, left) {
   const count = (...statuses) => jobs.filter((j) => statuses.includes(j.status)).length;
   const rest = count('waiting', 'working');
-  return [rest && `${rest} to go${left ? `, about ${span(left)}` : ''}`, count('ready') && `${count('ready')} ready`, count('sent') && `${count('sent')} done`, count('failed') && `${count('failed')} failed`].filter(Boolean).join(' · ') || 'Sending';
+  return [rest && `${rest} to go${left ? `, ${about(left)}` : ''}`, count('ready') && `${count('ready')} ready`, count('sent') && `${count('sent')} done`, count('failed') && `${count('failed')} failed`].filter(Boolean).join(' · ') || 'Sending';
 }
 function jobText(job) {
   if (['working', 'sending'].includes(job.status)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
   return { waiting: () => `Waiting · ${bytes(job.size)}`, outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
-    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => ['Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
+    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
 }
 function queueView({ jobs, paused, trouble }) {
   const has = (...statuses) => jobs.some((j) => statuses.includes(j.status));
@@ -1433,7 +1435,7 @@ function queueView({ jobs, paused, trouble }) {
   has('waiting', 'sent', 'failed', 'ready') && h('div', { className: 'card-foot' },
     has('waiting') ? button('Remove those waiting', () => api('POST', 'reformat/stop', {}), 'link danger') : h('span'),
     has('sent', 'failed') && h('button', { type: 'button', onclick: () => clearCopies(jobs) }, 'Clear finished'),
-    has('ready') && button(jobs.filter((j) => j.status === 'ready').length === 1 ? 'Put it next to the original' : 'Put all next to the originals', () => api('POST', 'reformat/send', {}), 'primary'))].filter(Boolean);
+    has('ready') && button(jobs.filter((j) => j.status === 'ready').length === 1 ? 'Put it in the library' : 'Put all in the library', () => api('POST', 'reformat/send', {}), 'primary'))].filter(Boolean);
 }
 function clearCopies(jobs) {
   const work = () => api('POST', 'reformat/clear', {});
@@ -1462,13 +1464,14 @@ function jobView(job) {
   const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
   const does = (work) => () => { closeDialog(); act(work); };
   if (job.status === 'sent') {
-    return [h('p', { className: 'good' }, 'The copy is next to the original'), h('p', { className: 'soft names' }, job.sent.map(base).join(', ')), ...body,
-      h('p', { className: 'job-notes soft' }, job.type === 'tv' ? 'Jellyfin may show the episode twice. Delete the one you do not want there.' : 'In Jellyfin, choose Browser under Version on the page of the movie.')];
+    return [h('p', { className: 'good' }, job.replace ? 'The copy has taken the place of the original' : 'The copy is next to the original'), h('p', { className: 'soft names' }, job.sent.map(base).join(', ')), ...body,
+      !job.replace && h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original')),
+      h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Reformat you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.')];
   }
   return [h('p', { className: 'good' }, `The copy is ready${job.took ? `, after ${span(job.took)}` : ''}`), h('p', { className: 'soft names' }, 'It is only on this machine until you put it in your library.'), ...body,
     h('div', { className: 'buttons go' }, h('button', { type: 'button', className: 'link danger', onclick: does(() => api('DELETE', `reformat/${job.id}`)) }, 'Delete the copy'),
       h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
-      h('button', { type: 'button', className: 'primary', onclick: does(() => api('POST', 'reformat/send', { id: job.id })) }, 'Put it next to the original'))];
+      h('button', { type: 'button', className: 'primary', onclick: does(() => api('POST', 'reformat/send', { id: job.id })) }, `${job.replace ? 'Replace the original' : 'Put it next to the original'}`))];
 }
 // The real file, just as a browser gets it from Jellyfin. If it plays here, nothing has to be converted.
 function watchCopy(job) {
@@ -1494,6 +1497,31 @@ async function correctText(job) {
   openDialog('Check subtitles', h('p', { className: 'soft' }, `These were hard to read. Compare the text with the picture from the disc, and correct it. Empty the field to leave a subtitle out.${job.status === 'sent' ? ' The files in your library are replaced.' : ''}`),
     ...tracks.map((t) => h('section', {}, h('h3', {}, langName(t.lang)), h('ul', { className: 'hard' }, t.lines.map((l) => line(t.sub, l))))),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), save));
+}
+// The originals that copies have taken the place of.
+let originalsLook = '';
+function renderOriginals({ count, size }) {
+  const look = `${count} ${size}`;
+  if (look === originalsLook) return;
+  originalsLook = look;
+  $('reformat-originals').hidden = !count;
+  $('reformat-originals').replaceChildren(h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, 'Originals that were replaced'), h('p', { className: 'soft' }, `${videos(count)}, ${bytes(size)}. Jellyfin does not see them. Delete them when you are happy with the copies.`)),
+    h('button', { type: 'button', onclick: openOriginals }, 'See them')));
+}
+async function openOriginals() {
+  let list;
+  try { list = await api('GET', 'reformat/originals'); } catch (e) { notice(e.message); return; }
+  if (!list.length) { closeDialog(); return; }
+  const size = bytes(list.reduce((sum, o) => sum + o.size, 0));
+  const run = async (e, work) => { e.target.disabled = true; try { await work(); await poll(); await openOriginals(); } catch (error) { notice(error.message); e.target.disabled = false; } };
+  // Asks once more, in the same place.
+  const remove = h('button', { type: 'button', className: 'danger', onclick: (e) => {
+    if (!remove.dataset.sure) { remove.dataset.sure = 'yes'; remove.textContent = `Yes, delete ${videos(list.length)} for good`; return; }
+    run(e, async () => { const { kept } = await api('POST', 'reformat/delete-originals', { ids: list.map((o) => o.id) }); if (kept.length) notice(`Not deleted, because the copy is not there: ${kept.join(', ')}`); });
+  } }, `Delete all, ${size}`);
+  openDialog('Originals that were replaced', h('p', { className: 'soft' }, 'Put back means that the original returns to its place, and the copy is deleted.'),
+    h('ul', { className: 'originals' }, list.map((o) => h('li', {}, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, o.name), h('p', { className: 'soft' }, bytes(o.size))), h('button', { type: 'button', onclick: (e) => run(e, () => api('POST', 'reformat/restore', { id: o.id })) }, 'Put back')))),
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Close'), remove));
 }
 // What is ticked, in all folders: path -> { name, size }. Folders have no size.
 const ticked = new Map();
@@ -1566,13 +1594,16 @@ async function confirmFilms(e) {
   const { rate } = state.reformat;
   const quality = h('select', {}, h('option', { value: 'balanced' }, 'Sharp, about the same size as a DVD'), h('option', { value: 'sharp' }, 'Sharpest, often larger than the original'), h('option', { value: 'small' }, 'Smaller file, a little softer'));
   const auto = h('input', { type: 'checkbox', checked: files.length > 1 });
+  const replace = h('select', {}, h('option', { value: '' }, 'Stays, so there are two files'), h('option', { value: 'yes' }, 'Is replaced by the copy'));
+  const moved = h('p', { className: 'soft', hidden: true }, 'The original disappears from Jellyfin, but is not deleted. It is moved to a folder that Jellyfin does not see, and still takes up space, until you delete it under Reformat. You can put it back until then.');
+  replace.onchange = () => { moved.hidden = !replace.value; };
   openDialog(files.length === 1 ? 'Make a copy for browsers' : `Make ${files.length} copies for browsers`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
-    h('p', {}, `${bytes(size)}${rate ? `, about ${span(size * rate)} on this machine` : ''}. The originals are only read, and stay where they are.`), skipped && h('p', { className: 'soft' }, skipped),
-    h('label', { className: 'speed' }, 'Picture', quality), h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put the copy next to the original when it is ready' : 'Put each copy next to its original when it is ready'),
+    h('p', {}, `${bytes(size)}${rate ? `, ${about(size * rate)} on this machine` : ''}.`), skipped && h('p', { className: 'soft' }, skipped),
+    h('label', { className: 'speed' }, 'Picture', quality), h('label', { className: 'speed' }, 'The original', replace), moved, h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put the copy in the library when it is ready' : 'Put each copy in the library when it is ready'),
     h('p', { className: 'soft hint' }, 'Otherwise the copies wait here, so that you can watch them first. Subtitles that were hard to read can be corrected in both cases.'),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
       event.target.disabled = true;
-      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), quality: quality.value, auto: auto.checked }); ticked.clear(); closeDialog(); await poll(); scrollTo(0, 0); } catch (err) { notice(err.message); event.target.disabled = false; }
+      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), quality: quality.value, auto: auto.checked, replace: Boolean(replace.value) }); ticked.clear(); closeDialog(); await poll(); scrollTo(0, 0); } catch (err) { notice(err.message); event.target.disabled = false; }
     } }, 'Start')));
 }
 $('nav-reformat').onclick = () => { show('reformat'); jobLook = ''; filmLook = null; poll(); };
