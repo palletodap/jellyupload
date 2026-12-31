@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Queue, matchLibraries, scanLibraries } from '../src/queue.js';
-import { plan, probe, Reformat } from '../src/reformat.js';
+import { pickCrf, plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { align } from '../src/compare.js';
 import { agree, apart, parseIdx, readable, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
@@ -72,6 +72,19 @@ test('fetching a file in pieces that come late and short', async () => {
 test('frames that belong together are found', () => {
   const frames = Array.from({ length: 20 }, (_, n) => Buffer.alloc(8, n * 10));
   assert.deepEqual([align(frames, frames), align(frames, frames.slice(1)), align(frames.slice(2), frames)], [[0, 0], [1, 0], [0, 2]]);
+});
+
+test('a film with a lot of grain is compressed more', { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const make = (name, look, rate) => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc2=s=720x576:r=25:d=3${look}`, '-c:v', 'mpeg2video', '-aspect', '16:9', '-b:v', rate, '-maxrate', '8M', '-bufsize', '1835k', join(dir, name)]);
+  make('plain.mkv', '', '6M');
+  make('grain.mkv', ',noise=alls=12:allf=t', '5M');
+  const pick = async (name) => pickCrf(join(dir, name), await probe(join(dir, name)), false);
+  try {
+    assert.equal(await pick('plain.mkv'), 17);
+    const crf = await pick('grain.mkv');
+    assert.ok(crf > 18 && crf <= 22, String(crf));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a copy for browsers', { skip: missing }, async () => {

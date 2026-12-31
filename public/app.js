@@ -1475,7 +1475,7 @@ function jobView(job) {
     row('Size', bytes(before.size), bytes(after.size)), row('Video', video(before), video(after)), row('Audio', list(before.audio, sound), list(after.audio, sound)),
     row('Subtitles', list(before.subs, (s) => `${langName(s.lang)}, ${/dvd|pgs|dvb/.test(s.codec) ? 'pictures' : 'text'}`), list(job.subs, (s) => `${langName(s.lang)}, text`))));
   const read = job.subs.filter((s) => s.read);
-  const notes = [...read.map((s) => (s.checked ? `${langName(s.lang)}: you have checked the ${s.hard} subtitles that were hard to read.` : s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)),
+  const notes = [...read.map((s) => (s.checked ? `${langName(s.lang)}: you have checked ${s.hard === 1 ? 'the one subtitle that was' : `the ${s.hard} subtitles that were`} hard to read.` : s.unsure ? `${langName(s.lang)}: ${s.unsure} of ${s.count} subtitles were hard to read, and may be wrong.` : `${langName(s.lang)}: all ${s.count} subtitles were read. There can still be small mistakes.`)),
     ...read.filter((s) => s.top).map((s) => `${langName(s.lang)}: ${s.top} of them are at the top of the picture. Choose Placed in Jellyfin to see them there.`), ...job.notes.map((n) => `${n}.`)];
   const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
   const compare = job.compare?.length > 0 && h('button', { type: 'button', onclick: () => compareCopy(job) }, 'Compare');

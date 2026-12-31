@@ -23,7 +23,8 @@ const PLAYS = ['aac', 'mp3'];
 const TEXT = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
 // As close to the DVD as makes sense: a film takes about the same space as before. A lower crf makes larger files, and hardly a better picture.
 const PRESET = 'medium'; // slow takes nearly twice as long, for a difference that can be measured but hardly seen
-const CRF = '17';
+const CRF = 17;
+const MOST = 22; // never compressed more than this
 const DEINTERLACE = 'bwdif=mode=send_frame:parity=auto:deint=interlaced';
 
 const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => {
@@ -57,14 +58,14 @@ export async function probe(path, signal) {
 
 // What ffmpeg is asked to do. Only what browsers cannot play is converted; the rest is copied as it is.
 // `whole` is what isWhole found out.
-export function plan(info, whole = false) {
+export function plan(info, whole = false, crf = CRF) {
   const { video, audio } = info;
   const keep = video.codec === 'h264' && video.plain && video.progressive;
   const args = ['-map', `0:${video.index}`, ...audio.flatMap((a) => ['-map', `0:${a.index}`]), '-map_metadata', '0', '-map_chapters', '0', '-sn', '-dn'];
   if (keep) args.push('-c:v', 'copy');
   else {
     args.push('-vf', picture(whole),
-      '-c:v', 'libx264', '-preset', PRESET, '-crf', CRF, '-tune', 'film', '-profile:v', 'high', '-g', '125');
+      '-c:v', 'libx264', '-preset', PRESET, '-crf', String(crf), '-tune', 'film', '-profile:v', 'high', '-g', '125');
   }
   audio.forEach((a, n) => {
     if (PLAYS.includes(a.codec)) args.push(`-c:a:${n}`, 'copy');
@@ -88,6 +89,44 @@ export async function isWhole(path, info, signal) {
   }
   const { TFF, BFF, Progressive } = sum;
   return Progressive > 50 && (TFF + BFF) / (TFF + BFF + Progressive) < 0.03;
+}
+
+// Grain and noise take a lot of space, so a grainy film would become much larger than it was on the DVD. Some places in it are
+// tried first, and when they are too large, the film is compressed a little more.
+export async function pickCrf(path, info, whole, signal, onProgress = () => {}) {
+  if (info.video.codec !== 'mpeg2video') return CRF;
+  const LENGTH = 6;
+  const places = info.seconds > 120 ? [0.1, 0.25, 0.4, 0.55, 0.7, 0.85].map((p) => Math.round(info.seconds * p)) : [0];
+  let before = 0;
+  for (const at of places) {
+    const packets = await run('ffprobe', ['-v', 'error', '-select_streams', String(info.video.index), '-read_intervals', `${at}%+${LENGTH + 1}`, '-show_entries', 'packet=pts_time,size', '-of', 'csv=p=0', path], signal);
+    for (const [time, size] of packets.split('\n').map((l) => l.split(',').map(Number))) if (size > 0 && time >= at && time < at + LENGTH) before += size;
+  }
+  let done = 0;
+  // How large the video becomes, compared to what it was.
+  const ratio = async (crf) => {
+    const { args } = plan({ ...info, audio: [] }, whole, crf);
+    const video = args.slice(args.indexOf('-vf'), args.indexOf('-max_muxing_queue_size'));
+    let bytes = 0;
+    for (const at of places) {
+      bytes += await new Promise((resolve, reject) => {
+        const child = spawn('nice', ['-n', '15', 'ffmpeg', '-v', 'error', '-nostdin', '-ss', String(at), '-t', String(LENGTH), '-i', path, '-map', `0:${info.video.index}`, ...video, '-f', 'h264', 'pipe:1'], { signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] });
+        let sum = 0;
+        child.stdout.on('data', (d) => { sum += d.length; });
+        child.on('error', reject);
+        child.on('close', (code) => (code === 0 ? resolve(sum) : reject(new Error(`ffmpeg stopped with ${code}`))));
+      });
+      onProgress(++done / places.length / 2);
+    }
+    return bytes / before;
+  };
+  if (!before) return CRF;
+  const first = await ratio(CRF);
+  if (!(first > 1.08)) return CRF;
+  // How much one step saves is different from film to film, so a second try tells.
+  const guess = Math.min(MOST, CRF + Math.max(1, Math.log(first) / 0.15));
+  const step = Math.log(first / await ratio(guess)) / (guess - CRF);
+  return Math.min(MOST, Math.max(CRF, Math.round((CRF + Math.log(first) / Math.max(step, 0.05)) * 10) / 10));
 }
 
 export class Reformat {
@@ -332,8 +371,10 @@ export class Reformat {
 
     this.step(job, 'checking');
     const whole = plan(info).keep || await isWhole(source, info, signal);
+    const crf = plan(info).keep ? CRF : await pickCrf(source, info, whole, signal, (part) => { job.part = part; });
+    if (crf > CRF) job.notes.push('The picture has a lot of grain, which takes much space. It was compressed a little more, so that the file does not grow');
     this.step(job, 'converting');
-    const { args, keep } = plan(info, whole);
+    const { args, keep } = plan(info, whole, crf);
     const result = join(job.folder, 'copy.mp4');
     await this.convert(job, info, ['-i', source, ...args, result], signal);
     const after = await probe(result, signal);

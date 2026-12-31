@@ -165,7 +165,7 @@ If you kept both, you can press **Details** and **Replace the original** later, 
 
 Good to know:
 
-- **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. A film takes about the same space as on the DVD. What browsers can play already is copied without any change.
+- **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. A film takes about the same space as on the DVD. A few places are tried first, and a film with a lot of grain is compressed a little more, since it would become much larger otherwise. What browsers can play already is copied without any change.
 - **Subtitles become text**, in the languages you have chosen under **Settings, DVD**, or all of them when none of those are there. The machine reads the pictures, and makes mistakes now and then, such as *I* for *l*. Each is therefore read two or three times in different ways. You are told how many it could not agree on. Press **Check subtitles** to see each of them next to the picture from the disc, and correct the text. You can also do that after the copy was put in your library, until you clear it from the list.
   <img src="subtitles.png" width="600" alt="Subtitles that were hard to read, each with the picture from the disc and a field with the text">
 - **Text at the top.** Jellyfin shows `.srt` files at the bottom only. When a disc also has text at the top, you get the same subtitles once more, called **Placed**, which are shown where they were on the disc. Use the ordinary ones on a TV or an app that cannot play the film with *Placed* directly.
