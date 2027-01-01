@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { judge, translate } from '../src/library.js';
 import { Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { Work } from '../src/work.js';
@@ -49,8 +51,8 @@ test('the library tells what plays everywhere', async () => {
   const queue = { stage: join(dir, 'stage'), nextCopy: () => null };
   const reformat = new Reformat({ dataDir: dir, settings, queue });
   reformat.pump = () => {};
-  const see = async (...more) => Object.fromEntries((await reformat.overview(root, ...more)).titles.map((t) => [t.name, [t.count, t.plays, t.listed]]));
-  assert.deepEqual(await see(), { Alf: [3, 2, 0], Bo: [1, 1, 0], 'Loose.avi': [1, 0, 0] });
+  const see = async (...more) => Object.fromEntries((await reformat.overview(root, ...more)).titles.map((t) => [t.name, [t.files.length, t.files.filter((f) => f.state === 'plays').length, t.files.filter((f) => f.listed).length]]));
+  assert.deepEqual(await see(), { Alf: [3, 2, 0], Bo: [1, 1, 0], Loose: [1, 0, 0] });
   await assert.rejects(reformat.overview(join(root, 'Alf')), /Choose a library/);
   // A whole folder takes only what does not play. One that is ticked by itself is taken anyway.
   const { files, have } = await reformat.expand([join(root, 'Alf')]);
@@ -58,10 +60,73 @@ test('the library tells what plays everywhere', async () => {
   assert.equal((await reformat.expand([join(root, 'Bo/Bo S01E01.mp4')])).files.length, 1);
   reformat.add({ files });
   put('Carl/Carl S01E01.mkv');
-  assert.deepEqual(await see(), { Alf: [3, 2, 1], Bo: [1, 1, 0], 'Loose.avi': [1, 0, 0] }, 'kept, but what is in the list is new');
+  assert.deepEqual(await see(), { Alf: [3, 2, 1], Bo: [1, 1, 0], Loose: [1, 0, 0] }, 'kept, but what is in the list is new');
   await new Promise((r) => { setTimeout(r, 5); });
   queue.changedAt = Date.now();
   assert.deepEqual((await see()).Carl, [1, 0, 0], 'looked through again when something was added');
   await reformat.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const video = (Codec, more) => ({ Type: 'Video', Codec, Width: 720, Height: 576, BitDepth: 8, PixelFormat: 'yuv420p', ...more });
+const audio = (Codec, more) => ({ Type: 'Audio', Codec, ...more });
+test('what a browser can play as it is', () => {
+  const say = (Path, ...MediaStreams) => { const r = judge({ Path, MediaStreams }); return r && [r.state, r.why, r.large]; };
+  assert.deepEqual(say('/a.mp4', video('h264'), audio('aac')), ['plays', '', false]);
+  assert.deepEqual(say('/a.mp4', video('h264'), audio('ac3'), audio('aac', { IsDefault: true })), ['plays', '', false]);
+  assert.deepEqual(say('/a.mp4', video('h264'), audio('ac3')), ['quick', 'Dolby Digital audio', false]);
+  assert.deepEqual(say('/a.mkv', video('h264', { Width: 1920, Height: 1080 }), audio('aac')), ['quick', 'MKV file', false]);
+  assert.deepEqual(say('/a.mkv', video('mpeg2video', { IsInterlaced: true }), audio('ac3')), ['convert', 'MPEG-2 video', false]);
+  assert.deepEqual(say('/a.mp4', video('hevc', { Width: 3840, Height: 2160 }), audio('aac')), ['convert', 'H.265 video', true]);
+  assert.deepEqual(say('/a.mkv', video('h264', { BitDepth: 10 }), audio('aac')), ['convert', 'H.264 video, 10 bit', false]);
+  assert.deepEqual(say('/a.mkv', video('h264'), audio('dts'), { Type: 'Subtitle', Codec: 'PGSSUB' }), ['quick', 'DTS audio', true]);
+  assert.equal(say('/a.mkv'), null);
+});
+test('paths in Jellyfin become ours', () => {
+  const at = (path, ...Locations) => translate([{ ItemId: '1', Name: 'Movies', Locations }, { ItemId: '2', Name: 'Shows', Locations: ['/data/shows'] }], { path, name: 'Movies' });
+  assert.equal(at('/srv/media/movies', '/data/movies').path('/data/movies/A (1)/A.mkv'), '/srv/media/movies/A (1)/A.mkv');
+  assert.equal(at('/data/movies/kids', '/data/movies').path('/data/movies/B.mkv'), null, 'outside ours');
+  assert.equal(at('/data/movies/kids', '/data/movies').path('/data/movies/kids/B.mkv'), '/data/movies/kids/B.mkv');
+  assert.equal(at('/movies', 'D:\\Media\\Movies').path('D:\\Media\\Movies\\B\\B.mkv'), '/movies/B/B.mkv');
+  assert.equal(at('/movies', '/a/movies', '/b/movies'), null, 'it cannot be told which one');
+  assert.equal(at('/movies', '/a/movies').path('/a/movies2/B.mkv'), null);
+});
+test('the library is read from Jellyfin, and from the files when that does not work', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-jellyfin-'));
+  const root = join(dir, 'shows');
+  for (const n of [1, 2, 3]) { mkdirSync(join(root, 'Alf (1986)'), { recursive: true }); writeFileSync(join(root, 'Alf (1986)', `Alf S01E0${n}.mkv`), 'x'); }
+  let base = '/data/shows';
+  const episode = (n, codec) => ({ Id: `e${n}`, Type: 'Episode', Name: `Part ${n}`, SeriesId: 's1', SeriesName: 'Alf', ParentIndexNumber: 1, IndexNumber: n, Path: `${base}/Alf (1986)/Alf S01E0${n}.mkv`,
+    MediaSources: [{ Path: `${base}/Alf (1986)/Alf S01E0${n}.mkv`, Size: 9, MediaStreams: [video(codec), audio('ac3')] }, ...(n === 3 ? [{ Path: `${base}/Alf (1986)/Alf S01E03 - Browser.mp4`, Size: 9, MediaStreams: [video('h264'), audio('aac')] }] : [])] });
+  let down = false;
+  const server = createServer((req, res) => {
+    if (down) { res.statusCode = 500; return res.end(); }
+    return res.end(JSON.stringify(req.url.startsWith('/Library') ? [{ ItemId: 'l1', Name: 'TV', Locations: [base] }] : { Items: [episode(1, 'mpeg2video'), episode(2, 'h264'), episode(3, 'mpeg2video'), { Id: 'm', Type: 'Episode', Name: 'Not there', LocationType: 'Virtual' }] }));
+  });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', jellyfinUrl: `http://127.0.0.1:${server.address().port}`, jellyfinKey: 'k', libraries: [{ type: 'tv', name: 'Shows', path: root }] }));
+  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null } });
+  reformat.pump = () => {};
+  const { why, titles } = await reformat.overview(root);
+  assert.equal(why, null);
+  assert.deepEqual(titles.map((t) => [t.name, t.year, t.files.map((f) => [f.season, f.episode, f.state, f.path.startsWith(root)])]), [['Alf', 1986, [[1, 1, 'convert', true], [1, 2, 'quick', true], [1, 3, 'plays', true]]]]);
+  const [one, two] = titles[0].files;
+  // Only what is on the server is taken.
+  const { files, missing } = await reformat.expand([one.path, two.path, join(root, 'Gone', 'Gone.mkv')]);
+  assert.deepEqual([files.length, missing], [2, 1]);
+  reformat.jobs.push({ id: 'j', path: one.path, status: 'sent' });
+  assert.equal((await reformat.overview(root)).titles[0].files[0].state, 'plays', 'known before Jellyfin has looked again');
+  base = '/somewhere/else';
+  const moved = await reformat.overview(root, true);
+  assert.match(moved.why, /was not found/);
+  base = '/wrong/shows';
+  rmSync(join(root, 'Alf (1986)'), { recursive: true });
+  assert.match((await reformat.overview(root, true)).why, /not where Jellyfin says/);
+  down = true;
+  assert.match((await reformat.overview(root, true)).why, /500/);
+  reformat.jobs = [];
+  await reformat.close();
+  server.close();
   rmSync(dir, { recursive: true, force: true });
 });

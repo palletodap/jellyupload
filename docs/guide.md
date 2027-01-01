@@ -168,13 +168,22 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 
 > **Made for DVDs.** This is developed for films from DVDs, and tested with them. Files of the types MKV, MP4, M4V, AVI, MOV, TS, M2TS, MPG, MPEG, WMV and WEBM can be chosen, but films from Blu-ray and in 4K have not been tested. The subtitles on a Blu-ray are pictures of another kind (PGS), and do not come along. The colours of films in HDR may look pale. Keep the original of such films, and look at the copy before you use it.
 
-1. Go to **Library**, and tick what you want. **Only in apps** shows what a browser most likely cannot play. Press the arrow next to a title to see what is inside, such as the episodes of a season, and go on ticking there. Press **Library** at the top to go back.
+1. Go to **Library**, and tick what you want. The list starts with what can be improved, and **All** shows the rest too. Press the arrow next to a show to see its seasons and episodes. You can tick the whole show, a season, or single episodes, and only those that need it are taken.
 2. Press **Make playable**. Choose what happens to the original, and whether each copy is put in the library by itself when it is ready. Press **Start**.
 3. The rest happens by itself, and you can follow it on **Home**. It often takes in between a quarter and all of the length of the film for each.
 
-![The library, with what plays everywhere already](library.png)
+![The library, with what can be improved](library.png)
 
-- **What the list tells** goes by the type of the file: MP4 plays everywhere, others do not. Files are not opened to look inside. A whole folder takes only those that do not play already.
+| The list says | It means |
+| --- | --- |
+| **Plays directly** | A browser can play the file as it is, or there is a copy that it can play |
+| **Quick fix** | The picture is fine. Only the sound or the kind of file is changed, so it is fast, and the picture is copied without any change |
+| **Needs converting** | The picture has to be made again. This is so for all DVDs |
+
+- **Jellyfin tells what is inside the files** when its address and key are entered under **Settings, Jellyfin**. What makes a file need it is shown below its name, such as *MPEG-2 video*. Browsers are different, so the list goes by what Chrome, Edge and Safari can all do. It is a good guess, and not a promise for every device.
+- **Without Jellyfin**, the list goes by the type of the file: MP4 and WEBM play directly, others need converting. This also happens when Jellyfin does not answer, or when its folders cannot be matched with yours. A line above the list tells you why.
+- **New films** show up when Jellyfin has scanned the library.
+- **Blu-ray and 4K** can be chosen, but you are warned before it starts.
 - **The list is kept for a while**, as it takes some seconds to look through a big library over the network. Press the round arrow above the list if you have changed something outside JellyUpload.
 - **Several things at once.** While one is converted, the next is fetched from the server and the one before it is sent, so the machine does not wait for the network. Only one file is moved at a time. Two are converted at once when the machine has at least 6 processor threads and 8 GB of memory, and only if it helps: the first time, JellyUpload holds each of them back for a minute in turn, and measures what they do alone and together. If two do not get at least 10% more done, it converts one at a time from then on. Open the line with those that are waiting on **Home** to see what it found.
 - **You can close the page**, add more, and rip discs meanwhile, but everything goes a little slower.

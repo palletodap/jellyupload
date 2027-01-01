@@ -33,11 +33,13 @@ const HEADERS = {
 // What an open page asks for by itself. It does not count as using the machine.
 const WATCHING = ['GET state', 'GET system', 'GET drives', 'GET disks', 'GET update', 'GET items/:id/preview'];
 
-async function json(req) {
+const LONG = 5e6; // the paths of every film in a library
+
+async function json(req, most = 100000) {
   let text = '';
   for await (const chunk of req.setEncoding('utf8')) {
     text += chunk;
-    if (text.length > 100000) throw new HttpError(413, 'Request too large');
+    if (text.length > most) throw new HttpError(413, 'Request too large');
   }
   try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
@@ -114,6 +116,16 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     return res;
   }
 
+  // The pictures come from Jellyfin through here, so that the page only has to reach this machine.
+  async function poster(id, res) {
+    if (!/^[0-9a-f-]{32,36}$/i.test(id ?? '')) throw new HttpError(404, 'Not found');
+    const picture = await jellyfin(settings.values, `/Items/${id}/Images/Primary?maxWidth=120&quality=85&format=Jpg`).catch(() => { throw new HttpError(404, 'Not found'); });
+    res.setHeader('content-type', 'image/jpeg');
+    res.setHeader('cache-control', 'private, max-age=604800');
+    res.end(Buffer.from(await picture.arrayBuffer()));
+    return res;
+  }
+
   // The browser asks for parts of a video to be able to jump in it.
   async function sendVideo(path, req, res) {
     const { size } = await stat(path).catch(() => { throw new HttpError(404, 'Not found'); });
@@ -184,10 +196,10 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET groups/:id/menu-video': return sendVideo(join(queue.menus, queue.group(id).id, `${Math.trunc(Number(url.searchParams.get('n'))) || 0}.mp4`), req, res);
       case 'POST groups/:id/stop': return queue.stopRip(id);
       case 'GET reformat': return reformat.list(url.searchParams.get('path'));
-      case 'POST reformat': return reformat.add(await json(req));
+      case 'POST reformat': return reformat.add(await json(req, LONG));
       case 'DELETE reformat/:id': return reformat.drop(id);
       case 'POST reformat/:id': {
-        const body = await json(req);
+        const body = await json(req, LONG);
         if (id === 'expand') return reformat.expand(body.paths);
         if (id === 'pause') return reformat.pause(body.on);
         if (id === 'clear') return reformat.clear(body.sent ? ['sent'] : ['sent', 'failed']);
@@ -203,6 +215,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       }
       case 'GET reformat/:id': {
         const [job, n, sub] = ['job', 'n', 'sub'].map((k) => url.searchParams.get(k));
+        if (id === 'poster') return poster(url.searchParams.get('id'), res);
         if (id === 'overview') return reformat.overview(url.searchParams.get('path'), url.searchParams.has('fresh'));
         if (id === 'originals') return reformat.originals;
         if (id === 'details') return reformat.details(job);

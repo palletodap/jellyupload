@@ -1722,7 +1722,7 @@ function renderLibrary() {
   }
   // What is in the list, or has a copy by now, cannot be chosen.
   const now = JSON.stringify(jobs.map((j) => [j.id, ['sent', 'failed'].includes(j.status)]));
-  if (now !== filmLook) { filmLook = now; pickFilm($('reformat-pick').dataset.path ?? '', true); }
+  if (now !== filmLook) { filmLook = now; pickTitles(true); }
 }
 const jobBusy = (job) => ['working', 'sending'].includes(job.status) || job.reread === 'working';
 function jobText(job) {
@@ -2068,34 +2068,16 @@ async function openOriginals() {
     h('ul', { className: 'originals' }, list.map((o) => h('li', {}, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, o.name), h('p', { className: 'soft' }, bytes(o.size))), h('button', { type: 'button', onclick: (e) => run(e, () => api('POST', 'reformat/restore', { id: o.id })) }, 'Put back')))),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Close'), remove));
 }
-// What is ticked, in all folders: path -> { name, size }. Folders have no size.
+// What is ticked, in all libraries: path -> the file.
 const ticked = new Map();
 let pickTurn = 0;
-// The way to the folder that is open. Each folder on the way can be pressed.
-function crumbs({ path, root, library }) {
-  const steps = [{ name: 'Library', path: '' }, { name: library, path: root }];
-  for (const name of path.slice(root.length).split('/').filter(Boolean)) steps.push({ name, path: `${steps.at(-1).path.replace(/\/$/, '')}/${name}` });
-  const short = (name) => name.replace(/ \[\w+id-\w+\]$/, '');
-  return h('nav', { className: 'crumbs', 'aria-label': 'Folder' }, h('ol', {}, steps.map((s, n) => h('li', {}, n === steps.length - 1 ? h('span', { 'aria-current': 'page' }, short(s.name))
-    : [h('button', { type: 'button', className: 'link', onclick: () => pickFilm(s.path) }, short(s.name)), icon('forward')]))));
-}
-// What has been ticked, in all folders, and the button for going on.
-function drawFoot(foot, redraw) {
-  foot.hidden = !ticked.size;
-  const all = [...ticked.values()];
-  const count = all.reduce((sum, x) => sum + (x.dir ? x.count ?? 0 : 1), 0);
-  const size = all.reduce((sum, x) => sum + (x.size ?? 0), 0);
-  const unknown = all.some((x) => x.dir && !x.count);
-  const { rate } = state.reformat;
-  foot.replaceChildren(h('div', { className: 'grow' }, h('strong', {}, `${ticked.size} chosen`), h('p', { className: 'soft' }, unknown ? 'You see how much it is before it starts.' : [videos(count), bytes(size), rate && about(size * rate)].filter(Boolean).join(' · '))),
-    h('button', { type: 'button', className: 'link', onclick: () => { ticked.clear(); redraw(); } }, 'Clear'), h('button', { type: 'button', className: 'primary', onclick: confirmFilms }, 'Make playable'));
-}
-// The libraries, title by title, with what plays everywhere already.
-const look = { root: null, filter: 'all', word: '' };
+const STATES = { plays: ['Plays directly', 'good'], quick: ['Quick fix', 'link-tone'], convert: ['Needs converting', 'warn'] };
+const QUICK = 0.1; // how much of the time it takes when the picture is only copied, roughly
+const timeFor = (files) => files.reduce((sum, f) => sum + f.size * state.reformat.rate * (f.state === 'quick' ? QUICK : 1), 0);
+const look = { root: null, all: false, word: '', open: new Set() };
 async function pickTitles(again, fresh = false) {
   const box = $('reformat-pick');
   const turn = ++pickTurn;
-  const libraries = state.libraries;
   const fail = (text, ...buttons) => box.replaceChildren(h('div', { className: 'panel box' }, h('p', { className: 'soft' }, text), h('div', { className: 'buttons' }, buttons)));
   if (!again) box.classList.add('busy');
   let roots;
@@ -2103,115 +2085,118 @@ async function pickTitles(again, fresh = false) {
   try {
     roots = (await api('GET', 'reformat')).dirs;
     if (turn !== pickTurn) return;
-    if (!roots.length) { box.dataset.path = ''; fail('Add a library under Settings first.', h('button', { type: 'button', onclick: () => openSettings('libraries') }, 'Open Settings')); return; }
+    if (!roots.length) { fail('Add a library under Settings first.', h('button', { type: 'button', onclick: () => openSettings('libraries') }, 'Open Settings')); return; }
     if (!roots.some((d) => d.path === look.root)) look.root = roots[0].path;
     if (!box.children.length) box.replaceChildren(h('div', { className: 'panel box' }, h('p', { className: 'soft' }, 'Looking through your library ...'), h('progress', { 'aria-label': 'Looking through your library' })));
-    found = (await api('GET', `reformat/overview?path=${encodeURIComponent(look.root)}${fresh ? '&fresh' : ''}`)).titles;
+    found = await api('GET', `reformat/overview?path=${encodeURIComponent(look.root)}${fresh ? '&fresh' : ''}`);
   } catch (e) {
     if (turn === pickTurn) fail(e.message, h('button', { type: 'button', onclick: () => pickTitles() }, 'Try again'));
     return;
   } finally { if (turn === pickTurn) box.classList.remove('busy'); }
   if (turn !== pickTurn) return;
-  const type = libraries.find((l) => l.name === roots.find((d) => d.path === look.root).name)?.type;
+  drawTitles(box, roots, found);
+}
+function drawTitles(box, roots, { titles: found, why }) {
   const typing = document.activeElement?.id === 'find-title';
-  box.dataset.path = '';
-  const list = found.map((x) => ({ ...x, dir: !x.file, all: x.plays >= x.count })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  for (const x of list) if (x.all || x.listed >= x.count - x.plays) ticked.delete(x.path);
-  const foot = h('div', { className: 'picked panel' });
+  const order = (a, b) => (a ?? 1e6) - (b ?? 1e6);
+  const free = (f) => f.state !== 'plays' && !f.listed;
+  const list = found.map((x) => ({ ...x, files: [...x.files].sort((a, b) => order(a.season, b.season) || order(a.episode, b.episode) || a.label.localeCompare(b.label, undefined, { numeric: true })) }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || order(a.year, b.year));
+  // What is in the list, or plays by now, cannot be chosen.
+  for (const f of list.flatMap((x) => x.files)) if (!free(f)) ticked.delete(f.path); else if (ticked.has(f.path)) ticked.set(f.path, f);
   const ul = h('ul', { className: 'films' });
+  const foot = h('div', { className: 'picked panel' });
   const note = h('p', { className: 'soft grow' });
-  const filters = [['all', 'All', () => true], ['apps', 'Only in apps', (x) => !x.all], ['everywhere', 'Plays everywhere', (x) => x.all]];
-  const line = (x) => {
-    const rest = x.count - x.plays - x.listed;
-    const tick = h('input', { type: 'checkbox', checked: ticked.has(x.path), disabled: rest <= 0, 'aria-label': `Choose ${x.name}`, onchange: () => { if (tick.checked) ticked.set(x.path, x); else ticked.delete(x.path); drawFoot(foot, draw); } });
-    const status = x.listed ? h('span', { className: 'soft' }, x.listed >= x.count ? 'In the list' : `${x.listed} in the list`) : x.all ? h('span', { className: 'good' }, 'Plays everywhere') : h('span', { className: 'soft' }, x.plays ? `${x.plays} of ${x.count} play everywhere` : 'Only in apps');
-    const text = h('span', { className: 'grow' }, h('span', { className: 'name' }, x.name.replace(/ \[\w+id-\w+\]/, '').replace(/\.\w{2,4}$/, (e) => (x.file ? '' : e))), h('span', { className: 'soft block' }, [x.count > 1 && (type === 'tv' ? plural(x.count, 'episode') : videos(x.count)), bytes(x.size)].filter(Boolean).join(' · ')));
-    return h('li', { className: x.all ? 'playable' : '' }, h('label', { className: rest > 0 ? '' : 'off' }, tick, text, status),
-      x.dir && h('button', { type: 'button', className: 'icon', icon: 'forward', title: 'See what is inside', 'aria-label': `Open ${x.name}`, onclick: () => pickFilm(x.path) }));
+  const everything = h('button', { type: 'button', className: 'link' });
+  const set = (files, on) => { for (const f of files.filter(free)) if (on) ticked.set(f.path, f); else ticked.delete(f.path); draw(); };
+  // One box for a film, an episode, a season or a whole show.
+  const tick = (id, files, name) => {
+    const can = files.filter(free);
+    const on = can.filter((f) => ticked.has(f.path)).length;
+    const el = h('input', { type: 'checkbox', id, checked: can.length > 0 && on === can.length, disabled: !can.length, 'aria-label': `Choose ${name}`, onchange: () => set(files, el.checked) });
+    el.indeterminate = on > 0 && on < can.length;
+    return el;
+  };
+  const mark = (files) => {
+    const [only] = files;
+    const count = (one) => files.filter(one).length;
+    if (files.length === 1 ? only.listed : count((f) => f.listed) && !count(free)) return h('span', { className: 'mark soft' }, 'In the list');
+    const left = files.filter((f) => f.state !== 'plays');
+    const worst = left.some((f) => f.state === 'convert') ? 'convert' : left.length ? 'quick' : 'plays';
+    const [text, tone] = STATES[worst];
+    if (files.length === 1 || !left.length) return h('span', { className: `mark ${tone}` }, text);
+    const n = count((f) => f.state === worst);
+    return h('span', { className: `mark ${tone}` }, worst === 'convert' ? `${n} of ${files.length} ${n === 1 ? 'needs' : 'need'} converting` : `${plural(n, 'quick fix', 'quick fixes')} of ${files.length}`);
+  };
+  const row = (id, files, name, text, { className = '', picture = null, open = null } = {}) => h('li', { className: `${className}${files.some((f) => f.state !== 'plays') ? '' : ' playable'}` },
+    h('label', { className: files.some(free) ? '' : 'off' }, tick(`tick-${id}`, files, name), picture, h('span', { className: 'grow' }, h('span', { className: 'name' }, name), text && h('span', { className: 'soft block' }, text)), mark(files)),
+    open !== null && h('button', { type: 'button', className: 'icon', id: `open-${id}`, icon: open ? 'up' : 'down', title: open ? 'Close' : 'Open', 'aria-label': `${open ? 'Close' : 'Open'} ${name}`, 'aria-expanded': String(open), onclick: () => { if (open) look.open.delete(id); else look.open.add(id); draw(); } }));
+  const size = (files) => bytes(files.reduce((sum, f) => sum + f.size, 0));
+  const rows = (x) => {
+    const name = `${x.name}${x.year && !x.name.includes(`(${x.year})`) ? ` (${x.year})` : ''}`;
+    const picture = why === null && (x.poster ? h('img', { className: 'poster', src: `/api/reformat/poster?id=${x.id}`, alt: '', loading: 'lazy', onerror: (e) => { x.poster = false; e.target.replaceWith(h('span', { className: 'poster', icon: 'film' })); } }) : h('span', { className: 'poster', icon: 'film' }));
+    const many = x.files.length > 1 || x.files[0].season !== null;
+    if (!many) return [row(x.id, x.files, name, [size(x.files), x.files[0].why].filter(Boolean).join(' · '), { picture })];
+    const open = look.open.has(x.id);
+    const show = x.files.some((f) => f.season !== null);
+    const out = [row(x.id, x.files, name, [show ? plural(x.files.length, 'episode') : videos(x.files.length), size(x.files)].join(' · '), { picture, open })];
+    if (!open) return out;
+    const seasons = Map.groupBy ? Map.groupBy(x.files, (f) => f.season) : x.files.reduce((map, f) => map.set(f.season, [...(map.get(f.season) ?? []), f]), new Map());
+    for (const [season, files] of seasons) {
+      const id = `${x.id}/${season}`;
+      const title = season === null ? 'Other' : season === 0 ? 'Specials' : `Season ${season}`;
+      const unfolded = !show || look.open.has(id);
+      if (show) out.push(row(id, files, title, [plural(files.length, 'episode'), size(files)].join(' · '), { className: 'season', open: unfolded }));
+      if (unfolded) out.push(...files.map((f) => row(f.path, [f], show && f.episode !== null && why === null ? `${f.episode}. ${f.label}` : f.label, [bytes(f.size), f.why].filter(Boolean).join(' · '), { className: show ? 'episode' : 'season' })));
+    }
+    return out;
   };
   const draw = () => {
+    const held = ul.contains(document.activeElement) ? document.activeElement.id : null;
     const word = look.word.trim().toLowerCase();
-    const shown = list.filter((x) => filters.find(([id]) => id === look.filter)[2](x) && x.name.toLowerCase().includes(word));
-    ul.replaceChildren(...shown.slice(0, 300).map(line), ...(shown.length > 300 ? [h('li', { className: 'soft more' }, `${shown.length - 300} more. Search to find them`)] : []), ...(shown.length ? [] : [h('li', { className: 'soft more' }, list.length ? 'Nothing found' : 'There are no videos here')]));
-    const usable = shown.filter((x) => x.count - x.plays - x.listed > 0);
-    const every = usable.length > 0 && usable.every((x) => ticked.has(x.path));
-    all.hidden = !usable.length;
-    put(all, every ? 'Select none' : 'Select all');
-    all.onclick = () => { for (const x of usable) if (every) ticked.delete(x.path); else ticked.set(x.path, x); draw(); };
-    const plays = shown.filter((x) => x.all).length;
-    put(note, `${plural(shown.length, 'title')}, ${plays === 1 ? '1 plays' : `${plays} play`} everywhere`);
-    for (const [n, b] of [...segments.children].entries()) b.setAttribute('aria-pressed', String(filters[n][0] === look.filter));
-    drawFoot(foot, draw);
+    const shown = list.filter((x) => (look.all || x.files.some((f) => f.state !== 'plays')) && x.name.toLowerCase().includes(word));
+    const files = shown.flatMap((x) => x.files).filter(free);
+    ul.replaceChildren(...shown.slice(0, 300).flatMap(rows), ...(shown.length > 300 ? [h('li', { className: 'soft more' }, `${shown.length - 300} more. Search to find them`)] : []),
+      ...(shown.length ? [] : [h('li', { className: 'soft more' }, !list.length ? 'There are no videos here' : word ? 'Nothing found' : 'Everything here plays directly')]));
+    const every = files.length > 0 && files.every((f) => ticked.has(f.path));
+    everything.hidden = !files.length;
+    put(everything, every ? 'Select none' : 'Select all');
+    everything.onclick = () => set(files, !every);
+    const better = list.filter((x) => x.files.some((f) => f.state !== 'plays')).length;
+    put(note, better ? `${better} of ${plural(list.length, 'title')} can be improved` : `${plural(list.length, 'title')}, and all play directly`);
+    [...segments.children].forEach((b, n) => b.setAttribute('aria-pressed', String(Boolean(n) === look.all)));
+    drawFoot();
+    if (held) $(held)?.focus();
   };
-  const all = h('button', { type: 'button', className: 'link' });
-  const segments = h('div', { className: 'segments', role: 'group', 'aria-label': 'Show' }, filters.map(([id, text]) => h('button', { type: 'button', onclick: () => { look.filter = id; draw(); } }, text)));
+  const drawFoot = () => {
+    const all = [...ticked.values()];
+    const quick = all.filter((f) => f.state === 'quick').length;
+    foot.hidden = !all.length;
+    foot.replaceChildren(h('div', { className: 'grow' }, h('strong', {}, `${videos(all.length)} chosen`), h('p', { className: 'soft' }, [size(all), state.reformat.rate && about(timeFor(all)), quick > 0 && plural(quick, 'quick fix', 'quick fixes')].filter(Boolean).join(' · '))),
+      h('button', { type: 'button', className: 'link', onclick: () => { ticked.clear(); draw(); } }, 'Clear'), h('button', { type: 'button', className: 'primary', onclick: confirmFilms }, 'Make playable'));
+  };
+  const segments = h('div', { className: 'segments', role: 'group', 'aria-label': 'Show' }, ['Can be improved', 'All'].map((text, n) => h('button', { type: 'button', onclick: () => { look.all = Boolean(n); draw(); } }, text)));
   const search = h('input', { type: 'search', id: 'find-title', 'aria-label': 'Find a title', placeholder: 'Find a title', value: look.word, oninput: (e) => { look.word = e.target.value; draw(); } });
   const which = roots.length > 1 && h('select', { id: 'which-library', 'aria-label': 'Library', onchange: (e) => { look.root = e.target.value; pickTitles(); } }, roots.map((d) => h('option', { value: d.path }, d.name)));
   if (which) which.value = look.root;
-  box.replaceChildren(h('div', { className: 'finder' }, which, search, segments), h('div', { className: 'panel films-box' }, h('div', { className: 'films-head' }, note, all, h('button', { type: 'button', className: 'icon', icon: 'update', title: 'Look again', 'aria-label': 'Look through the library again', onclick: () => pickTitles(false, true) })), ul), foot);
+  const guess = why !== null && h('p', { className: 'soft guess' }, why === 'off' ? ['This goes by the type of each file. ', h('button', { type: 'button', className: 'link inline', onclick: () => openSettings('jellyfin') }, 'Connect Jellyfin'), ' to know what is inside them.'] : `Jellyfin could not be used, so this goes by the type of each file. ${why}.`);
+  box.replaceChildren(...[h('div', { className: 'finder' }, which, search, segments), guess, h('div', { className: 'panel films-box' }, h('div', { className: 'films-head' }, note, everything, h('button', { type: 'button', className: 'icon', icon: 'update', title: 'Look again', 'aria-label': 'Look through the library again', onclick: () => pickTitles(false, true) })), ul), foot].filter(Boolean));
   draw();
   if (typing) search.focus();
-}
-async function pickFilm(path, again = false) {
-  if (!path) { await pickTitles(again); return; }
-  const box = $('reformat-pick');
-  const turn = ++pickTurn;
-  let list;
-  box.hidden = false;
-  if (!again) box.classList.add('busy');
-  try { list = await api('GET', `reformat?path=${encodeURIComponent(path)}`); } catch (e) {
-    if (turn !== pickTurn) return;
-    if (path) { notice(e.message); pickFilm(''); return; }
-    box.replaceChildren(h('p', { className: 'job-notes bad' }, e.message), h('div', { className: 'card-foot' }, h('button', { type: 'button', onclick: () => pickFilm('') }, 'Try again')));
-    return;
-  } finally { if (turn === pickTurn) box.classList.remove('busy'); }
-  if (turn !== pickTurn) return; // another folder was opened meanwhile
-  const word = again ? box.querySelector('[type=search]')?.value ?? '' : '';
-  box.dataset.path = path;
-  const back = path && (path === list.root ? '' : parent(path).join('/'));
-  for (const f of list.files) if (f.copy || f.listed) ticked.delete(f.path);
-  const rows = [...list.dirs.map((d) => ({ ...d, dir: true })), ...list.files];
-  const above = [...ticked.keys()].some((t) => path === t || path.startsWith(`${t}/`)); // the folder itself is ticked
-  const free = (r) => !above && !r.copy && !r.listed;
-  const ul = h('ul', { className: 'films' });
-  const foot = h('div', { className: 'picked panel' });
-  const all = h('button', { type: 'button', className: 'link' });
-  let shown = rows;
-  const count = () => {
-    const usable = shown.filter(free);
-    const every = usable.length > 0 && usable.every((r) => ticked.has(r.path));
-    all.hidden = !path || !usable.length;
-    all.textContent = every ? 'Select none' : 'Select all';
-    all.onclick = () => { for (const r of usable) if (every) ticked.delete(r.path); else ticked.set(r.path, r); draw(); };
-    drawFoot(foot, () => pickFilm(path, true));
-  };
-  const line = (r) => {
-    const box = h('input', { type: 'checkbox', checked: above || ticked.has(r.path), disabled: !free(r), 'aria-label': `Select ${r.name}`, onchange: () => { if (box.checked) ticked.set(r.path, r); else ticked.delete(r.path); count(); } });
-    const inside = [icon(r.dir ? 'folder' : 'film'), h('span', { className: 'grow' }, r.name), !r.dir && h('span', { className: 'soft' }, r.copy ? 'Plays everywhere' : r.listed ? 'In the list' : bytes(r.size))];
-    return h('li', {}, r.dir ? [box, h('button', { type: 'button', onclick: () => pickFilm(r.path) }, inside)] : h('label', { className: free(r) ? '' : 'off' }, box, inside));
-  };
-  const draw = () => {
-    ul.replaceChildren(...shown.slice(0, 200).map(line), ...(shown.length > 200 ? [h('li', { className: 'soft more' }, `${shown.length - 200} more. Search to find them`)] : []),
-      ...(!shown.length ? [h('li', { className: 'soft more' }, rows.length ? 'Nothing found' : path ? 'There are no video files here' : 'Add a library under Settings first')] : []));
-    count();
-  };
-  const fill = (text) => { shown = rows.filter((r) => r.name.toLowerCase().includes(text.trim().toLowerCase())); draw(); };
-  const typing = again && document.activeElement?.type === 'search' && box.contains(document.activeElement);
-  const search = rows.length > 8 && h('input', { type: 'search', id: 'find-file', 'aria-label': 'Search', placeholder: 'Search', value: word, oninput: (e) => fill(e.target.value) });
-  const films = h('div', { className: 'panel films-box' }, crumbs(list), h('div', { className: 'films-head' }, ...[path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : ''), all, search].filter(Boolean)), ul);
-  box.replaceChildren(films, foot);
-  fill(search ? word : '');
-  if (typing && search) search.focus();
 }
 async function confirmFilms(e) {
   const button = e.target;
   button.disabled = true;
-  button.textContent = 'Looking in the folders';
+  button.textContent = 'Looking for the files';
   let found;
   try { found = await api('POST', 'reformat/expand', { paths: [...ticked.keys()] }); } catch (error) { notice(error.message); return; } finally { button.disabled = false; button.textContent = 'Make playable'; }
-  const { files, have } = found;
+  const { have, missing } = found;
+  const files = found.files.map((f) => ({ ...f, state: ticked.get(f.path)?.state, large: ticked.get(f.path)?.large }));
+  const quick = files.filter((f) => f.state === 'quick').length;
+  const large = files.filter((f) => f.large).length;
+  const gone = missing > 0 && `${videos(missing)} ${missing === 1 ? 'was' : 'were'} not found on the server, and will be left out. Jellyfin may have to scan first.`;
   const skipped = have > 0 && `${videos(have)} ${have === 1 ? 'plays everywhere or is' : 'play everywhere or are'} in the list already, and will be left out.`;
-  if (!files.length) { openDialog('Nothing to do', h('p', {}, skipped || 'There are no videos in what you have selected.')); return; }
+  if (!files.length) { openDialog('Nothing to do', h('p', {}, skipped || gone || 'There are no videos in what you have selected.')); return; }
   const size = files.reduce((sum, f) => sum + f.size, 0);
   const { rate } = state.reformat;
   const auto = h('input', { type: 'checkbox', checked: files.length > 1 });
@@ -2221,12 +2206,13 @@ async function confirmFilms(e) {
   const one = () => ways.querySelector(':checked').value === 'one';
   moved.hidden = !one();
   openDialog(files.length === 1 ? 'Make playable' : `Make ${files.length} videos playable`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
-    h('p', {}, `${bytes(size)}${rate ? `, ${about(size * rate)} on this machine` : ''}.`), skipped && h('p', { className: 'soft' }, skipped),
+    h('p', {}, `${bytes(size)}${rate ? `, ${about(timeFor(files))} on this machine` : ''}.${quick ? ` ${quick === files.length ? 'The picture is' : `In ${videos(quick)}, the picture is`} copied without any change.` : ''}`),
+    large > 0 && h('p', { className: 'warn' }, `${videos(large)} ${large === 1 ? 'does' : 'do'} not look like ${large === 1 ? 'a DVD' : 'DVDs'}. This is not tested with Blu-ray and 4K: it can take very long, and subtitles may be left out. Keep the ${large === 1 ? 'original' : 'originals'}.`), gone && h('p', { className: 'warn' }, gone), skipped && h('p', { className: 'soft' }, skipped),
     ways, moved, h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put it in the library when it is ready' : 'Put each of them in the library when it is ready'),
     h('p', { className: 'soft hint' }, 'Otherwise they wait for you on Home, so that you can watch them first. Subtitles that were hard to read can be corrected in both cases.'),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
       event.target.disabled = true;
-      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), auto: auto.checked, replace: one() }); localStorage.setItem('way', one() ? 'one' : 'both'); ticked.clear(); closeDialog(); show('home'); await poll(); } catch (err) { notice(err.message); event.target.disabled = false; }
+      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size, quick: f.state === 'quick' })), auto: auto.checked, replace: one() }); localStorage.setItem('way', one() ? 'one' : 'both'); ticked.clear(); closeDialog(); show('home'); await poll(); } catch (err) { notice(err.message); event.target.disabled = false; }
     } }, 'Start')));
 }
 const go = { home: () => show('home'), add: () => show('add'), library: () => { show('library'); filmLook = null; }, settings: () => openSettings() };
@@ -2236,7 +2222,9 @@ $('pause').onclick = () => act(() => api('POST', 'reformat/pause', { on: !state.
 $('clear-done').onclick = clearDone;
 $('how-library').onclick = () => openDialog('How it works',
   h('p', {}, 'A browser cannot play the video on a DVD, and not its subtitles either, which are small pictures. Your server then has to convert the film every time somebody watches it there.'),
-  h('p', {}, 'JellyUpload does it once instead. It makes an MP4 file with the subtitles as text, and puts it in your library. What you see in the list goes by the type of the file.'),
+  h('p', {}, 'JellyUpload does it once instead. It makes an MP4 file with the subtitles as text, and puts it in your library. '),
+  h('ul', { className: 'marks' }, [['plays', 'A browser can play it as it is.'], ['quick', 'Only the sound or the kind of file is changed. The picture is copied, so it is fast.'], ['convert', 'The picture has to be made again. All DVDs need it.']].map(([id, text]) => h('li', {}, h('strong', { className: STATES[id][1] }, STATES[id][0]), ` ${text}`))),
+  h('p', { className: 'soft' }, 'Jellyfin tells what is inside each file. Browsers are different, so this goes by what Chrome, Edge and Safari can all do.'),
   h('p', {}, 'The original is never deleted by itself. You choose whether it stays next to the new file, or is moved out of the way.'),
   h('p', { className: 'soft' }, 'This is made for DVDs, and is still in beta. Keep the originals of Blu-ray and 4K films.'));
 

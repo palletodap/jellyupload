@@ -12,6 +12,7 @@ import { EXTRAS, sidecars } from './naming.js';
 import { kindOf } from './parse.js';
 import { language, languageList } from './tracks.js';
 import { pictures, readable, readSubtitles, toVtt, write } from './ocr.js';
+import { readLibrary } from './library.js';
 import { createTarget, fetchFile, sendFile } from './target.js';
 import { readJson, writeJson } from './settings.js';
 import { HttpError } from './queue.js';
@@ -136,6 +137,7 @@ export async function pickCrf(path, info, whole, signal, onProgress = () => {}) 
   return Math.min(MOST, Math.max(CRF, Math.round((CRF + Math.log(first) / Math.max(step, 0.05)) * 10) / 10));
 }
 
+const QUICK = 0.1; // how much of the time it takes when the picture is only copied, roughly
 const PLAYABLE = /\.(mp4|m4v|webm)$/i;
 
 export class Reformat {
@@ -180,9 +182,10 @@ export class Reformat {
   get working() { return Boolean(this.running.size || this.fetching || this.sending); }
   // What the page asks for every second, so only the little that a line in the list needs.
   state() {
-    const timed = this.jobs.filter((j) => j.took && j.size).slice(-10);
+    const timed = this.jobs.filter((j) => j.took && j.size && !j.kept).slice(-10);
     const rate = timed.reduce((sum, j) => sum + j.took / (j.atOnce ?? 1), 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
-    const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? j.size * rate : j.status === 'working' ? Math.max(j.left ?? 0, j.size * rate * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
+    const need = (j) => j.size * rate * (j.quick ? QUICK : 1);
+    const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? need(j) : j.status === 'working' ? Math.max(j.left ?? 0, need(j) * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
     return {
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       gain: this.gain?.times ?? null, local: this.local, paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
@@ -235,14 +238,47 @@ export class Reformat {
     return files.filter((f) => !f.name.startsWith('.') && kindOf(f.name) === 'video' && !isCopy(f.name))
       .map((f) => ({ ...f, path: posix.join(dir, f.name), copy: names.has(`${copyName(f.name)}.mp4`) || copies.has(posix.join(dir, f.name)), listed: active.has(posix.join(dir, f.name)) }));
   }
-  // Each title in a library, with how many of its videos play everywhere. An MP4 file is taken to do so, as looking inside all of
-  // them would take too long. Kept for a while, since a big library takes some seconds over the network.
+  // Each title in a library with its files, and whether they play in a browser as they are. Jellyfin knows what is inside them. When
+  // it cannot be asked, the folders are looked through instead, and the type of the file tells. Kept for a while.
   async overview(path, fresh) {
     const { path: root, library } = this.allowed(path);
     if (root !== library.path) throw new HttpError(400, 'Choose a library');
-    const known = this.seen.get(root);
-    if (known && !fresh && known.at > (this.queue.changedAt ?? 0) && Date.now() - known.at < 600000) return this.listed(known.titles);
-    const at = Date.now();
+    let known = this.seen.get(root);
+    if (!known || fresh || known.at <= (this.queue.changedAt ?? 0) || Date.now() - known.at > 600000) {
+      const at = Date.now();
+      const { jellyfinUrl, jellyfinKey } = this.settings.values;
+      let why = jellyfinUrl && jellyfinKey ? null : 'off';
+      let titles;
+      if (!why) try { titles = await this.askJellyfin(library); } catch (e) { why = e.message; console.log(`The library ${library.name} was read without Jellyfin: ${e.message}`); }
+      known = { at, why, titles: titles ?? await this.lookThrough(root) };
+      this.seen.set(root, known);
+    }
+    // What has been made here is known before Jellyfin has looked again.
+    const listed = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
+    const made = new Set([...this.jobs.filter((j) => j.status === 'sent').map((j) => j.path), ...this.originals.map((o) => o.path)]);
+    return { why: known.why, titles: known.titles.map((x) => ({ ...x, files: x.files.map((f) => ({ ...f, ...(made.has(f.path) && { state: 'plays', why: '' }), listed: listed.has(f.path) })) })) };
+  }
+  async askJellyfin(library) {
+    const items = await readLibrary(this.settings.values, library);
+    const titles = new Map();
+    // A copy that is an episode of its own in Jellyfin belongs to the one it was made from.
+    const copies = new Set(items.flatMap((i) => i.sources).filter((s) => isCopy(s.path)).map((s) => s.path.replace(/\.[^.]+$/, '')));
+    for (const { own, sources, title, season, episode, label } of items) {
+      const mine = sources.filter((s) => !isCopy(s.path) && kindOf(s.path) === 'video');
+      const main = mine.find((s) => s.path === own) ?? mine[0];
+      if (!main) continue;
+      const copied = sources.some((s) => s.state === 'plays') || copies.has(posix.join(posix.dirname(main.path), copyName(posix.basename(main.path))));
+      const guess = PLAYABLE.test(main.path) ? 'plays' : 'convert'; // one that Jellyfin has not looked inside yet
+      if (!titles.has(title.id)) titles.set(title.id, { ...title, files: [] });
+      titles.get(title.id).files.push({ path: main.path, size: main.size, label, season, episode, state: copied ? 'plays' : main.state ?? guess, why: copied ? '' : main.why ?? '', large: !copied && Boolean(main.large) });
+    }
+    // The paths are translated, so a few of them are tried.
+    const files = [...titles.values()].flatMap((x) => x.files);
+    const some = [0, 0.5, 1].map((n) => files[Math.round(n * (files.length - 1))]).filter(Boolean);
+    if (some.length && !(await this.withTarget((t) => Promise.all(some.map((f) => t.size(f.path).catch(() => null))))).some((s) => s !== null)) throw new Error('The files are not where Jellyfin says');
+    return [...titles.values()];
+  }
+  async lookThrough(root) {
     const titles = new Map();
     await this.withTarget(async (target) => {
       const todo = [{ path: root, title: null, depth: 0 }];
@@ -255,31 +291,25 @@ export class Reformat {
           try {
             const { dirs, files } = await target.look(next.path);
             for (const f of this.films(next.path, files)) {
-              const t = next.title ?? { name: f.name, path: f.path, file: true, count: 0, plays: 0, size: 0 };
-              titles.set(t.path, t);
-              t.count++;
-              t.size += f.size;
-              if (f.copy || PLAYABLE.test(f.name)) t.plays++;
+              const t = next.title ?? { id: f.path, name: f.name.replace(/\.[^.]+$/, ''), files: [] };
+              titles.set(t.id, t);
+              const [, season, episode] = /\bS(\d+)E(\d+)/i.exec(f.name) ?? [];
+              t.files.push({ path: f.path, size: f.size, label: f.name.replace(/\.[^.]+$/, ''), season: season ? Number(season) : null, episode: episode ? Number(episode) : null, state: f.copy || PLAYABLE.test(f.name) ? 'plays' : 'convert', why: '', large: false });
             }
-            if (next.depth < 4) for (const n of dirs) if (!n.startsWith('.') && !n.endsWith('.trickplay') && !Object.hasOwn(EXTRAS, n.toLowerCase())) { const path = posix.join(next.path, n); todo.push({ path, title: next.title ?? { name: n, path, count: 0, plays: 0, size: 0 }, depth: next.depth + 1 }); }
+            if (next.depth < 4) for (const n of dirs) if (!n.startsWith('.') && !n.endsWith('.trickplay') && !Object.hasOwn(EXTRAS, n.toLowerCase())) { const path = posix.join(next.path, n); todo.push({ path, title: next.title ?? { id: path, name: n.replace(/ \[\w+id-\w+\]$/, ''), files: [] }, depth: next.depth + 1 }); }
           } finally { busy--; }
         }
       };
       await Promise.all(Array.from({ length: 6 }, work));
     });
-    this.seen.set(root, { at, titles: [...titles.values()] });
-    return this.listed([...titles.values()]);
-  }
-  // Those that are in the list now.
-  listed(titles) {
-    const active = this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path);
-    return { titles: titles.map((t) => ({ ...t, listed: active.filter((p) => p === t.path || p.startsWith(`${t.path}/`)).length })) };
+    return [...titles.values()];
   }
   // Every film in the files and folders that were ticked.
   async expand(paths) {
     const start = (Array.isArray(paths) ? paths : []).slice(0, 5000).map((p) => this.allowed(p).path);
     const found = new Map();
     let have = 0;
+    let missing = 0;
     await this.withTarget(async (target) => {
       const looks = new Map();
       const look = (dir) => { if (!looks.has(dir)) looks.set(dir, target.look(dir)); return looks.get(dir); };
@@ -290,8 +320,9 @@ export class Reformat {
           const { path, depth } = next;
           if (depth === 0 && kindOf(path) === 'video') {
             const dir = posix.dirname(path);
-            const file = this.films(dir, (await look(dir)).files).find((f) => f.path === path);
-            if (file) take(file);
+            const there = await look(dir).catch((e) => { if (e.code === 'ENOENT' || e.code === 2) return null; throw e; });
+            const file = there && this.films(dir, there.files).find((f) => f.path === path);
+            if (file) take(file); else missing++;
             continue;
           }
           const { dirs, files } = await look(path);
@@ -303,18 +334,18 @@ export class Reformat {
       // Several at a time. One that finds more folders goes on with them itself.
       await Promise.all(Array.from({ length: 6 }, work));
     });
-    return { files: [...found.values()].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })), have };
+    return { files: [...found.values()].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })), have, missing };
   }
 
   add({ files, auto, replace }) {
     const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
-    const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0 }))
+    const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0, quick: Boolean(f?.quick) }))
       .filter(({ path }) => kindOf(path) === 'video' && !isCopy(path) && !active.has(path) && active.add(path));
     if (!fresh.length) throw new HttpError(400, 'Choose at least one film that is not in the list already');
     const paths = new Set(fresh.map((f) => f.path));
     this.jobs = this.jobs.filter((j) => !(j.status === 'failed' && paths.has(j.path)));
-    for (const { path, library, size } of fresh) {
-      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, auto: Boolean(auto), replace: Boolean(replace), status: 'waiting', phase: null, part: 0, notes: [] });
+    for (const { path, library, size, quick } of fresh) {
+      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, ...(quick && { quick }), auto: Boolean(auto), replace: Boolean(replace), status: 'waiting', phase: null, part: 0, notes: [] });
     }
     this.go();
   }
@@ -530,6 +561,7 @@ export class Reformat {
     const after = await probe(result, signal);
     if (!(Math.abs(after.seconds - info.seconds) <= 2) || after.audio.length !== info.audio.length) throw new Error(`The copy does not match the original: ${Math.round(after.seconds)} s and ${after.audio.length} audio tracks, not ${Math.round(info.seconds)} s and ${info.audio.length}`);
     job.after = this.brief(after);
+    job.kept = keep;
     if (keep) job.notes.push('The video could be played already, so it was copied without any change');
     // To see the difference afterwards. The copy is just as good without it.
     job.compare = [];
