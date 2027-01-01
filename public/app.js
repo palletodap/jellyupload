@@ -1636,6 +1636,59 @@ async function drawAll(name, rows) {
   }
   return new Promise((resolve, reject) => { canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The picture could not be made'))), 'image/png'); });
 }
+// Every subtitle with the text below it, close together on as few pictures as can still be read. Gives one picture at a time.
+const PAGE = { wide: 1560, high: 1560, columns: 4, edge: 16, top: 44, line: 19 };
+async function* drawPages(title, rows) {
+  const { wide, high, columns, edge, top, line } = PAGE;
+  const room = (wide - edge * (columns + 1)) / columns;
+  const font = (size, weight = '') => `${weight} ${size}px Inter, sans-serif`;
+  const pen = h('canvas').getContext('2d');
+  pen.font = font(15);
+  const wrap = (text) => text.split('\n').flatMap((row) => row.split(' ').reduce((out, word) => {
+    const longer = out.length ? `${out.at(-1)} ${word}` : word;
+    if (out.length && pen.measureText(longer).width > room) out.push(word); else out.splice(-1, 1, longer);
+    return out;
+  }, []));
+  let page = 0;
+  for (let at = 0; at < rows.length;) {
+    const canvas = h('canvas', { width: wide, height: high });
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, wide, high);
+    c.textBaseline = 'top';
+    const write = (text, x, y, color, style) => { c.font = style; c.fillStyle = color; c.fillText(text, x, y); };
+    const first = at;
+    let [column, y] = [0, top];
+    // Loaded some at a time, as the place they take tells how many there is room for.
+    let ready = [];
+    for (; at < rows.length; at++) {
+      if (!ready.length) { ready = rows.slice(at, at + 20).map(({ src }) => h('img', { src })); await Promise.all(ready.map((img) => img.decode().catch(() => {}))); }
+      const r = rows[at];
+      const img = ready[0];
+      const CUT = 14; // the white around it
+      const [w, tall] = [Math.max(1, img.naturalWidth - CUT * 2), Math.max(1, img.naturalHeight - CUT * 2)];
+      const scale = Math.min(0.42, room / w);
+      const text = r.text.trim() ? wrap(r.text) : ['(nothing)'];
+      const size = 15 + tall * scale + text.length * line + 12;
+      if (y + size > high - edge && y > top) { column++; y = top; }
+      if (column === columns) break;
+      const x = edge + column * (room + edge);
+      if (r.hard) { c.fillStyle = '#fff3c4'; c.fillRect(x - 4, y - 2, room + 8, size - 6); }
+      write(r.at, x, y, '#777', font(12));
+      if (img.naturalWidth) c.drawImage(img, CUT, CUT, w, tall, x, y + 15, w * scale, tall * scale);
+      text.forEach((t, n) => write(t, x, y + 17 + tall * scale + n * line, r.text === r.read ? '#0b46b5' : '#0a7a35', font(15)));
+      c.fillStyle = '#ddd'; c.fillRect(x, y + size - 6, room, 1);
+      y += size;
+      ready.shift();
+    }
+    write(`${title}, ${first + 1} to ${at} of ${rows.length}`, edge, 12, '#111', font(17, 600));
+    yield { blob: await new Promise((resolve, reject) => { canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('The picture could not be made'))), 'image/png'); }), page: ++page, done: at / rows.length };
+  }
+}
+function saveFile(blob, name) {
+  const url = URL.createObjectURL(blob);
+  h('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 // The picture from the disc above the text that was read: for each that may be wrong, or for all.
 async function correctText(job) {
   let tracks;
@@ -1662,14 +1715,29 @@ async function correctText(job) {
   }).filter(Boolean));
   const find = h('input', { type: 'search', placeholder: 'Find a word', 'aria-label': 'Find a word', oninput: () => showTrack() });
   let track = null;
+  const shown = () => track.lines.filter((l) => l.text.toLowerCase().includes(find.value.trim().toLowerCase()));
+  const pages = h('button', { type: 'button', title: 'Every subtitle with its picture, to have someone look them through', onclick: async () => {
+    pages.disabled = true;
+    const name = job.name.replace(/\.[^.]+$/, '');
+    try {
+      for await (const { blob, page, done } of drawPages(`${name}, ${track.label}`, shown())) {
+        if (!pages.isConnected) return; // closed meanwhile
+        saveFile(blob, `${name} ${track.label} ${page}.png`);
+        pages.textContent = `Saving, ${Math.floor(done * 100)}%`;
+      }
+    } catch (e) { notice(e.message); }
+    pages.textContent = 'Save all as pictures';
+    pages.disabled = false;
+  } }, 'Save all as pictures');
   const showTrack = () => {
     const word = find.value.trim().toLowerCase();
-    const mine = track.lines.filter((l) => l.text.toLowerCase().includes(word));
+    const mine = shown();
     list.replaceChildren(h('p', { className: 'soft' }, word ? `${mine.length} of ${track.lines.length} subtitles` : `${track.lines.length} subtitles`), h('ul', { className: 'hard' }, mine.map(row)));
   };
-  const views = [hard.length > 0 && { text: 'Hard to read', show: () => { track = null; find.hidden = true; showHard(); } }, ...whole.map((t) => ({ text: hard.length ? `All ${t.label}` : t.label, show: () => { track = t; find.hidden = false; showTrack(); } }))].filter(Boolean);
+  // While they are saved, another language cannot be chosen.
+  const views = [hard.length > 0 && { text: 'Hard to read', show: () => { track = null; find.hidden = pages.hidden = true; showHard(); } }, ...whole.map((t) => ({ text: hard.length ? `All ${t.label}` : t.label, show: () => { track = t; find.hidden = pages.hidden = false; showTrack(); } }))].filter(Boolean);
   const buttons = views.map((v, n) => h('button', { type: 'button', onclick: () => open(n) }, v.text));
-  const open = (n) => { buttons.forEach((b, k) => b.setAttribute('aria-pressed', String(k === n))); views[n].show(); };
+  const open = (n) => { if (pages.disabled) return; buttons.forEach((b, k) => b.setAttribute('aria-pressed', String(k === n))); views[n].show(); };
   const save = h('button', { type: 'button', className: 'primary', onclick: async () => {
     save.disabled = true;
     try {
@@ -1684,15 +1752,13 @@ async function correctText(job) {
     if (!some.length) { notice('Correct those that are wrong first. Then they will be in the picture'); return; }
     share.disabled = true;
     try {
-      const url = URL.createObjectURL(await drawAll(job.name, some));
-      h('a', { href: url, download: 'subtitles.png' }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      saveFile(await drawAll(job.name, some), 'subtitles.png');
     } catch (e) { notice(e.message); }
     share.disabled = false;
   } }, 'Save as picture');
   if (!views.length) { notice('There are no subtitles to look at'); return; }
   openDialog(hard.length ? 'Check subtitles' : 'Subtitles', h('p', { className: 'soft' }, `Compare the text with the picture from the disc, and correct it. Empty the field to leave a subtitle out.${job.status === 'sent' ? ' The files in your library are replaced.' : ''}`),
-    h('div', { className: 'pick-texts' }, views.length > 1 && h('div', { className: 'segments', role: 'group', 'aria-label': 'Which subtitles' }, buttons), find), list,
+    h('div', { className: 'pick-texts' }, views.length > 1 && h('div', { className: 'segments', role: 'group', 'aria-label': 'Which subtitles' }, buttons), find, pages), list,
     h('div', { className: 'buttons go' }, share, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), save));
   open(0);
 }

@@ -202,4 +202,4 @@ dialog:has(.versus){width:calc(100vw - 24px);max-height:calc(100vh - 24px)}.vers
 @media(max-height:500px){.versus.full .tools{flex-wrap:nowrap;overflow-x:auto}.versus.full .tools>*{flex:none}}
 #scan-copies{margin:-4px 0 18px}#scan-copies:empty{display:none}
 @media (max-width: 640px) { .card-foot.better { flex-direction: column; align-items: stretch; } }
-.pick-texts{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.pick-texts .segments{flex-wrap:wrap}.pick-texts input{flex:1 1 180px}.pick-texts input[hidden]{display:none}
+.pick-texts{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.pick-texts .segments{flex-wrap:wrap}.pick-texts input{flex:1 1 180px}.pick-texts [hidden]{display:none}
