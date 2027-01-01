@@ -6,6 +6,9 @@ The ready-made USB stick installs both Debian and JellyMaker and asks only three
 
 **Contents:** [What you need](#what-you-need) · [1. Make the USB stick](#1-make-the-usb-stick) · [2. Start the PC from the stick](#2-start-the-pc-from-the-stick) · [3. Answer three questions](#3-answer-three-questions) · [4. Set it up](#4-set-it-up) · [5. Rip your first DVD](#5-rip-your-first-dvd) · [Connect with SSH](#connect-with-ssh) · [Later](#later) · [The manual way](#the-manual-way) · [Problems](#problems)
 
+> [!CAUTION]
+> JellyMaker is vibe-coded: an AI has written it, and no independent developer has gone through the code. Use a spare PC, and keep a backup of what you cannot do without. [Read more](../README.md#install)
+
 ## What you need
 
 - **A spare 64-bit PC** for JellyMaker, called *the upload machine* below. **Everything on it will be erased**, so copy anything you want to keep first.
