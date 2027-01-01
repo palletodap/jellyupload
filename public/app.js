@@ -1316,7 +1316,7 @@ function openAuto() {
   const more = h('div', { hidden: !auto.upload }, needs, h('p', { className: 'soft' }, 'If just one is missing, the movie waits for you. Shows always wait for you.'));
   openDialog('Hands-free',
     h('ol', { className: 'story' },
-      step('disc', 'Insert a DVD', 'In any drive'), step('bolt', 'It rips', 'By itself', 'blue'), step('eject', 'It comes out', 'Insert the next one'), step('moon', 'In the evening', 'Check and send', 'dark')),
+      step('disc', 'Insert a DVD', 'In any drive'), step('bolt', 'It rips', 'By itself', 'accent'), step('eject', 'It comes out', 'Insert the next one'), step('moon', 'In the evening', 'Check and send', 'dark')),
     h('ul', { className: 'cases' },
       h('li', {}, h('span', { className: 'big red', icon: 'scratched' }), h('div', {}, h('strong', {}, 'Cannot read the disc?'), h('p', { className: 'soft' }, 'It tries again. Then the disc comes out, and you see it in a list. Clean it and insert it again.'))),
       h('li', {}, h('span', { className: 'big green', icon: 'check' }), h('div', {}, h('strong', {}, 'Already have it?'), h('p', { className: 'soft' }, 'The disc is skipped.')))),
@@ -1324,7 +1324,7 @@ function openAuto() {
       rule('sound', 'Audio', langs(rules.audioLangs)), rule('text', 'Subtitles', langs(rules.subLangs)),
       rule(rules.otherLangs === 'keep' ? 'check' : 'trash', 'Other languages', rules.otherLangs === 'keep' ? 'Kept' : 'Removed'),
       rule('play', 'Subtitles turned on', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }[rules.subsOn])),
-    h('section', { className: 'choices' }, h('label', { className: 'toggle' }, h('span', { className: 'big blue', icon: 'upload' }), h('span', { className: 'grow' }, h('strong', {}, 'Send movies by itself'), h('span', { className: 'soft block' }, 'Only when all of this fits')), upload), more),
+    h('section', { className: 'choices' }, h('label', { className: 'toggle' }, h('span', { className: 'big accent', icon: 'upload' }), h('span', { className: 'grow' }, h('strong', {}, 'Send movies by itself'), h('span', { className: 'soft block' }, 'Only when all of this fits')), upload), more),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, icon('close'), 'Cancel'),
       h('button', { type: 'button', className: 'primary', id: 'auto-go', onclick: () => act(async () => { await api('PUT', 'auto', { rip: true, upload: upload.checked, rules }); closeDialog(); }) }, icon('check'), auto.rip ? 'Yes, save' : 'Yes, start')));
 }

@@ -22,7 +22,7 @@ The bar on the left has four pages. On a phone it is at the bottom.
 
 | The ring | Means |
 | --- | --- |
-| Blue, with a light going round | It is working |
+| Purple, with a light going round | It is working |
 | Yellow, with **!** | It waits for something, such as your server, and goes on by itself. It says what |
 | Yellow, **Paused** | Press play to go on |
 | Green | Everything is done. A number is how many things there are for you to do |
