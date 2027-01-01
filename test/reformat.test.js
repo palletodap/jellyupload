@@ -21,6 +21,7 @@ test('subtitle text and what is converted', () => {
   assert.deepEqual(['IIle er væk .', 'l morgen', 'heIt aIene', '-Er du der?', 'Det | dag'].map(tidy), ['Ille er væk.', 'I morgen', 'helt alene', '- Er du der?', 'Det I dag']);
   assert.deepEqual(['Kan I høre mig?" Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?>', '«Hvad?»'].map(unquote), ['Kan I høre mig? Kom!', '"Hvad?" sagde du', 'Shiva og Ganesh?', '«Hvad?»']);
   assert.deepEqual(['...l"ve got', '-I"m Peter', "- 'm Peter", "...['ve", '..-in a', "l'll", "Get 'em, l'amour, we've", 'He said "no"'].map(tidy), ["...I've got", "- I'm Peter", "- I'm Peter", "...I've", '...in a', "I'll", "Get 'em, l'amour, we've", 'He said "no"']);
+  assert.deepEqual(['--phylum, which', '-...and these.', '-Well--'].map(tidy), ['--phylum, which', '- ...and these.', '- Well--']);
   assert.deepEqual(['...SO We came', '...SOS we', 'We came. We went', 'SO we'].map(tidy), ['...so we came', '...SOS we', 'We came. We went', 'SO we']);
   assert.deepEqual(['[lle er her', '[musik]'].map(unquote), ['Ille er her', '[musik]']);
   // One line with a dot above a letter, and two lines.

@@ -221,7 +221,7 @@ export function draw({ picture, look }, palette, way, wide = 1, lean = 0) {
 
 // What Tesseract often gets wrong in subtitles. Only what is safe in every language.
 export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/(?<=^(?:- ?)?)[!{}/](?= \p{L})/u, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'").replace(/…\.*/g, '...')
-  .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ')
+  .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?-(?=\p{L})/u, '--').replace(/^-(?!-) ?(?=\S)/, '- ')
   // An apostrophe between two letters, I've and I'm, and three dots at the start.
   .replace(/(?<=[\p{L}[])"(?=\p{L})/gu, "'").replace(/(?<![\p{L}\p{N}])[lI1[]?'(?=(?:ve|m)(?!\p{L}))/gu, "I'").replace(/(?<![\p{L}\p{N}])[l1[]'(?=(?:ll|d)(?!\p{L}))/gu, "I'").replace(/^(- )?\.\.-?(?=\p{L})/u, '$1...')
   // Some letters only differ in size: ...SO we, and so We came.
