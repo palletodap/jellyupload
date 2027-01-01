@@ -10,7 +10,7 @@ import { availableParallelism, cpus, totalmem } from 'node:os';
 import { join, posix } from 'node:path';
 import { EXTRAS, sidecars } from './naming.js';
 import { kindOf } from './parse.js';
-import { language, languageList } from './tracks.js';
+import { doubtful, language, languageList } from './tracks.js';
 import { pictures, readable, readSubtitles, toVtt, write } from './ocr.js';
 import { readLibrary } from './library.js';
 import { createTarget, fetchFile, sendFile } from './target.js';
@@ -65,7 +65,7 @@ export async function probe(path, signal) {
   const video = info.streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
   if (!video) throw new Error('There is no video in the file');
   const ratio = (text) => { const [a, b] = String(text ?? '').split(':').map(Number); return a > 0 && b > 0 ? a / b : 1; };
-  const tag = (s) => language(s.tags?.language);
+  const tag = (s) => language(s.tags?.language, s.tags?.title);
   // The picture and sound decide the length. Subtitles can go on after the end.
   const length = (s) => Number(s.duration) || (s.tags?.DURATION ?? '').split(':').reduce((sum, n) => sum * 60 + Number(n), 0) || 0;
   const seconds = Math.max(...info.streams.filter((s) => s === video || s.codec_type === 'audio').map(length)) || Number(info.format.duration) || 0;
@@ -200,12 +200,12 @@ export class Reformat {
     const rate = timed.reduce((sum, j) => sum + j.took / (j.atOnce ?? 1), 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
     const need = (j) => j.size * rate * (j.quick ? QUICK : 1);
     const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? need(j) : j.status === 'working' ? Math.max(j.left ?? 0, need(j) * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
-    const { whenReady, original } = this.settings.values;
+    const { whenReady, original, keepAudio, keepSubs, audioLangs, subLangs } = this.settings.values;
     return {
-      usual: { whenReady, original },
+      usual: { whenReady, original, keepAudio, keepSubs, audioLangs: languageList(audioLangs), subLangs: languageList(subLangs) },
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       gain: this.gain?.times ?? null, local: this.local, paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, before, after, subs, replace, seen, reread, first, reader, type, finished }) => ({ type, finished, replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, ...(status === 'working' && before && { from: before }), copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, before, after, subs, replace, seen, reread, first, reader, type, finished, careful, sound, text, held }) => ({ type, finished, careful, sound: sound ?? 'all', text: text ?? 'mine', held, replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, ...(status === 'working' && before && { from: before }), copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -354,14 +354,15 @@ export class Reformat {
   }
 
   add({ files, auto, replace }) {
+    const usual = this.settings.values;
     const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
-    const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0, quick: Boolean(f?.quick), auto: Boolean(f?.auto ?? auto), replace: Boolean(f?.replace ?? replace) }))
+    const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0, quick: Boolean(f?.quick), auto: Boolean(f?.auto ?? auto), replace: Boolean(f?.replace ?? replace), careful: Boolean(f?.careful), sound: f?.sound ?? usual.keepAudio, text: f?.text ?? usual.keepSubs }))
       .filter(({ path }) => kindOf(path) === 'video' && !isCopy(path) && !active.has(path) && active.add(path));
     if (!fresh.length) throw new HttpError(400, 'Choose at least one film that is not in the list already');
     const paths = new Set(fresh.map((f) => f.path));
     this.jobs = this.jobs.filter((j) => !(j.status === 'failed' && paths.has(j.path)));
-    for (const { path, library, size, quick, auto: send, replace: swap } of fresh) {
-      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, ...(quick && { quick }), auto: send, replace: swap, status: 'waiting', phase: null, part: 0, notes: [] });
+    for (const { path, library, size, quick, auto: send, replace: swap, careful, sound, text } of fresh) {
+      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, ...(quick && { quick }), auto: send, replace: swap, careful, sound: sound === 'mine' ? 'mine' : 'all', text: text === 'all' ? 'all' : 'mine', status: 'waiting', phase: null, part: 0, notes: [] });
     }
     this.go();
   }
@@ -480,7 +481,7 @@ export class Reformat {
       abort.signal.throwIfAborted();
       await fs.rename(join(work.folder, 'copy.mp4'), source);
       delete item.copying;
-      await queue.copyDone(item, { subs: work.subs, notes: work.notes, compare: work.compare, before: work.before, after: work.after, took: work.took });
+      await queue.copyDone(item, { subs: work.subs, missed: work.missed, notes: work.notes, compare: work.compare, before: work.before, after: work.after, took: work.took });
     } catch (e) {
       delete item.copying;
       await fs.rm(work.folder, { recursive: true, force: true }).catch(() => {});
@@ -563,6 +564,7 @@ export class Reformat {
     const info = await probe(source, signal);
     if (/\.(mp4|m4v)$/i.test(job.name) && plan(info).keep && info.audio.every((a) => PLAYS.includes(a.codec))) throw new Error('Browsers can play this file already');
     job.before = this.brief(info);
+    if (!job.here && job.sound === 'mine') info.audio = await this.mySound(job, info.audio);
     job.reader = READER;
     job.subs = await this.subtitles(job, info, source, signal);
 
@@ -587,8 +589,40 @@ export class Reformat {
         .catch((e) => { if (signal.aborted) throw e; console.log(`No comparison for ${job.name}: ${e.message}`); return []; });
     }
     if (source !== job.path) await fs.rm(source, { force: true });
-    Object.assign(job, { status: job.auto ? 'outbox' : 'ready', phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000), atOnce: this.atOnce });
+    this.settle(job);
+    Object.assign(job, { phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000), atOnce: this.atOnce });
     console.log(`Convert ${job.name}: ${(job.size / 1e9).toFixed(1)} GB became ${(job.after.size / 1e9).toFixed(1)} GB in ${Math.round(job.took / 60)} min`);
+  }
+  // Sent by itself, or waits for the user.
+  settle(job) {
+    job.held = Boolean(job.auto && job.careful && doubtful(job));
+    job.status = job.auto && !job.held ? 'outbox' : 'ready';
+  }
+  // The user's languages and the original one. Nothing is left out when it is not known which that is.
+  async mySound(job, audio) {
+    const mine = languageList(this.settings.values.audioLangs);
+    const others = audio.filter((a) => a.lang && !mine.includes(a.lang));
+    if (!mine.length || !others.length) return audio;
+    const original = await this.originalLang(job).catch(() => null);
+    if (!original) { job.notes.push('All audio was kept, as it is not known which language the film was made in'); return audio; }
+    const kept = audio.filter((a) => !others.includes(a) || a.lang === original);
+    return kept.length ? kept : audio;
+  }
+  // From TMDB, by the number in the name of the folder or file, or by the title and year.
+  async originalLang({ path, root, type }) {
+    const parts = posix.relative(root, path).split('/').reverse();
+    const ids = parts.map((p) => /\[(imdb|tmdb)(?:id)?[-=](\w+)\]/i.exec(p)).find(Boolean);
+    const named = (type === 'tv' ? [parts.at(-1)] : parts).map((p) => /^(.+?) \((\d{4})\)/.exec(p)).find(Boolean);
+    const key = ids?.[0] ?? named?.[0];
+    if (!key) return null;
+    this.madeIn ??= new Map();
+    if (!this.madeIn.has(key)) {
+      const { tmdb } = this.queue;
+      const found = !ids ? await tmdb.guess({ type, title: named[1], year: Number(named[2]) }).then((g) => (g.certain ? g.match : null))
+        : ids[1].toLowerCase() === 'imdb' ? (await tmdb.search(ids[2], type))[0] : await tmdb.details(type, ids[2]);
+      this.madeIn.set(key, found?.originalLang ? language(found.originalLang) : null);
+    }
+    return this.madeIn.get(key);
   }
   brief(i) { return { size: i.size, seconds: Math.round(i.seconds), video: i.video.codec, width: Math.round(i.video.width * i.video.wide), height: i.video.height, audio: i.audio.map(({ codec, channels, lang }) => ({ codec, channels, lang })), subs: i.subs.map(({ codec, lang }) => ({ codec, lang })) }; }
 
@@ -622,8 +656,9 @@ export class Reformat {
   // The subtitles in the user's languages, or all of them when none of those are there, as files of text.
   async subtitles(job, info, source, signal) {
     const mine = languageList(this.settings.values.subLangs);
-    // On a disc, the user has chosen already.
-    const wanted = !job.here && info.subs.some((s) => mine.includes(s.lang)) ? info.subs.filter((s) => mine.includes(s.lang)) : info.subs;
+    // On a disc, the user has chosen already. Those without a language may be the right ones.
+    const wanted = !job.here && job.text !== 'all' && info.subs.some((s) => mine.includes(s.lang)) ? info.subs.filter((s) => !s.lang || mine.includes(s.lang)) : info.subs;
+    job.missed = false;
     if (!wanted.length) return [];
     const models = await readable();
     const pictures = wanted.filter((s) => s.codec === 'dvd_subtitle' && models.includes(s.lang));
@@ -666,10 +701,11 @@ export class Reformat {
           const { srt, ass, list, count, unsure, top, way } = await readSubtitles(base(s), s.lang, join(job.folder, 'ocr'), { wide: info.video.wide, signal, onProgress: (p) => this.progress(job, from, (n + p) / pictures.length) });
           await keep(s, srt, { read: true, ass, list, count, unsure, top, way }, base(s));
         }
-      } catch (e) { if (signal.aborted) throw e; job.notes.push(`The subtitles could not be read: ${e.message}`); }
+      } catch (e) { if (signal.aborted) throw e; job.notes.push(`The subtitles could not be read: ${e.message}`); job.missed = true; }
       await Promise.all([fs.rm(join(job.folder, 'ocr'), { recursive: true, force: true }), ...pictures.flatMap((s) => ['idx', 'sub'].map((x) => fs.rm(`${base(s)}.${x}`, { force: true })))]);
     }
     const left = wanted.filter((s) => !TEXT.has(s.codec) && !pictures.includes(s));
+    if (left.some((s) => mine.includes(s.lang))) job.missed = true;
     if (left.length) job.notes.push(!models.length ? 'The subtitles are pictures, and the program that reads them is not installed. Update JellyUpload under Settings, System' : `Subtitles that could not be made into text: ${left.map((s) => s.lang ?? 'unknown language').join(', ')}`);
     return done;
   }
@@ -704,7 +740,7 @@ export class Reformat {
     const { signal } = abort;
     this.aborts.set(job.id, abort);
     const made = join(room.folder, `reformat-${job.id}`, 'again');
-    const work = new Proxy({ path, name: job.name, size, folder: made, notes: [] }, { set(o, key, value) { o[key] = value; if (['phase', 'part', 'left'].includes(key)) job[key] = value; return true; } });
+    const work = new Proxy({ path, name: job.name, size, text: job.text, folder: made, notes: [] }, { set(o, key, value) { o[key] = value; if (['phase', 'part', 'left'].includes(key)) job[key] = value; return true; } });
     job.reread = 'working';
     delete job.first;
     this.step(work, local ? 'reading' : 'turn');
@@ -775,7 +811,8 @@ export class Reformat {
     for (const n of await fs.readdir(work.folder)) if (/^(sub|hard)-/.test(n)) await fs.rename(join(work.folder, n), join(folder, n));
     if (job.folder !== folder) await fs.rm(job.folder, { recursive: true, force: true });
     job.folder = folder;
-    job.subs = work.subs;
+    Object.assign(job, { subs: work.subs, missed: work.missed });
+    if (job.held) this.settle(job);
     this.open = null;
     if (job.status === 'sent' && !job.compare?.length && !job.subs.some((s) => s.hard || s.pictures)) await fs.rm(folder, { recursive: true, force: true });
   }
@@ -859,7 +896,7 @@ export class Reformat {
       const after = this.files(job).slice(1);
       await this.replaceText(job, after, folder, after.filter((f) => touched.includes(f.from)));
     }
-    if (job.item) this.queue.save(); else this.save();
+    if (job.item) { this.queue.save(); await this.queue.release(job.item); } else if (job.held && !doubtful(job)) { this.settle(job); this.go(); } else this.save();
   }
   // Every file of a copy, and where it goes: the folder of the original, with a name of its own, or that of the original.
   files(job) {
@@ -868,20 +905,25 @@ export class Reformat {
   }
   // One, or all that are finished.
   approve(id) {
-    for (const job of id ? [this.find(id, ['ready'])] : this.jobs.filter((j) => j.status === 'ready' && !j.reread)) if (job.reread) throw new HttpError(409, 'Wait until the subtitles have been read again'); else Object.assign(job, { status: 'outbox', error: null, again: 0, sends: 0 });
+    for (const job of id ? [this.find(id, ['ready'])] : this.jobs.filter((j) => j.status === 'ready' && !j.reread)) if (job.reread) throw new HttpError(409, 'Wait until the subtitles have been read again'); else Object.assign(job, { status: 'outbox', held: false, error: null, again: 0, sends: 0 });
     this.go();
   }
   // What happens when a copy is ready can be changed until it is being sent, as the copy is made the same way in any case.
-  change({ ids, auto, replace, next }) {
+  change({ ids, auto, careful, replace, sound, text, next }) {
     const jobs = this.jobs.filter((j) => Array.isArray(ids) && ids.includes(j.id));
     if (!jobs.length) throw new HttpError(404, 'It is no longer in the list');
     if (jobs.some((j) => j.moved || !['waiting', 'fetched', 'working', 'ready', 'outbox'].includes(j.status))) throw new HttpError(409, 'It is too late to change this. It is being sent, or has been');
+    if ((sound || text) && !jobs.every((j) => ['waiting', 'fetched'].includes(j.status))) throw new HttpError(409, 'It is too late to change the languages. The film is being made');
     for (const j of jobs) {
       if (typeof replace === 'boolean') j.replace = replace;
-      if (typeof auto !== 'boolean') continue;
-      j.auto = auto;
-      if (!auto && j.status === 'outbox') Object.assign(j, { status: 'ready', error: null });
-      if (auto && j.status === 'ready' && !j.reread) Object.assign(j, { status: 'outbox', error: null, sends: 0, again: 0 });
+      if (['all', 'mine'].includes(sound)) j.sound = sound;
+      if (['all', 'mine'].includes(text)) j.text = text;
+      if (typeof careful === 'boolean') j.careful = careful;
+      if (typeof auto === 'boolean') j.auto = auto;
+      if (typeof (auto ?? careful) !== 'boolean' || j.reread || !['ready', 'outbox'].includes(j.status)) continue;
+      const before = j.status;
+      this.settle(j);
+      if (j.status !== before) Object.assign(j, { error: null, sends: 0, again: 0 });
     }
     if (next) { const first = jobs.filter((j) => ['waiting', 'fetched'].includes(j.status)); this.jobs = [...first, ...this.jobs.filter((j) => !first.includes(j))]; }
     this.go();

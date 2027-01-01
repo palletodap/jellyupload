@@ -353,6 +353,37 @@ test('the next film is fetched while others are converted, and only one file is 
   } finally { await reformat.close(); await queue.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('only the languages of the user come along', { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const movies = join(dir, 'movies');
+  mkdirSync(movies);
+  writeFileSync(join(dir, 's.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHej\n');
+  const sound = ['-f', 'lavfi', '-i', 'sine=d=4'];
+  const text = ['-i', join(dir, 's.srt')];
+  const film = join(movies, 'Heat (1995) [tmdbid-949].mkv');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=25:d=4', ...sound, ...sound, ...sound, ...text, ...text, ...text, ...[0, 1, 2, 3, 4, 5, 6].flatMap((n) => ['-map', String(n)]), '-c:v', 'mpeg2video', '-c:a', 'ac3',
+    '-metadata:s:a:0', 'language=ger', '-metadata:s:a:1', 'language=eng', '-metadata:s:a:2', 'language=fre', '-metadata:s:s:0', 'title=Danska', '-metadata:s:s:1', 'language=swe', '-metadata:s:s:2', 'language=eng', film]);
+  const dataDir = join(dir, 'data');
+  const settings = new Settings(join(dataDir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', audioLangs: 'da,en', subLangs: 'da', libraries: [{ type: 'movie', name: 'Movies', path: movies }] }));
+  const queue = new Queue({ dataDir, settings, pollMs: 1e6 });
+  queue.tmdb = { details: async () => ({ originalLang: 'de' }) };
+  const reformat = new Reformat({ dataDir, settings, queue });
+  const make = async (choice) => {
+    reformat.add({ files: [{ path: film, ...choice }] });
+    const job = reformat.jobs.at(-1);
+    for (let n = 0; job.status !== 'ready'; n++) { assert.ok(n < 900 && job.status !== 'failed', JSON.stringify(job)); await new Promise((r) => { setTimeout(r, 50); }); }
+    const made = [(await probe(reformat.video(job.id))).audio.map((a) => a.lang).join(), job.subs.map((s) => s.lang).join(), job.before.audio.length];
+    await reformat.drop(job.id);
+    return made;
+  };
+  assert.deepEqual(await make({}), ['de,en,fr', 'da', 3]);
+  assert.deepEqual(await make({ sound: 'mine', text: 'all' }), ['de,en', 'da,sv,en', 3]);
+  await reformat.close();
+  await queue.close();
+  rmSync(dir, { recursive: true });
+});
+
 test('two at a time only when it helps', () => {
   // Two that share the machine, and get `both` of their own speed when they do.
   const run = async (both) => {

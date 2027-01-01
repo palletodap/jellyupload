@@ -2,7 +2,41 @@
 import { execFile } from 'node:child_process';
 import { LANGS } from './parse.js';
 
-export const language = (code) => LANGS[String(code ?? '').toLowerCase()] ?? (code && code !== 'und' ? String(code).toLowerCase() : null);
+// What each language is called in the languages that discs and files are made for: Danish is also dansk, danska and tanska.
+const NAMES = (() => {
+  const codes = [...new Set([...Object.values(LANGS), 'et', 'lv', 'lt', 'uk', 'ro', 'bg', 'hr', 'sr', 'sk', 'sl', 'he', 'hi', 'th', 'vi', 'ca', 'fa', 'id', 'ms'])];
+  const names = new Map();
+  const add = (name, code) => { const key = name.toLowerCase(); names.set(key, (names.get(key) ?? code) === code ? code : null); };
+  for (const place of new Set(['da', 'sv', 'nb', 'fi', 'is', 'en', 'de', 'fr', 'es', 'it', 'nl', 'pt', 'pl', ...codes])) {
+    const own = new Intl.DisplayNames([place], { type: 'language', fallback: 'none' });
+    for (const code of codes) { const name = own.of(code); if (name && !/[\s()]/.test(name)) add(name, code); }
+  }
+  for (const [name, code] of Object.entries({ bokmål: 'no', nynorsk: 'no', castellano: 'es', flemish: 'nl', vlaams: 'nl', mandarin: 'zh', cantonese: 'zh' })) names.set(name, code);
+  return names;
+})();
+const SAME = { nb: 'no', nn: 'no', nob: 'no', nno: 'no' };
+// A code or a name: da, dan, da-DK, Danish, Dansk and Danska are the same.
+function known(text) {
+  const word = String(text ?? '').trim().toLowerCase();
+  if (!word || /^(und|mis|mul|zxx|unknown)\b/.test(word)) return null;
+  const short = word.split(/[-_]/)[0];
+  const found = SAME[short] ?? LANGS[word] ?? NAMES.get(word) ?? LANGS[short];
+  if (found) return found;
+  try { const { language: code } = new Intl.Locale(short); return SAME[code] ?? code; } catch { return word; }
+}
+// The only language that the name of a track tells, if it starts with it: "Dansk", "Danska (5.1)".
+function named(title) {
+  const words = String(title ?? '').toLowerCase().match(/\p{L}+/gu) ?? [];
+  const all = new Set(words.map((w) => NAMES.get(w)).filter(Boolean));
+  return all.size === 1 ? NAMES.get(words[0]) ?? null : null;
+}
+// Files without a language are said to be English, so the name of the track is believed before that.
+export function language(code, title = '') {
+  const found = known(code);
+  return !found || found === 'en' ? named(title) ?? found : found;
+}
+// Too much of the subtitles was hard to read, or some in the user's languages are missing. A few lines are not enough to stop a film.
+export const doubtful = ({ subs, missed } = {}) => Boolean(missed) || Boolean(subs?.some((s) => !s.checked && s.hard > Math.max(5, (s.count ?? 0) * 0.02)));
 export const languageList = (text) => [...new Set(String(text ?? '').toLowerCase().match(/\b[a-z]{2}\b/g) ?? [])];
 
 // tracks: [{ id, type: 'audio'|'subtitles', lang, channels, forced, commentary }]
@@ -41,7 +75,7 @@ const run = (command, args, signal) => new Promise((resolve, reject) => {
 export async function readTracks(file, signal) {
   const { tracks } = JSON.parse(await run('mkvmerge', ['-J', file], signal));
   return tracks.map(({ id, type, properties: p }) => ({
-    id, type, lang: language(p.language), channels: p.audio_channels ?? null, forced: Boolean(p.forced_track),
+    id, type, lang: language(p.language_ietf ?? p.language, p.track_name), channels: p.audio_channels ?? null, forced: Boolean(p.forced_track),
     commentary: Boolean(p.flag_commentary) || /comment|kommentar/i.test(p.track_name ?? ''),
   }));
 }

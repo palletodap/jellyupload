@@ -8,6 +8,7 @@ import { judge, translate } from '../src/library.js';
 import { Pace, Reformat } from '../src/reformat.js';
 import { Queue } from '../src/queue.js';
 import { Settings } from '../src/settings.js';
+import { doubtful, language } from '../src/tracks.js';
 import { Work } from '../src/work.js';
 
 test('the ring goes up all the way, also when a title is done', () => {
@@ -138,7 +139,7 @@ test('what happens next can be changed until it is sent', () => {
   settings.update(settings.merge({ storage: 'local', whenReady: 'nonsense', libraries: [{ type: 'movie', name: 'Movies', path: '/m' }] }));
   const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null } });
   reformat.pump = () => {};
-  assert.deepEqual(reformat.state().usual, { whenReady: 'many', original: 'one' });
+  assert.deepEqual(reformat.state().usual, { whenReady: 'many', original: 'one', keepAudio: 'all', keepSubs: 'mine', audioLangs: ['en'], subLangs: ['en'] });
   reformat.add({ files: [{ path: '/m/a.mkv' }, { path: '/m/b.mkv', auto: false, replace: true }, { path: '/m/c.mkv' }], auto: true });
   const look = () => reformat.jobs.map((j) => [j.name[0], j.status, j.auto, j.replace]);
   assert.deepEqual(look(), [['a', 'waiting', true, false], ['b', 'waiting', false, true], ['c', 'waiting', true, false]]);
@@ -154,6 +155,23 @@ test('what happens next can be changed until it is sent', () => {
   assert.deepEqual([b.status, reformat.files({ ...b, subs: [] })[0].to], ['outbox', '/m/b - Browser.mp4']);
   reformat.change({ ids: [b.id], auto: false });
   assert.equal(b.status, 'ready');
+  // Sent only if all is well. Once the subtitles have been checked, it is.
+  b.subs = [{ hard: 30, count: 1000 }];
+  reformat.change({ ids: [b.id], auto: true, careful: true });
+  assert.deepEqual([b.status, b.held], ['ready', true]);
+  b.subs[0].checked = true;
+  reformat.settle(b);
+  assert.deepEqual([b.status, b.held], ['outbox', false]);
+  Object.assign(b, { missed: true });
+  reformat.change({ ids: [b.id], careful: true });
+  assert.equal(b.status, 'ready');
+  reformat.change({ ids: [b.id], careful: false });
+  assert.equal(b.status, 'outbox');
+  // The languages can be changed until it is being made.
+  reformat.change({ ids: [c.id], sound: 'mine', text: 'all' });
+  assert.deepEqual([c.sound, c.text], ['mine', 'all']);
+  assert.throws(() => reformat.change({ ids: [a.id, c.id], sound: 'all' }), /languages/);
+  assert.equal(c.sound, 'mine');
   b.status = 'sending';
   assert.throws(() => reformat.change({ ids: [b.id], replace: true }), /too late/);
   Object.assign(b, { status: 'outbox', moved: true });
@@ -196,5 +214,87 @@ test('a disc waits while a film from the library is moved', async () => {
   while (queue.working) await queue.working;
   assert.deepEqual(moved, ['film', 'b']);
   await reformat.close(); await queue.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('a language is known by its codes, and by what others call it', () => {
+  const is = (code, ...texts) => assert.deepEqual(texts.filter((x) => language(x) !== code), [], code);
+  is('da', 'da', 'dan', 'da-DK', 'DANISH', 'Dansk', 'Danska', 'Tanska', 'Dänisch', 'danois');
+  is('en', 'en', 'eng', 'en-US', 'en_GB', 'English', 'Engelsk', 'Engelska', 'Englanti', 'Enska', 'Englisch', 'anglais');
+  is('sv', 'swe', 'Svensk', 'Svenska', 'Ruotsi', 'Sænska');
+  is('no', 'nor', 'nob', 'nno', 'nb-NO', 'Norsk', 'Norska', 'Norja', 'Bokmål');
+  is('fi', 'fin', 'Finsk', 'Finska', 'Suomi');
+  is('de', 'ger', 'deu', 'Tysk', 'Tyska', 'Saksa', 'Deutsch');
+  is(null, null, '', 'und', 'zxx', 'mul');
+  // The name of the track counts when the file does not know, or says English, as it does when it does not know.
+  assert.deepEqual([language('eng', 'Danska (5.1)'), language(null, 'Tanska'), language('und', 'Dansk')], ['da', 'da', 'da']);
+  assert.deepEqual([language('swe', 'Dansk'), language('eng', 'Commentary in Danish'), language('eng', 'Dansk/Norsk'), language('eng', 'Stereo')], ['sv', 'en', 'en', 'en']);
+});
+
+test('a few lines that were hard to read do not stop a film', () => {
+  const film = (hard, count, more) => doubtful({ subs: [{ hard, count, ...more }] });
+  assert.deepEqual([film(5, 100), film(6, 100), film(20, 1000), film(21, 1000), film(90, 1000, { checked: true })], [false, true, false, true, false]);
+  assert.deepEqual([doubtful(), doubtful({ subs: [] }), doubtful({ subs: [], missed: true })], [false, false, true]);
+});
+
+test('the original language is kept with those of the user', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-sound-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', audioLangs: 'da,en', libraries: [{ type: 'movie', name: 'Movies', path: '/m' }] }));
+  const asked = [];
+  const tmdb = { details: async (type, id) => { asked.push([type, id]); return { originalLang: 'ja' }; }, guess: async ({ title, year }) => { asked.push([title, year]); return { certain: title !== 'Odd', match: { originalLang: 'de' } }; } };
+  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null, tmdb } });
+  const all = ['ja', 'de', 'fr', 'da', null].map((lang, index) => ({ index, lang }));
+  const see = async (path, audio = all) => { const job = { path, root: '/m', type: 'movie', notes: [] }; return [(await reformat.mySound(job, audio)).map((a) => a.lang).join(), job.notes.length]; };
+  assert.deepEqual(await see('/m/Spirited Away (2001) [tmdbid-129]/Spirited Away (2001).mkv'), ['ja,da,', 0]);
+  assert.deepEqual(await see('/m/Das Boot (1981)/Das Boot (1981).mkv'), ['de,da,', 0]);
+  assert.deepEqual(await see('/m/Odd (2000).mkv'), ['ja,de,fr,da,', 1]); // not known, so nothing is lost
+  assert.deepEqual(await see('/m/No.mkv', all.slice(2, 3)), ['fr', 1]);
+  const before = asked.length;
+  assert.deepEqual(await see('/m/Mine (1999).mkv', all.slice(3)), ['da,', 0]);
+  assert.equal(asked.length, before);
+  await reformat.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('a title from a disc waits when its subtitles were hard to read', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-held-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', hardSubs: 'ask', ripFormat: 'mp4', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
+  const queue = new Queue({ dataDir: dir, settings, tmdbBase: 'http://127.0.0.1:1' });
+  queue.kick = () => {};
+  const rip = async (title) => {
+    const group = queue.addDisc({ title, season: null, disc: null, label: title, type: 'movie', titles: [{ index: 0, label: 1, seconds: 5400, bytes: 1000, tracks: [] }] });
+    await queue.setMatch(group.id, { type: 'movie', title, year: 1995 });
+    const [item] = await queue.startRip(group.id, { auto: true });
+    writeFileSync(join(dir, 'title.mkv'), 'x');
+    await queue.ripDone(item, join(dir, 'title.mkv'));
+    await queue.autoApprove();
+    assert.equal(item.status, 'queued');
+    return [item, group];
+  };
+  const bad = () => ({ subs: [{ hard: 50, count: 100 }] });
+  const [good] = await rip('Good');
+  await queue.copyDone(good, { subs: [{ hard: 2, count: 100 }] });
+  assert.equal(good.status, 'queued');
+  const [item, group] = await rip('Bad');
+  await queue.copyDone(item, bad());
+  await queue.autoApprove();
+  assert.deepEqual([item.status, item.held, group.auto, group.waits?.length], ['review', true, false, 1]);
+  await queue.release(item);
+  assert.equal(item.status, 'review');
+  item.copy.subs[0].checked = true;
+  await queue.release(item);
+  assert.deepEqual([item.status, item.held, group.waits], ['queued', false, null]);
+  // The user sends it anyway, or has said so before.
+  const [other, its] = await rip('Other');
+  await queue.copyDone(other, bad());
+  await queue.approve(its.id);
+  assert.deepEqual([other.status, its.waits], ['queued', null]);
+  const [last, own] = await rip('Last');
+  await queue.editGroup(own.id, { careful: false });
+  await queue.copyDone(last, bad());
+  assert.equal(last.status, 'queued');
+  await queue.close();
   rmSync(dir, { recursive: true });
 });

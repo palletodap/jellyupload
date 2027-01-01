@@ -1,5 +1,5 @@
 // The queue: receive files to staging -> find title -> approve -> send -> rename into place -> scan Jellyfin.
-import { discTracks, languageList, planTracks } from './tracks.js';
+import { doubtful, discTracks, languageList, planTracks } from './tracks.js';
 import * as fs from 'node:fs/promises';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -21,6 +21,7 @@ export class HttpError extends Error {
 }
 const RESERVE = 1024 ** 3; // always leave 1 GB free
 const FORMATS = ['original', 'mp4']; // as on the disc, or a copy that browsers can play
+const HARD = 'Subtitles were hard to read, or are missing';
 const CHECKS = [10, 30, 90, 180, 360, 600, 1200, 1800]; // seconds after Jellyfin was asked to scan
 const troubleOf = (e) => (e.cause?.code === 'ECONNREFUSED' || e.message === 'fetch failed' ? 'Jellyfin does not answer' : e.message);
 const DVD = 7e9; // what a typical disc takes, to tell how many there is room for
@@ -224,6 +225,13 @@ export class Queue {
     const format = this.formatOf(group);
     for (const i of this.itemsOf(group, 'review')) if (i.rip && !i.copy && !i.copying && !i.copyFailed) Object.assign(i, { format, name: format === 'original' ? 'title.mkv' : 'title.mp4' });
   }
+  // Waits for the user when the subtitles were hard to read.
+  careful(group) { return group.careful ?? this.settings.values.hardSubs === 'ask'; }
+  // The subtitles have been checked, and that was all it waited for.
+  async release(item) {
+    if (!item.held || item.status !== 'review' || doubtful(item.copy)) return;
+    await this.approve(item.group, [item.id]).catch((e) => { this.group(item.group).error = e.message; });
+  }
   needsCopy(i) { return Boolean(i.format) && i.format !== 'original' && !i.copy && !i.copyFailed && i.rip === 'done' && ['review', 'queued'].includes(i.status); }
   // Those that have been approved first.
   nextCopy(running = new Map()) {
@@ -233,6 +241,12 @@ export class Queue {
   async copyDone(item, copy) {
     const { size } = await fs.stat(this.stagePath(item));
     Object.assign(item, { copy, size, received: size, copyWait: null });
+    const group = this.groups.get(item.group);
+    if (group && this.careful(group) && doubtful(copy) && (this.canChange(item) || (item.status === 'review' && group.auto))) {
+      // The others that are on their way go on. Those that are still being ripped wait too.
+      Object.assign(item, { status: 'review', held: true, error: null, nextTry: 0 });
+      Object.assign(group, { auto: false, waits: [HARD] });
+    }
     this.save();
     this.kick();
   }
@@ -437,7 +451,13 @@ export class Queue {
   async editGroup(id, input) {
     const group = this.group(id);
     if ('library' in input) group.library = this.settings.libraries(group.type).find((l) => l.id === input.library)?.id ?? null;
-    if ('auto' in input) { group.auto = Boolean(input.auto); if (!group.auto) this.holdBack(group); }
+    if ('careful' in input) group.careful = Boolean(input.careful);
+    if ('auto' in input) {
+      group.auto = Boolean(input.auto);
+      if (!group.auto) this.holdBack(group);
+      else if (!this.careful(group) || !this.itemsOf(group, 'review').some((i) => i.held)) group.waits = null;
+      else group.auto = false;
+    }
     if (FORMATS.includes(input.format)) {
       group.format = input.format;
       const format = this.formatOf(group);
@@ -695,9 +715,10 @@ export class Queue {
     }
     const root = this.settings.libraries().find((l) => l.id === group.target).path;
     items.forEach((i, n) => Object.assign(i, {
-      status: 'queued', dest: paths[n], sent: 0, error: null,
+      status: 'queued', dest: paths[n], sent: 0, error: null, held: false,
       part: posix.join(root, '.jellyupload', `${i.id}.part`),
     }));
+    if (group.waits?.includes(HARD) && !this.itemsOf(group, 'review').some((i) => i.held)) group.waits = null;
     this.save();
     this.kick();
   }

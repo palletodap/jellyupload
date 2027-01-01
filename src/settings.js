@@ -20,7 +20,7 @@ const DEFAULTS = {
   audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto', ripFormat: 'original',
   keepDays: '0', trickplay: 'on', idleOff: '0',
   disk: '', diskName: '',
-  whenReady: 'many', original: 'one', // what happens with a film from the library when its copy is ready
+  whenReady: 'many', original: 'one', keepAudio: 'all', keepSubs: 'mine', hardSubs: 'send', // what happens with a film from the library when its copy is ready
   autoRip: 'off', autoUpload: 'off', autoRules: '',
 };
 const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
@@ -65,8 +65,11 @@ export class Settings {
     if (!next.dvdDrive.startsWith('/')) next.dvdDrive = 'auto';
     for (const key of ['trickplay', 'episodeTitles']) if (next[key] !== 'off') next[key] = 'on';
     if (next.ripFormat !== 'original') next.ripFormat = 'mp4';
-    if (!['always', 'ask'].includes(next.whenReady)) next.whenReady = 'many'; // by itself when several are chosen together
+    if (!['always', 'check', 'ask'].includes(next.whenReady)) next.whenReady = 'many'; // by itself when several are chosen together
     if (next.original !== 'both') next.original = 'one';
+    if (next.keepAudio !== 'mine') next.keepAudio = 'all';
+    if (next.keepSubs !== 'all') next.keepSubs = 'mine';
+    if (next.hardSubs !== 'ask') next.hardSubs = 'send'; // for discs
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';
     if (!isId(next.disk)) next.disk = next.diskName = '';
     for (const key of ['autoRip', 'autoUpload']) if (next[key] !== 'on') next[key] = 'off';

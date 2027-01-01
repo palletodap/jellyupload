@@ -990,7 +990,7 @@ function needsYou() {
   const dirty = state.discs.filter((d) => d.state !== 'skipped');
   if (dirty.length) add('dirty', dirty.length === 1 ? `Clean ${dirty[0].title || dirty[0].label || 'a disc'} and insert it again` : `Clean ${dirty.length} discs and insert them again`, 'The drive could not read everything. Only what is missing is ripped.', 'Look', () => openList('dirty'), { icon: 'scratched' });
   const ready = reformat.jobs.filter((j) => j.status === 'ready' && !j.reread);
-  if (ready.length) add('ready', ready.length === 1 ? plain(ready[0].name) : `${ready.length} films are ready`, ready.length === 1 ? 'Plays everywhere now. Watch it, and put it in your library.' : 'They play everywhere now. Put them in your library.', 'Look', () => openList('ready'), { icon: 'film', primary: true });
+  if (ready.length) add('ready', ready.length === 1 ? plain(ready[0].name) : `${ready.length} films are ready`, ready.length === 1 ? (ready[0].held ? 'Subtitles were hard to read, or are missing.' : 'Plays everywhere now. Watch it, and put it in your library.') : ready.some((j) => j.held) ? `${plural(ready.filter((j) => j.held).length, 'film waits', 'films wait')} because of the subtitles.` : 'They play everywhere now. Put them in your library.', 'Look', () => openList('ready'), { icon: 'film', primary: true });
   const failed = reformat.jobs.filter((j) => j.status === 'failed');
   if (failed.length) add('failed', failed.length === 1 ? plain(failed[0].name) : `${failed.length} films could not be made playable`, failed[0].error, 'Look', () => openList('failed'), { icon: 'warn', tone: 'bad' });
   const hard = finished().filter((x) => x.hard > 0 && loud('hard')(x));
@@ -1072,18 +1072,32 @@ function workLine({ key, name, steps, time = '', text = '', tone = 'soft', next 
 }
 // A question with its answers next to each other. None is chosen when they are different for several films.
 const either = (title, options, now, pick, hint = '') => h('div', { className: 'choice' }, h('span', { className: 'grow' }, title, hint && h('span', { className: 'soft small block' }, hint)),
-  h('div', { className: 'segments', role: 'group', 'aria-label': title }, options.map(([value, text]) => h('button', { type: 'button', 'aria-pressed': String(value === now), onclick: () => { if (value !== now) pick(value); } }, text))));
+  h('div', { className: 'segments', role: 'group', 'aria-label': title }, options.map(([value, text, tip]) => h('button', { type: 'button', ...(tip && { title: tip }), 'aria-pressed': String(value === now), onclick: () => { if (value !== now) pick(value); } }, text))));
 // What happens to films from the library when their copies are ready.
 const changeable = (job) => ['waiting', 'fetched', 'working', 'ready', 'outbox'].includes(job.status);
+const WHEN = [['send', 'Send it'], ['check', 'Send if all is well'], ['wait', 'Wait for me']];
+const WHENS = { send: { auto: true, careful: false }, check: { auto: true, careful: true }, wait: { auto: false } };
+const WHEN_HINTS = { send: 'It goes to your library by itself', check: 'It waits for you if many subtitles were hard to read, or some are missing', wait: 'You can watch it first' };
+const whenOf = (j) => (!j.auto ? 'wait' : j.careful ? 'check' : 'send');
+// Danish (dansk)
+const bothNames = (code) => { const own = native(code); return own.toLowerCase() === langName(code).toLowerCase() ? langName(code) : `${langName(code)} (${own})`; };
 function jobChoices(jobs, save, send = true) {
   const same = (key) => (jobs.every((j) => Boolean(j[key]) === Boolean(jobs[0][key])) ? Boolean(jobs[0][key]) : null);
-  const [auto, replace] = [same('auto'), same('replace')];
+  const replace = same('replace');
+  const answer = (of) => (jobs.every((j) => of(j) === of(jobs[0])) ? of(jobs[0]) : null);
+  const [ready, sound, text] = [answer(whenOf), answer((j) => j.sound), answer((j) => j.text)];
+  const { audioLangs, subLangs } = state.reformat.usual;
+  // What the choice means is shown when it is chosen, and when the mouse is held over it.
+  const mine = (codes, more = '') => (codes.length ? `${codes.map(bothNames).join(', ')}${more}` : 'You have not chosen any languages yet, so all are kept');
   const hint = (now, yes, no) => (now === null ? 'Different for some of them' : now ? yes : no);
-  return [send && either('When it is ready', [[true, 'Send it'], [false, 'Wait for me']], auto, (value) => save({ auto: value }), hint(auto, 'It goes to your library by itself', 'You can watch it first')),
-    either('The original', [[true, 'Replace it'], [false, 'Keep it too']], replace, (value) => save({ replace: value }), hint(replace, 'It is moved out of the way, and can be put back', 'The new file is put next to it'))].filter(Boolean);
+  return [send && either('When it is ready', WHEN, ready, (value) => save(WHENS[value]), ready === null ? 'Different for some of them' : WHEN_HINTS[ready]),
+    either('The original', [[true, 'Replace it'], [false, 'Keep it too']], replace, (value) => save({ replace: value }), hint(replace, 'It is moved out of the way, and can be put back', 'The new file is put next to it')),
+    ...(jobs.every((j) => !j.status || ['waiting', 'fetched'].includes(j.status)) ? [
+      either('Audio', [['all', 'All'], ['mine', 'My languages', mine(audioLangs, ', and the original language')]], sound, (value) => save({ sound: value }), sound === null ? 'Different for some of them' : sound === 'all' ? 'Every language in the file' : mine(audioLangs, ', and the original language')),
+      either('Subtitles', [['mine', 'My languages', mine(subLangs)], ['all', 'All']], text, (value) => save({ text: value }), text === null ? 'Different for some of them' : text === 'all' ? 'Every language that can be made into text' : mine(subLangs))] : [])].filter(Boolean);
 }
 const changeJobs = (jobs, after = () => {}) => (change) => act(async () => { await api('POST', 'reformat/change', { ids: jobs.map((j) => j.id), ...change }); after(); });
-const jobNext = (job) => `${job.auto || job.status === 'outbox' ? 'sent' : 'waits for you, then sent'}, ${job.replace ? 'in place of' : 'next to'} the original`;
+const jobNext = (job) => `${job.status === 'outbox' ? 'sent' : job.held ? 'waits for you, because of the subtitles, then sent' : job.auto ? (job.careful ? 'sent if all is well' : 'sent') : 'waits for you, then sent'}, ${job.replace ? 'in place of' : 'next to'} the original`;
 // What is in the file, and what becomes of it.
 function jobFacts({ from, size }) {
   if (!from) return null;
@@ -1094,7 +1108,9 @@ function jobFacts({ from, size }) {
 // What happens to the titles of a disc after the rip, as long as they have not been sent.
 function groupChoices(group, yours, formats) {
   const save = (change) => act(() => api('PATCH', `groups/${group.id}`, change));
-  return [either('When it is ready', [[true, 'Send it'], [false, 'Wait for me']], !yours, (auto) => save({ auto }), yours ? 'You check it, and send it yourself' : 'Each title is sent as soon as it can be'),
+  const careful = group.careful ?? state.auto.careful;
+  const now = yours ? 'wait' : careful && formats.length ? 'check' : 'send';
+  return [either('When it is ready', formats.some((i) => (i.format ?? 'original') !== 'original') ? WHEN : WHEN.filter(([id]) => id !== 'check'), now, (value) => save(WHENS[value]), { ...WHEN_HINTS, send: 'Each title is sent as soon as it can be', wait: 'You check it, and send it yourself' }[now]),
     formats.length > 0 && either('File type', [['original', 'As on the disc'], ['mp4', 'Plays everywhere']], (formats[0].format ?? 'original') === 'original' ? 'original' : 'mp4', (format) => save({ format }), 'For the titles that have not been made yet')].filter(Boolean);
 }
 // A disc, or files that were added together.
@@ -1125,7 +1141,7 @@ function groupWork(group) {
   return workLine({ key: `work-${group.id}`, name: groupName(group), steps, text, tone: wrong && !sending && !ripping && !copying ? 'warn' : 'soft', time: sum?.time ? [sum.time, sum.done.toLowerCase()].filter(Boolean).join(', ') : '',
     next: group.disc && open.length ? [makes && !all.every((i) => i.copy || i.copying || i.copyFailed) && 'made playable', yours ? 'waits for you' : 'sent by itself'].filter(Boolean).join(', then ') : '',
     open: review.length > 0 && (() => openSheet(group.id)), details: (moving.length > 0 || (group.disc && open.length > 0)) && (() => [group.disc && open.length > 0 && h('li', { className: 'flow' }, groupChoices(group, yours, formats)), ...moving.map(transferRow)].filter(Boolean)),
-    look: [moving, state.drawing, moving.length && state.speed, yours, formats.map((i) => i.format)] });
+    look: [moving, state.drawing, moving.length && state.speed, yours, group.careful, formats.map((i) => i.format)] });
 }
 const INNER = { turn: 0, fetching: 0, fetched: 0, reading: 0.02, subtitles: 0.05, checking: 0.12, converting: 0.15, comparing: 0.92 };
 function jobWork(job) {
@@ -1135,7 +1151,7 @@ function jobWork(job) {
   const steps = job.reread ? [!state.reformat.local && ['Fetch', job.phase === 'fetching' ? part : job.phase === 'turn' ? 0 : 1], ['Read the subtitles', ['fetching', 'turn', 'fetched'].includes(job.phase) ? 0 : part]].filter(Boolean)
     : [!state.reformat.local && ['Fetch', job.status === 'working' && job.phase === 'fetching' ? part : 1], ['Make playable', made], [job.auto || order > 2 ? 'Send' : 'Send, when you have seen it', job.status === 'sending' ? part : 0]].filter(Boolean);
   return workLine({ key: `job-${job.id}`, name: plain(job.name), steps, text: jobText(job), tone: job.error ? 'warn' : 'soft', next: !job.reread && changeable(job) ? jobNext(job) : '',
-    details: !job.reread && changeable(job) && (() => [h('li', { className: 'flow' }, jobChoices([job], changeJobs([job])), jobFacts(job))]), look: [job.auto, job.replace, job.from], cancel: () => act(() => api('DELETE', `reformat/${job.id}`)) });
+    details: !job.reread && changeable(job) && (() => [h('li', { className: 'flow' }, jobChoices([job], changeJobs([job])), jobFacts(job))]), look: [job.auto, job.careful, job.held, job.replace, job.sound, job.text, job.from], cancel: () => act(() => api('DELETE', `reformat/${job.id}`)) });
 }
 // One that waits for its turn. Press it to change what happens with it.
 function waitingRow(job, first) {
@@ -1159,7 +1175,7 @@ function working() {
     const mine = rest.filter((j) => !j.reread);
     const only = (statuses) => rest.some((j) => statuses.includes(j.status));
     const next = rest.find((j) => j.first) ?? rest.find((j) => j.status === 'fetched') ?? rest[0];
-    rows.push({ key: 'waiting', look: [rest.map((j) => [j.id, j.status, j.reread, j.first, j.auto, j.replace, openRows.has(`next-${j.id}`)]), open, gain], build: () => h('li', { className: 'work' },
+    rows.push({ key: 'waiting', look: [rest.map((j) => [j.id, j.status, j.reread, j.first, j.auto, j.careful, j.sound, j.text, j.replace, openRows.has(`next-${j.id}`)]), open, gain], build: () => h('li', { className: 'work' },
       h('button', { type: 'button', className: 'line fold', 'aria-expanded': String(open), onclick: () => toggleRow('waiting') }, h('span', { className: 'badge', icon: 'clock' }),
         h('span', { className: 'grow' }, h('span', { className: 'name' }, rest.length === 1 ? '1 more is waiting' : `${rest.length} more are waiting`), h('span', { className: 'soft block' }, `Next: ${plain(next.name)}`)), icon(open ? 'up' : 'down')),
       open && h('ul', { className: 'inside' }, mine.length > 1 && h('li', { className: 'flow' }, h('p', { className: 'name' }, `For all ${mine.length}`), jobChoices(mine, changeJobs(mine))),
@@ -1687,9 +1703,11 @@ async function showSettings() {
       row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })))),
   pane('flow', 'Workflow', 'What happens when you do not choose anything else. You can always change it for one disc or one film, also while it is being worked on.',
     h('h3', {}, 'Discs'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent. You press Rip and send or Only rip for each disc, or turn on hands-free under Discs and files.'),
-    group(row('File type', choice('ripFormat', FORMATS))),
+    group(row('File type', choice('ripFormat', FORMATS)), row('Subtitles are hard to read', choice('hardSubs', { send: 'Send it, and tell me', ask: 'Wait for me' }))),
     h('h3', {}, 'Films from your library'), h('p', { className: 'soft' }, 'For what you make playable under Library.'),
-    group(row('When it is ready', choice('whenReady', { many: 'Send it, if I chose several', always: 'Send it', ask: 'Wait for me' })), row('The original', choice('original', { one: 'Replace it', both: 'Keep it too' })))),
+    group(row('When it is ready', choice('whenReady', { many: 'Send it, if I chose several', always: 'Send it', check: 'Send it, if all is well', ask: 'Wait for me' })), row('The original', choice('original', { one: 'Replace it', both: 'Keep it too' })),
+      row('Audio', choice('keepAudio', { all: 'All', mine: 'My languages, and the original' })), row('Subtitles', choice('keepSubs', { mine: 'My languages', all: 'All' }))),
+    h('p', { className: 'soft' }, 'If all is well: it waits for you when many of its subtitles were hard to read, or some of yours are missing. ', `Your languages are ${[...new Set([v.audioLangs, v.subLangs].flatMap((l) => l.split(',').filter(Boolean)))].map(bothNames).join(', ') || 'not chosen yet'}. You choose them under DVD.`)),
   pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when everything has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
@@ -1732,7 +1750,7 @@ async function showSettings() {
     ['libraries', 'folder', 'Libraries', have.length ? have.map((l) => l.name || l.path).join(', ') : not('None yet')],
     ['titles', 'tag', 'Titles', v.saved.tmdbKey ? `${langName(LOCALES[v.language])}, from TMDB` : not('The TMDB key is missing')],
     ['dvd', 'disc', 'DVD', `Audio: ${langs(v.audioLangs)}. Subtitles: ${langs(v.subLangs)}`],
-    ['flow', 'bolt', 'Workflow', `Discs: ${v.ripFormat === 'original' ? 'as they are' : 'play everywhere'}. Library: ${{ many: 'several are sent by themselves', always: 'sent by itself', ask: 'waits for you' }[v.whenReady]}, ${v.original === 'one' ? 'and replaces the original' : 'next to the original'}`],
+    ['flow', 'bolt', 'Workflow', `Discs: ${v.ripFormat === 'original' ? 'as they are' : 'play everywhere'}. Library: ${{ many: 'several are sent by themselves', always: 'sent by itself', check: 'sent if all is well', ask: 'waits for you' }[v.whenReady]}, ${v.original === 'one' ? 'and replaces the original' : 'next to the original'}`],
     ['jellyfin', 'film', 'Jellyfin', v.jellyfinUrl && v.saved.jellyfinKey ? `Is asked to scan at ${v.jellyfinUrl}` : 'Not connected. Optional'],
     ['copies', 'server', 'Storage', state.space ? state.space.away ? not(`${state.space.name} is not connected`) : `${bytes(state.space.free)} free${state.space.name ? ` on ${state.space.name}` : ' on this machine'}` : 'Where files are kept until they have been sent'],
     ['system', 'system', 'System', 'Updates, restart, turning off, and how the machine is doing'],
@@ -2257,7 +2275,7 @@ async function confirmFilms(e) {
   const { rate } = state.reformat;
   // They start with what is usual, which can be changed for all of them, or for one at a time.
   const { usual } = state.reformat;
-  for (const f of files) Object.assign(f, { auto: usual.whenReady === 'always' || (usual.whenReady === 'many' && files.length > 1), replace: usual.original === 'one' && !f.large });
+  for (const f of files) Object.assign(f, { auto: ['always', 'check'].includes(usual.whenReady) || (usual.whenReady === 'many' && files.length > 1), careful: usual.whenReady === 'check', sound: usual.keepAudio, text: usual.keepSubs, replace: usual.original === 'one' && !f.large });
   const flow = h('div', { className: 'flow' });
   const list = h('ul', { className: 'chosen' });
   const opened = new Set();
@@ -2265,10 +2283,10 @@ async function confirmFilms(e) {
   const draw = () => {
     const held = [flow, list].find((el) => el.contains(document.activeElement));
     const nth = held && [...held.querySelectorAll('button')].indexOf(document.activeElement);
-    const even = files.every((f) => f.auto === files[0].auto && f.replace === files[0].replace);
+    const even = files.every((f) => whenOf(f) === whenOf(files[0]) && ['replace', 'sound', 'text'].every((key) => f[key] === files[0][key]));
     flow.replaceChildren(...jobChoices(files, (change) => { touched = true; files.forEach((f) => Object.assign(f, change)); draw(); }),
       ...(touched && even ? [h('p', {}, h('button', { type: 'button', className: 'link', onclick: async () => {
-        try { await api('PUT', 'settings', { whenReady: files[0].auto ? 'always' : 'ask', original: files[0].replace ? 'one' : 'both' }); touched = false; notice('Saved. You can change it under Settings, Workflow'); draw(); } catch (err) { notice(err.message); }
+        try { await api('PUT', 'settings', { whenReady: { send: 'always', check: 'check', wait: 'ask' }[whenOf(files[0])], original: files[0].replace ? 'one' : 'both', keepAudio: files[0].sound, keepSubs: files[0].text }); touched = false; notice('Saved. You can change it under Settings, Workflow'); draw(); } catch (err) { notice(err.message); }
       } }, 'Do it this way from now on'))] : []));
     list.replaceChildren(...files.slice(0, 300).map((f) => (files.length === 1 ? h('li', { className: 'soft' }, f.name) : h('li', {}, h('button', { type: 'button', 'aria-expanded': String(opened.has(f)), title: 'Choose for this one', onclick: () => { if (opened.has(f)) opened.delete(f); else opened.add(f); draw(); } }, h('span', { className: 'grow' }, f.name, !even && h('span', { className: 'soft small block' }, `Next: ${jobNext(f)}`)), icon(opened.has(f) ? 'up' : 'down')),
       opened.has(f) && h('div', { className: 'flow' }, jobChoices([f], (change) => { Object.assign(f, change); draw(); }))))), ...(files.length > 300 ? [h('li', { className: 'soft' }, `and ${files.length - 300} more`)] : []));
@@ -2281,7 +2299,7 @@ async function confirmFilms(e) {
     h('p', { className: 'soft hint' }, 'You can change your mind until each of them is being sent. An original that is moved still takes up space, until you delete it under Library.'),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
       event.target.disabled = true;
-      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size, quick: f.state === 'quick', auto: f.auto, replace: f.replace })) }); ticked.clear(); closeDialog(); show('home'); await poll(); } catch (err) { notice(err.message); event.target.disabled = false; }
+      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size, quick: f.state === 'quick', auto: f.auto, careful: f.careful, replace: f.replace, sound: f.sound, text: f.text })) }); ticked.clear(); closeDialog(); show('home'); await poll(); } catch (err) { notice(err.message); event.target.disabled = false; }
     } }, 'Start')));
 }
 const go = { home: () => show('home'), add: () => show('add'), library: () => { show('library'); filmLook = null; }, settings: () => openSettings() };

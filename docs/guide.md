@@ -88,10 +88,13 @@ Films that wait for you, or a library that is paused, do not hold the scan back.
 
 | You can change | Until |
 | --- | --- |
-| **When it is ready:** send it, or wait for you | It is being sent |
+| **When it is ready:** send it, send it if all is well, or wait for you | It is being sent |
 | **The original:** replace it, or keep it too | It is being sent |
+| **Audio** and **Subtitles** of a film from your library: all languages, or only yours | It is being made playable |
 | **File type** of a title from a disc | That title is being made playable, or sent |
 | **Do it next:** which of those waiting comes first | It is its turn |
+
+**Send if all is well** stops only those that need you. A film then waits on **Home** when more than 2 in 100 of its subtitles were hard to read, and more than 5 in all, or when some in your languages could not be made into text. Check the subtitles, and it is sent by itself. For discs, it is **Subtitles are hard to read** under **Settings, Workflow**, and works for titles that are made to play everywhere.
 
 If you say **Wait for me** while a title from a disc is being made playable, it goes on, and then waits under what needs you.
 
@@ -154,6 +157,8 @@ Nothing extra is ticked for you. Titles under 10 minutes are behind **Show short
 ## Audio and subtitles
 
 Under **Settings, DVD** you put your languages in order. The first one that is on the disc becomes the default, and you choose whether other languages are kept or removed. **Turn on subtitles** decides if they are shown from the start: when the audio is in another language, always, or never.
+
+**A language has many names,** and JellyUpload knows them. Danish is found as `da`, `dan`, `da-DK`, *Danish*, *Dansk*, the Swedish *Danska* and the Finnish *Tanska*, and the same goes for the other languages. If a track has no language, or says English, its name is used: a track called *Danska* is Danish. A track nobody can tell the language of is kept.
 
 Before each rip you can also untick what you do not want from that disc, such as a commentary. It is under **More choices**.
 
@@ -236,6 +241,8 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 1. Go to **Library**, and tick what you want. The list starts with what can be improved, and **All** shows the rest too. Press the arrow next to a show to see its seasons and episodes. You can tick the whole show, a season, or single episodes, and only those that need it are taken.
 2. Press **Make playable**. What is [usual for you](#the-way-from-start-to-finish) is chosen already. Change it for all of them, or for one at a time, and press **Start**.
 
+   **Audio** and **Subtitles** decide which languages come along. **My languages** are those under **Settings, DVD**: they are shown when you choose it, or hold the mouse over it. The language the film was made in is always kept as audio. It is looked up on TMDB, and if it is not found there, all audio is kept.
+
    ![The window where you choose what happens with each film](flow.png)
 
 3. The rest happens by itself, and you can follow it on **Home**. It often takes in between a quarter and all of the length of the film for each.
@@ -286,7 +293,7 @@ Good to know:
 
 ### Subtitles as text
 
-The subtitles on a DVD are small pictures. They are read on your own machine, and saved as text next to the film. You get the languages you have chosen under **Settings, DVD**, or all of them when none of those are on the disc.
+The subtitles on a DVD are small pictures. They are read on your own machine, and saved as text next to the film. You get the languages you have chosen under **Settings, DVD**, or all of them when none of those are on the disc. For films from your library you can also choose **All**.
 
 **Languages it can read:** Danish, Dutch, English, Finnish, French, German, Icelandic, Italian, Norwegian, Spanish and Swedish. Subtitles in other languages do not come along in the copy, and you are told. They are still in the original.
 
