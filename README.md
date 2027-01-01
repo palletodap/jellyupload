@@ -45,6 +45,8 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 - **Watch what you ripped** in the browser, next to what TMDB says about the episode.
 - **Get a warning** when the length does not match the episode you picked.
 
+<p align="center"><img src="docs/shows.svg" alt="A disc with a TV show has four titles, and nothing says which episodes they are. The menu of the disc is opened, and every button is marked with the title it plays. The right episode is picked for each title, and all four are ripped, named and turn up in the right place in Jellyfin" width="840"></p>
+
 <p align="center">
   <img src="docs/menu.png" alt="A disc menu where each button is marked with the title it plays" width="400">
   <img src="docs/player.jpg" alt="The player with timeline, images and buttons" width="400">
