@@ -174,7 +174,7 @@ export class Reformat {
     return {
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, reader }) => ({ replace, seen, reread, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, first, reader }) => ({ replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -277,7 +277,8 @@ export class Reformat {
       this.item = item;
       this.making = this.convertItem(item).catch((e) => { console.error(e); this.itemRetryAt = Date.now() + 30000; }).finally(() => { this.making = this.item = null; this.pump(); });
     }
-    const again = !this.making && !this.paused && now >= this.retryAt && this.jobs.find((j) => j.reread && ['ready', 'sent'].includes(j.status));
+    const reads = this.jobs.filter((j) => j.reread && ['ready', 'sent'].includes(j.status));
+    const again = !this.making && !this.paused && now >= this.retryAt && (reads.find((j) => j.first) ?? reads[0]);
     if (again) this.making = this.readAgain(again).catch((e) => { console.error(e); this.later(e.message); }).finally(() => { this.making = null; this.save(); this.pump(); });
     const next = !this.making && !this.paused && now >= this.retryAt && this.jobs.find((j) => j.status === 'waiting');
     if (next) this.making = this.work(next).catch((e) => { console.error(e); this.later(e.message); }).finally(() => { this.making = null; this.save(); this.pump(); });
@@ -475,6 +476,14 @@ export class Reformat {
 
   // The subtitles of one copy, or of all that were made before the program learned to read better. Only they are made again, not the video.
   reread(id) {
+    // One that waits already is moved to the front.
+    const waits = id && this.jobs.find((j) => j.id === id && j.reread === 'waiting');
+    if (waits) {
+      for (const j of this.jobs) delete j.first;
+      waits.first = true;
+      this.go();
+      return;
+    }
     const old = new Set(id ? [this.find(id, ['ready', 'sent'])].filter((j) => !j.item && !j.reread && j.subs.some((s) => s.read)).map((j) => j.id) : this.state().jobs.filter((j) => j.old).map((j) => j.id));
     if (!old.size) throw new HttpError(409, 'There is nothing to read again');
     for (const job of this.jobs) if (old.has(job.id)) Object.assign(job, { reread: 'waiting', error: null, misses: 0 });
@@ -497,6 +506,7 @@ export class Reformat {
     const made = join(room.folder, `reformat-${job.id}`, 'again');
     const work = new Proxy({ path, name: job.name, size, folder: made, notes: [] }, { set(o, key, value) { o[key] = value; if (['phase', 'part', 'left'].includes(key)) job[key] = value; return true; } });
     job.reread = 'working';
+    delete job.first;
     this.step(work, 'fetching');
     try {
       await fs.rm(made, { recursive: true, force: true });

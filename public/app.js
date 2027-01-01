@@ -1427,7 +1427,7 @@ function queueText(jobs, left) {
 }
 const jobBusy = (job) => ['working', 'sending'].includes(job.status) || job.reread === 'working';
 function jobText(job) {
-  if (job.reread === 'waiting') return 'Waiting for its subtitles to be read again';
+  if (job.reread === 'waiting') return `Waiting for its subtitles to be read again${job.first ? ', and is next' : ''}`;
   if (jobBusy(job)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
@@ -1441,6 +1441,7 @@ function queueView({ jobs, paused, trouble }) {
     const tone = job.status === 'failed' || (['ready', 'sent'].includes(job.status) && job.error) ? 'bad' : ['ready', 'sent'].includes(job.status) && !job.reread ? 'good' : 'soft';
     const name = job.name.replace(/\.[^.]+$/, '');
     return h('li', { id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, name), jobBusy(job) && h('progress', { max: 1, value: job.part, 'aria-label': name }), h('p', { className: `job-text ${tone}` }, jobText(job)), job.status === 'sent' && job.seen && h('p', { className: { yes: 'good', no: 'warn' }[job.seen] ?? 'soft' }, seenText[job.seen])),
+      job.reread === 'waiting' && !job.first && jobs.filter((j) => j.reread).length > 1 && button('Read it next', () => api('POST', 'reformat/reread', { id: job.id })),
       job.old && button('Read subtitles again', () => api('POST', 'reformat/reread', { id: job.id })),
       (job.hard > 0 || job.texts) && !job.reread && ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => correctText(job) }, job.hard > 0 ? 'Check subtitles' : 'Subtitles'),
       ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => jobDetails(job) }, job.status === 'ready' ? 'See the copy' : 'Details'),
@@ -1448,7 +1449,7 @@ function queueView({ jobs, paused, trouble }) {
       job.status !== 'ready' && h('button', { type: 'button', className: 'icon', icon: 'close', title: ['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove from the list', 'aria-label': `${['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove'} ${name}`, onclick: () => act(() => api('DELETE', `reformat/${job.id}`)) }));
   };
   const order = ['working', 'sending', 'ready', 'failed', 'outbox', 'waiting', 'sent'];
-  const rank = (j) => (j.reread === 'working' ? -1 : order.indexOf(j.status));
+  const rank = (j) => (j.reread === 'working' ? -2 : j.first ? -1 : order.indexOf(j.status));
   const sorted = [...jobs].sort((a, b) => rank(a) - rank(b));
   const old = jobs.filter((j) => j.old).length;
   return [h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, paused ? 'Copies, paused' : 'Copies'), h('p', { id: 'reformat-sum', className: 'soft' })),
@@ -1488,11 +1489,12 @@ function jobView(job) {
   const body = [table, notes.length > 0 && h('ul', { className: 'job-notes soft' }, notes.map((n) => h('li', {}, n))), job.error && h('p', { className: 'job-notes bad' }, job.error)].filter(Boolean);
   const compare = job.compare?.length > 0 && h('button', { type: 'button', onclick: () => compareCopy(job) }, 'Compare');
   const does = (work) => () => { closeDialog(); act(work); };
-  const again = !job.reread && job.subs.some((s) => s.read) && h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/reread', { id: job.id })) }, 'Read subtitles again');
+  const again = (!job.reread || (job.reread === 'waiting' && !job.first)) && job.subs.some((s) => s.read) && h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/reread', { id: job.id })) }, job.reread ? 'Read its subtitles next' : 'Read subtitles again');
+  if (job.reread) body.push(h('p', { className: 'job-notes soft' }, job.reread === 'working' ? 'Its subtitles are being read again.' : `${jobText(job)}.`));
   if (job.status === 'sent') {
     return [h('p', { className: 'good' }, job.replace ? 'The copy has taken the place of the original' : 'The copy is next to the original'), h('p', { className: 'soft names' }, job.sent.map(base).join(', ')), ...body,
-      (compare || again || !job.replace) && h('div', { className: 'buttons go' }, again, compare, !job.replace && h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original')),
-      h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Convert you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.')];
+      h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Convert you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.'),
+      (compare || again || !job.replace) && h('div', { className: 'buttons go' }, again, compare, !job.replace && h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original'))];
   }
   return [h('p', { className: 'good' }, `The copy is ready${job.took ? `, after ${span(job.took)}` : ''}`), h('p', { className: 'soft names' }, 'It is only on this machine until you put it in your library.'), ...body,
     h('div', { className: 'buttons go' }, h('button', { type: 'button', className: 'link danger', onclick: does(() => api('DELETE', `reformat/${job.id}`)) }, 'Delete the copy'),

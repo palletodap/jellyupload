@@ -265,6 +265,12 @@ test('a copy for browsers', { skip: missing }, async () => {
   writeFileSync(join(film, 'Heat (1995).da.srt'), 'old');
   swapped.reader = 1;
   again.reread(swapped.id);
+  // One that waits in a line is moved to the front.
+  const late = { id: 'late', status: 'sent', reread: 'waiting', subs: [], sent: [] };
+  again.jobs.push(late);
+  again.reread('late');
+  assert.equal(again.state().jobs.find((j) => j.id === 'late').first, true);
+  again.jobs.splice(again.jobs.indexOf(late), 1);
   for (let n = 0; swapped.reread; n++) { assert.ok(n < 600, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
   assert.equal(swapped.error, null);
   assert.match(readFileSync(join(film, 'Heat (1995).da.srt'), 'utf8'), /Er du sulten/);
