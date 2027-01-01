@@ -45,24 +45,38 @@ flowchart TD
   B -- Yes --> D
   D --> E{File type}
   E -- As on the disc --> G{When it is ready}
-  E -- Plays everywhere --> F[Make playable] --> G
-  G -- Send it --> H[Send]
-  G -- Wait for me --> I[You check it on Home] --> H
-  H --> J[In Jellyfin]
-  J -. Subtitles were hard to read .-> K[You correct them]
+  E -- Plays everywhere --> Q[/Queue: discs go before films from the library/] --> F[Make playable] --> G
+  G -- Send it --> R[/Queue: one file is sent at a time/] --> H[Send]
+  G -- Wait for me --> I[You check it on Home] --> R
+  H --> J[In your library]
 ```
 
 **A film from your library**
 
 ```mermaid
 flowchart TD
-  A[Choose films under Library] --> B[Fetch] --> C[Make playable] --> D{When it is ready}
-  D -- Send it --> F{The original}
-  D -- Wait for me --> E[You watch it on Home] --> F
+  A[Choose films under Library] --> Q[/Queue: in the order you chose, or Do it next/] --> B[Fetch, while another is made]
+  B --> C[Make playable: one or two at a time] --> D{When it is ready}
+  D -- Send it --> R[/Queue: one file is moved at a time/] --> S[Send] --> F{The original}
+  D -- Wait for me --> E[You watch it on Home] --> R
   F -- Replace it --> H[The original is moved away] --> I[The copy takes its place]
   F -- Keep it too --> G[The copy is put next to it]
   I -. Put back or delete .-> J[Originals under Library]
 ```
+
+**When Jellyfin is asked to scan**, if it is set up under **Settings, Jellyfin**
+
+```mermaid
+flowchart TD
+  A[A file has been sent] --> B{More on its way by itself?}
+  B -- No --> D[Jellyfin scans only the libraries with something new]
+  B -- Yes --> C[Wait for the rest, at most an hour] --> D
+  D --> E{Did it turn up?}
+  E -- Yes --> F[In Jellyfin is shown under Done]
+  E -- Not within half an hour --> G[You are told on Home]
+```
+
+Films that wait for you, or a library that is paused, do not hold the scan back. After an hour it only waits for files that are ready to be sent. **Ask now** under **Done** does it at once.
 
 | You can change | Until |
 | --- | --- |
