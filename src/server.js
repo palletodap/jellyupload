@@ -48,7 +48,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
   const reformat = new Reformat({ dataDir, settings, queue });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
-    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? reformat.item ? 'Wait until the title from the disc has been converted' : 'Wait until the film under Convert is done. If more are waiting, press Pause there first' : null) });
+    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? reformat.discs.size ? 'Wait until the title from the disc has been converted' : 'Wait until the films that are being worked on under Convert are done. If more are waiting, press Pause there first' : null) });
   const idle = new Idle({ settings, queue, drives, updater, reformat });
 
   async function withTarget(draft, work) {
@@ -189,7 +189,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         if (id === 'expand') return reformat.expand(body.paths);
         if (id === 'pause') return reformat.pause(body.on);
         if (id === 'clear') return reformat.clear(['sent', 'failed']);
-        if (id === 'stop') return reformat.clear(['waiting']);
+        if (id === 'stop') return reformat.clear(['waiting', 'fetched']);
         if (id === 'send') return reformat.approve(body.id);
         if (id === 'replace') return reformat.replace(body.id);
         if (id === 'restore') return reformat.restore(body.id);

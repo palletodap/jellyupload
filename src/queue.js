@@ -211,9 +211,9 @@ export class Queue {
       sum += i.rip ? i.size * (1 - i.ripped) : i.size - i.received;
       if (i.rip) extra.set(i.group, Math.max(i.size, extra.get(i.group) ?? 0));
     }
-    // They are converted one at a time, and each needs room for one more.
+    // Up to two are converted at a time, and each needs room for one more.
     const convert = [...this.items.values()].filter((i) => (i.disk ?? null) === disk && (this.needsCopy(i) || (i.rip && i.rip !== 'done' && i.format !== 'original'))).map((i) => i.size);
-    return [...extra.values()].reduce((a, b) => a + b, sum) + Math.max(0, ...convert);
+    return [...extra.values()].reduce((a, b) => a + b, sum) + convert.sort((a, b) => b - a).slice(0, 2).reduce((a, b) => a + b, 0);
   }
 
   // --- Copies for browsers instead of what is on the disc ---
@@ -226,8 +226,8 @@ export class Queue {
   }
   needsCopy(i) { return Boolean(i.format) && i.format !== 'original' && !i.copy && !i.copyFailed && i.rip === 'done' && ['review', 'queued'].includes(i.status); }
   // Those that have been approved first.
-  nextCopy() {
-    const all = [...this.items.values()].filter((i) => this.needsCopy(i) && !this.away(i));
+  nextCopy(running = new Map()) {
+    const all = [...this.items.values()].filter((i) => this.needsCopy(i) && !this.away(i) && !running.has(i.id));
     return all.find((i) => i.status === 'queued') ?? all[0] ?? null;
   }
   async copyDone(item, copy) {

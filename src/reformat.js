@@ -6,6 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { existsSync, rmSync, readdirSync } from 'node:fs';
+import { availableParallelism, totalmem } from 'node:os';
 import { join, posix } from 'node:path';
 import { EXTRAS, sidecars } from './naming.js';
 import { kindOf } from './parse.js';
@@ -16,6 +17,8 @@ import { readJson, writeJson } from './settings.js';
 import { HttpError } from './queue.js';
 
 const RESERVE = 2 * 1024 ** 3;
+// One film does not keep many cores busy all the time, so two get more done together. They need memory for it.
+const AT_ONCE = availableParallelism() >= 6 && totalmem() > 6e9 ? 2 : 1;
 const LABEL = 'Browser'; // Jellyfin shows it as a version of the movie
 const copyName = (name) => `${name.replace(/\.[^.]+$/, '')} - ${LABEL}`;
 const isCopy = (name) => new RegExp(` - ${LABEL}\\.[^.]+$`).test(name);
@@ -131,8 +134,10 @@ export async function pickCrf(path, info, whole, signal, onProgress = () => {}) 
 }
 
 export class Reformat {
-  constructor({ dataDir, settings, queue }) {
-    Object.assign(this, { settings, queue, file: join(dataDir, 'reformat.json'), aborts: new Map(), making: null, sending: null, trouble: null, retryAt: 0, closing: false });
+  constructor({ dataDir, settings, queue, atOnce = AT_ONCE }) {
+    // What is being made, and the files that are being moved.
+    Object.assign(this, { running: new Map(), discs: new Map(), fetching: null, sending: null, line: Promise.resolve(), atOnce });
+    Object.assign(this, { settings, queue, file: join(dataDir, 'reformat.json'), aborts: new Map(), trouble: null, retryAt: 0, closing: false });
     const saved = readJson(this.file, null);
     this.jobs = saved?.jobs ?? (saved?.id ? [saved] : []); // there used to be only one
     this.paused = saved?.paused ?? false;
@@ -145,15 +150,15 @@ export class Reformat {
     }
     this.sweep(this.queue.stage);
     // The queue shows what is on the disks, and must leave this alone.
-    this.queue.keeps = (name, disk) => (!name && this.item && (this.item.disk ?? '') === disk) || this.jobs.some((j) => (name ? name === `reformat-${j.id}` : j.disk === disk && ['working', 'ready', 'outbox', 'sending'].includes(j.status)));
+    this.queue.keeps = (name, disk) => (!name && [...this.discs.values()].some((i) => (i.disk ?? '') === disk)) || this.jobs.some((j) => (name ? name === `reformat-${j.id}` : j.disk === disk && ['fetched', 'working', 'ready', 'outbox', 'sending'].includes(j.status)));
     // Titles from discs that are converted before they are uploaded. They go before the list.
-    Object.assign(this, { item: null, itemRetryAt: 0 });
+    this.itemRetryAt = 0;
     this.queue.onCopy = () => { this.itemRetryAt = 0; this.pump(); };
-    this.queue.stopCopy = async (item) => { if (this.item === item) { this.aborts.get(item.id)?.abort(); await this.making; } };
+    this.queue.stopCopy = async (item) => { this.aborts.get(item.id)?.abort(); await this.running.get(item.id); };
     this.queue.onSeen = (id, seen) => { const job = this.jobs.find((j) => j.id === id); if (job) { job.seen = seen; this.save(); } };
     // Jellyfin is asked to scan when these are done.
     this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
-    this.queue.makingCopies = () => !this.paused && !this.trouble && this.jobs.some((j) => (j.auto && ['waiting', 'working'].includes(j.status)) || j.reread);
+    this.queue.makingCopies = () => !this.paused && !this.trouble && this.jobs.some((j) => (j.auto && ['waiting', 'fetched', 'working'].includes(j.status)) || j.reread);
     this.timer = setInterval(() => this.pump(), 5000);
     this.timer.unref();
     this.pump();
@@ -161,16 +166,16 @@ export class Reformat {
   back(job, status) { Object.assign(job, { status, phase: null, part: 0, left: null, speedNow: null }); }
   // Folders from jobs that are gone.
   sweep(folder) {
-    const keep = new Set(this.jobs.filter((j) => ['working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && (j.compare?.length || j.reread || j.subs?.some((s) => s.hard || s.pictures))).map((j) => `reformat-${j.id}`));
+    const keep = new Set(this.jobs.filter((j) => ['fetched', 'working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && (j.compare?.length || j.reread || j.subs?.some((s) => s.hard || s.pictures))).map((j) => `reformat-${j.id}`));
     try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !keep.has(n)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
   }
   save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals }); }
-  get working() { return Boolean(this.making || this.sending); }
+  get working() { return Boolean(this.running.size || this.fetching || this.sending); }
   // What the page asks for every second, so only the little that a line in the list needs.
   state() {
     const timed = this.jobs.filter((j) => j.took && j.size).slice(-10);
-    const rate = timed.reduce((sum, j) => sum + j.took, 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
-    const left = this.jobs.reduce((sum, j) => sum + (j.status === 'waiting' ? j.size * rate : j.status === 'working' ? Math.max(j.left ?? 0, j.size * rate - (Date.now() - j.started) / 1000) : 0), 0);
+    const rate = timed.reduce((sum, j) => sum + j.took / (j.atOnce ?? 1), 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
+    const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? j.size * rate : j.status === 'working' ? Math.max(j.left ?? 0, j.size * rate * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
     return {
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
@@ -268,23 +273,60 @@ export class Reformat {
   // Something has changed, so what could not be done before may be possible now.
   go() { this.retryAt = 0; this.save(); this.pump(); }
   pause(on) { this.paused = Boolean(on); this.go(); }
-  // One film is converted at a time, while the one before it is sent.
+  // Converting goes on while the next film is fetched and the one before it is sent. Only one file is moved at a time, since they
+  // would only slow each other down, and only one is fetched ahead, for the sake of the space.
   pump() {
     if (this.closing) return;
     const now = Date.now();
-    const item = !this.making && now >= this.itemRetryAt && this.queue.nextCopy();
-    if (item) {
-      this.item = item;
-      this.making = this.convertItem(item).catch((e) => { console.error(e); this.itemRetryAt = Date.now() + 30000; }).finally(() => { this.making = this.item = null; this.pump(); });
-    }
-    const reads = this.jobs.filter((j) => j.reread && ['ready', 'sent'].includes(j.status));
-    const again = !this.making && !this.paused && now >= this.retryAt && (reads.find((j) => j.first) ?? reads[0]);
-    if (again) this.making = this.readAgain(again).catch((e) => { console.error(e); this.later(e.message); }).finally(() => { this.making = null; this.save(); this.pump(); });
-    const next = !this.making && !this.paused && now >= this.retryAt && this.jobs.find((j) => j.status === 'waiting');
-    if (next) this.making = this.work(next).catch((e) => { console.error(e); this.later(e.message); }).finally(() => { this.making = null; this.save(); this.pump(); });
-    else if (!this.making && !this.jobs.some((j) => j.status === 'waiting' || j.reread)) this.trouble = null;
     const out = !this.sending && this.jobs.find((j) => j.status === 'outbox' && (j.again ?? 0) <= now);
-    if (out) this.sending = this.send(out).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
+    if (out) this.sending = this.turn(() => (out.status === 'outbox' && this.jobs.includes(out) ? this.send(out) : null)).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
+    while (this.running.size < this.atOnce && this.startOne(now));
+    const go = !this.paused && now >= this.retryAt;
+    const next = go && !this.local && !this.fetching && !this.jobs.some((j) => j.status === 'fetched') && this.jobs.find((j) => j.status === 'waiting');
+    if (next) {
+      this.fetching = this.turn(() => (next.status === 'waiting' && this.jobs.includes(next) && !this.paused ? this.fetch(next) : null)).catch((e) => { console.error(e); this.later(e.message); })
+        .finally(() => { this.fetching = null; this.save(); this.pump(); });
+    }
+    if (!this.working && !this.jobs.some((j) => ['waiting', 'fetched'].includes(j.status) || j.reread)) this.trouble = null;
+  }
+  get local() { return this.settings.values.storage === 'local'; }
+  // Titles from discs go first, and then subtitles to be read again, which is quick.
+  startOne(now) {
+    const item = now >= this.itemRetryAt && this.queue.nextCopy(this.running);
+    if (item) {
+      this.discs.set(item.id, item);
+      return this.start(item.id, () => this.convertItem(item).finally(() => this.discs.delete(item.id)), () => { this.itemRetryAt = Date.now() + 30000; });
+    }
+    if (this.paused) return false;
+    const free = this.jobs.filter((j) => !this.running.has(j.id));
+    const late = (e) => this.later(e.message);
+    if (now >= this.retryAt) {
+      const reads = free.filter((j) => j.reread === 'waiting' && ['ready', 'sent'].includes(j.status));
+      const again = reads.find((j) => j.first) ?? reads[0];
+      if (again) return this.start(again.id, () => this.readAgain(again), late);
+    }
+    const fetched = free.find((j) => j.status === 'fetched');
+    if (fetched) return this.start(fetched.id, () => this.work(fetched), late);
+    const next = this.local && now >= this.retryAt && free.find((j) => j.status === 'waiting');
+    return next ? this.start(next.id, async () => { await this.fetch(next); if (next.status === 'fetched') await this.work(next); }, late) : false;
+  }
+  start(id, work, failed) {
+    this.running.set(id, work().catch((e) => { console.error(e); failed(e); }).finally(() => { this.running.delete(id); this.save(); this.pump(); }));
+    return true;
+  }
+  // Waits until no other file is being moved.
+  async turn(work, signal) {
+    const before = this.line;
+    let done;
+    this.line = new Promise((resolve) => { done = resolve; });
+    try {
+      await (signal ? Promise.race([before, new Promise((_, reject) => { if (signal.aborted) reject(signal.reason); signal.addEventListener('abort', () => reject(signal.reason), { once: true }); })]) : before);
+      return this.closing ? null : await work();
+    } finally { before.then(done); }
+  }
+  // The space that those on their way will still take.
+  reserved(but) {
+    return this.jobs.filter((j) => j !== but && (['working', 'fetched'].includes(j.status) || j.reread === 'working')).reduce((sum, j) => sum + j.size * (j.phase === 'fetching' && !this.local ? 2 - j.part : 1), 0);
   }
   async convertItem(item) {
     const { queue } = this;
@@ -292,7 +334,8 @@ export class Reformat {
     const wait = (message) => { item.copyWait = message; this.itemRetryAt = Date.now() + 30000; queue.dirty = true; };
     let space;
     try { space = await fs.statfs(queue.folderOf(item)); } catch (e) { return wait(e.message); }
-    if (space.bavail * space.bsize - RESERVE < item.size) return wait('There is not enough space to convert it. It goes on when there is');
+    const others = [...this.discs.values()].filter((i) => i !== item).reduce((sum, i) => sum + i.size, 0);
+    if (space.bavail * space.bsize - RESERVE - others < item.size) return wait('There is not enough space to convert it. It goes on when there is');
     if ((item.copyTries = (item.copyTries ?? 0) + 1) > 3) return queue.copyFailed(item, 'It was interrupted several times');
     const abort = new AbortController();
     this.aborts.set(item.id, abort);
@@ -318,8 +361,9 @@ export class Reformat {
   }
   // The server or a disk is away, or there is no space. The films wait.
   later(message) { this.trouble = message; this.retryAt = Date.now() + 30000; }
-  async work(job) {
-    const local = this.settings.values.storage === 'local';
+  // Gets a film ready to be converted. When the library is on this machine, there is nothing to move.
+  async fetch(job) {
+    const { local } = this;
     let size;
     let copy;
     let room;
@@ -330,22 +374,44 @@ export class Reformat {
     } catch (e) { return this.later(e.message); }
     if (!this.jobs.includes(job) || this.closing) return null;
     if (size === null || copy !== null) return this.fail(job, new Error(size === null ? 'The file is no longer there' : 'There is already a copy next to it'));
-    if (room.free - RESERVE < size * (local ? 1 : 2)) {
+    const others = this.reserved(job);
+    if (room.free - RESERVE - others < size * (local ? 1 : 2)) {
+      if (others) { this.retryAt = Date.now() + 30000; return null; } // there is more when they are done
       return this.later(this.jobs.some((j) => j.status === 'ready') ? 'There is not enough space. Put the finished copies in your library, or delete them' : 'There is not enough space on this machine. Deleting local copies may help');
     }
     this.trouble = null;
     this.sweep(room.folder);
     const abort = new AbortController();
+    const { signal } = abort;
     this.aborts.set(job.id, abort);
-    Object.assign(job, { size, disk: room.disk, folder: join(room.folder, `reformat-${job.id}`), status: 'working', phase: 'fetching', part: 0, notes: [], error: null, started: Date.now() });
+    Object.assign(job, { size, disk: room.disk, folder: join(room.folder, `reformat-${job.id}`), status: 'working', phase: 'fetching', part: 0, notes: [], error: null, fetched: !local });
     this.save();
-    try { await this.make(job, abort.signal); } catch (e) {
-      const { phase } = job;
+    try {
+      await fs.mkdir(job.folder, { recursive: true });
+      const from = Date.now();
+      if (!local) await this.withTarget((t) => fetchFile(t, job.path, join(job.folder, 'original'), { size, signal, onProgress: (n) => this.progress(job, from, n / size) }));
+      signal.throwIfAborted();
+      this.back(job, 'fetched');
+    } catch (e) {
       await fs.rm(job.folder, { recursive: true, force: true }).catch(() => {});
-      if (abort.signal.aborted) this.back(job, 'waiting'); // stopping the program. One that was cancelled is out of the list
-      else if (phase === 'fetching' && (job.misses = (job.misses ?? 0) + 1) < 5) { this.back(job, 'waiting'); this.later(e.message); } else this.fail(job, e);
+      if (signal.aborted) this.back(job, 'waiting'); // stopping the program. One that was cancelled is out of the list
+      else if ((job.misses = (job.misses ?? 0) + 1) < 5) { this.back(job, 'waiting'); this.later(e.message); } else this.fail(job, e);
     } finally { this.aborts.delete(job.id); }
     return null;
+  }
+  async work(job) {
+    const abort = new AbortController();
+    this.aborts.set(job.id, abort);
+    Object.assign(job, { status: 'working', phase: 'reading', part: 0, started: Date.now() });
+    this.save();
+    try {
+      // It may have been fetched long ago, before a restart.
+      if (job.fetched && (await fs.stat(join(job.folder, 'original')).catch(() => null))?.size !== job.size) { this.back(job, 'waiting'); return; }
+      await this.make(job, abort.signal);
+    } catch (e) {
+      await fs.rm(job.folder, { recursive: true, force: true }).catch(() => {});
+      if (abort.signal.aborted) this.back(job, 'waiting'); else this.fail(job, e);
+    } finally { this.aborts.delete(job.id); }
   }
   fail(job, e) {
     this.back(job, 'failed');
@@ -362,12 +428,7 @@ export class Reformat {
 
   async make(job, signal) {
     await fs.mkdir(job.folder, { recursive: true });
-    let source = job.path;
-    if (!job.here && this.settings.values.storage !== 'local') {
-      source = join(job.folder, 'original');
-      const from = Date.now();
-      await this.withTarget((t) => fetchFile(t, job.path, source, { size: job.size, signal, onProgress: (n) => this.progress(job, from, n / job.size) }));
-    }
+    const source = job.fetched ? join(job.folder, 'original') : job.path;
     this.step(job, 'reading');
     const info = await probe(source, signal);
     if (/\.(mp4|m4v)$/i.test(job.name) && plan(info).keep && info.audio.every((a) => PLAYS.includes(a.codec))) throw new Error('Browsers can play this file already');
@@ -395,7 +456,7 @@ export class Reformat {
         .catch((e) => { if (signal.aborted) throw e; console.log(`No comparison for ${job.name}: ${e.message}`); return []; });
     }
     if (source !== job.path) await fs.rm(source, { force: true });
-    Object.assign(job, { status: job.auto ? 'outbox' : 'ready', phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000) });
+    Object.assign(job, { status: job.auto ? 'outbox' : 'ready', phase: null, part: 1, left: null, took: Math.round((Date.now() - job.started) / 1000), atOnce: this.atOnce });
     console.log(`Convert ${job.name}: ${(job.size / 1e9).toFixed(1)} GB became ${(job.after.size / 1e9).toFixed(1)} GB in ${Math.round(job.took / 60)} min`);
   }
   brief(i) { return { size: i.size, seconds: Math.round(i.seconds), video: i.video.codec, width: Math.round(i.video.width * i.video.wide), height: i.video.height, audio: i.audio.map(({ codec, channels, lang }) => ({ codec, channels, lang })), subs: i.subs.map(({ codec, lang }) => ({ codec, lang })) }; }
@@ -491,14 +552,14 @@ export class Reformat {
   }
   async readAgain(job) {
     const path = this.originals.find((o) => o.id === job.id)?.kept ?? job.path;
-    const local = this.settings.values.storage === 'local';
+    const { local } = this;
     const stop = (message) => { Object.assign(job, { reread: null, phase: null, left: null, error: `The subtitles could not be read again: ${message}` }); };
     let size;
     let room;
     try { [size, room] = [await this.withTarget((t) => t.size(path)), await this.queue.room()]; } catch (e) { return this.later(e.message); }
     if (!this.jobs.includes(job) || this.closing) return null;
     if (size !== job.size) return stop(size === null ? 'the original is gone' : 'the original is not the same file any more');
-    if (!local && room.free - RESERVE < size) return this.later('There is not enough space on this machine. Deleting local copies may help');
+    if (!local && room.free - RESERVE - this.reserved(job) < size) return this.later('There is not enough space on this machine. Deleting local copies may help');
     this.trouble = null;
     const abort = new AbortController();
     const { signal } = abort;
@@ -507,13 +568,19 @@ export class Reformat {
     const work = new Proxy({ path, name: job.name, size, folder: made, notes: [] }, { set(o, key, value) { o[key] = value; if (['phase', 'part', 'left'].includes(key)) job[key] = value; return true; } });
     job.reread = 'working';
     delete job.first;
-    this.step(work, 'fetching');
+    this.step(work, local ? 'reading' : 'turn');
     try {
       await fs.rm(made, { recursive: true, force: true });
       await fs.mkdir(made, { recursive: true });
       const source = local ? path : join(made, 'original');
-      const from = Date.now();
-      if (!local) await this.withTarget((t) => fetchFile(t, path, source, { size, signal, onProgress: (n) => this.progress(work, from, n / size) }));
+      if (!local) {
+        await this.turn(() => {
+          this.step(work, 'fetching');
+          const from = Date.now();
+          return this.withTarget((t) => fetchFile(t, path, source, { size, signal, onProgress: (n) => this.progress(work, from, n / size) }));
+        }, signal);
+      }
+      signal.throwIfAborted();
       this.step(work, 'reading');
       work.subs = await this.subtitles(work, await probe(source, signal), source, signal);
       if (!local) await fs.rm(source, { force: true });
@@ -592,9 +659,9 @@ export class Reformat {
   }
   async stopReading(jobs) {
     const mine = jobs.filter((j) => j.reread);
-    const busy = mine.some((j) => j.reread === 'working');
+    const busy = mine.filter((j) => j.reread === 'working').map((j) => this.running.get(j.id));
     for (const j of mine) { j.reread = null; this.aborts.get(j.id)?.abort(); }
-    if (busy) await this.making;
+    await Promise.all(busy);
   }
 
   clip(id, n) { return join(this.find(id, ['ready', 'outbox', 'sending', 'sent']).folder, `compare-${Math.trunc(n) || 0}.mp4`); }
@@ -803,7 +870,7 @@ export class Reformat {
     if (job.status === 'sending') { this.aborts.get(id)?.abort(); await this.sending; return; }
     await this.stopReading([job]);
     this.jobs = this.jobs.filter((j) => j !== job);
-    if (job.status === 'working') { this.aborts.get(id)?.abort(); await this.making; }
+    if (job.status === 'working') { const busy = job.phase === 'fetching' && !this.running.has(id) ? this.fetching : this.running.get(id); this.aborts.get(id)?.abort(); await busy; }
     if (job.folder) await fs.rm(job.folder, { recursive: true, force: true });
     this.go();
   }
@@ -818,7 +885,7 @@ export class Reformat {
     this.closing = true;
     clearInterval(this.timer);
     for (const a of this.aborts.values()) a.abort();
-    await Promise.all([this.making, this.sending]);
+    await Promise.all([...this.running.values(), this.fetching, this.sending]);
     this.save();
   }
 }

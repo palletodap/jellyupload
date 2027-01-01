@@ -140,7 +140,7 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 
 1. Find films and episodes in your library, and tick them. You can tick whole folders, such as a season, and go on ticking in other folders. The way to the open folder is shown at the top. Press a name there to go back to it. Press **Make copies**.
 2. Choose what happens to the original, and whether each copy is put in the library by itself when it is ready. Press **Start**.
-3. The copies are made one after the other, often in between a quarter and all of the length of the film. You can close the page, add more to the list, and rip discs meanwhile, but everything goes a little slower.
+3. The copies are made by themselves, often in between a quarter and all of the length of the film for each. While one is converted, the next is fetched from the server and the one before it is sent, so the machine does not wait for the network. Only one file is moved at a time. Two are converted at once when the machine has at least 6 processor threads and 8 GB of memory. Each is then slower, but more get done in all. You can close the page, add more to the list, and rip discs meanwhile, but everything goes a little slower.
 
 <img src="reformat.png" width="700" alt="The list of copies: one is being made, one is ready, and others are waiting">
 
@@ -170,9 +170,9 @@ Good to know:
   <img src="subtitles.png" width="600" alt="The subtitles, each with the picture from the disc and a field with the text">
 - **Text at the top.** Jellyfin shows `.srt` files at the bottom only. When a disc also has text at the top, you get the same subtitles once more, called **Placed**, which are shown where they were on the disc. Use the ordinary ones on a TV or an app that cannot play the film with *Placed* directly.
 - **Files with text.** The subtitles are saved next to the film as `.srt` files, and `.ass` for *Placed*, which you can also correct later in any text editor.
-- **Space.** The machine needs room for the film twice while it works, and for the copies that wait for you.
-- **Pause.** The one that is being made is finished first. The rest wait until you press **Go on**.
-- **When something goes wrong.** One that fails does not stop the others. If the server is away or the disk is full, the list waits and goes on by itself. After a restart it starts over with the one it was making, and keeps the rest.
+- **Space.** The machine needs room for a film twice while it works, for the next one it has fetched, and for the copies that wait for you. When space is short, it does less at a time.
+- **Pause.** What is being worked on is finished first. The rest wait until you press **Go on**.
+- **When something goes wrong.** One that fails does not stop the others. If the server is away or the disk is full, the list waits and goes on by itself. After a restart it starts over with what it was making, and keeps the rest.
 - **Films that have a copy already** cannot be chosen, and are left out when you tick a folder.
 
 ### From a disc, before the upload

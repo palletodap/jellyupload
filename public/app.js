@@ -1386,7 +1386,7 @@ async function showSettings() {
 // --- Convert (beta) ---
 const CODECS = { mpeg2video: 'MPEG-2', mpeg1video: 'MPEG-1', h264: 'H.264', hevc: 'H.265', vc1: 'VC-1', av1: 'AV1', ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', dts: 'DTS', aac: 'AAC', mp3: 'MP3', mp2: 'MP2', truehd: 'TrueHD', flac: 'FLAC' };
 const codec = (name) => CODECS[name] ?? name;
-const PHASES = { fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', comparing: 'Making clips to compare', sending: 'Sending the copy' };
+const PHASES = { turn: 'Waiting for another file to be moved', fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', comparing: 'Making clips to compare', sending: 'Sending the copy' };
 let jobLook = '';
 let filmLook = null;
 const span = (seconds) => (seconds < 60 ? 'less than a minute' : seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`);
@@ -1421,7 +1421,7 @@ function renderReformat() {
 }
 function queueText(jobs, left) {
   const count = (...statuses) => jobs.filter((j) => statuses.includes(j.status)).length;
-  const rest = count('waiting', 'working');
+  const rest = count('waiting', 'fetched', 'working');
   const again = jobs.filter((j) => j.reread).length;
   return [again && `${again} to read again`, rest && `${rest} to go${left ? `, ${about(left)}` : ''}`, count('ready') && `${count('ready')} ready`, count('sent') && `${count('sent')} done`, count('failed') && `${count('failed')} failed`].filter(Boolean).join(' · ') || 'Sending';
 }
@@ -1431,7 +1431,7 @@ function jobText(job) {
   if (jobBusy(job)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
-  return { waiting: () => `Waiting · ${bytes(job.size)}`, outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
+  return { waiting: () => `Waiting · ${bytes(job.size)}`, fetched: () => 'Fetched, and next to be converted', outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
     ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => job.error || [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
 }
 function queueView({ jobs, paused, trouble }) {
@@ -1448,17 +1448,17 @@ function queueView({ jobs, paused, trouble }) {
       job.status === 'failed' && button('Try again', () => api('POST', 'reformat/retry', { id: job.id })),
       job.status !== 'ready' && h('button', { type: 'button', className: 'icon', icon: 'close', title: ['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove from the list', 'aria-label': `${['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove'} ${name}`, onclick: () => act(() => api('DELETE', `reformat/${job.id}`)) }));
   };
-  const order = ['working', 'sending', 'ready', 'failed', 'outbox', 'waiting', 'sent'];
+  const order = ['working', 'sending', 'ready', 'failed', 'outbox', 'fetched', 'waiting', 'sent'];
   const rank = (j) => (j.reread === 'working' ? -2 : j.first ? -1 : order.indexOf(j.status));
   const sorted = [...jobs].sort((a, b) => rank(a) - rank(b));
   const old = jobs.filter((j) => j.old).length;
   return [h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, paused ? 'Copies, paused' : 'Copies'), h('p', { id: 'reformat-sum', className: 'soft' })),
-    (paused || has('waiting') || jobs.some((j) => j.reread)) && button(paused ? 'Go on' : 'Pause', () => api('POST', 'reformat/pause', { on: !paused }))),
-  paused && jobs.some((j) => j.status === 'working' || j.reread === 'working') && h('p', { className: 'job-notes soft' }, 'The one that is being worked on is finished first.'), trouble && h('p', { className: 'job-notes bad' }, `Waiting: ${trouble}`),
+    (paused || has('waiting', 'fetched') || jobs.some((j) => j.reread)) && button(paused ? 'Go on' : 'Pause', () => api('POST', 'reformat/pause', { on: !paused }))),
+  paused && jobs.some((j) => j.status === 'working' || j.reread === 'working') && h('p', { className: 'job-notes soft' }, 'What is being worked on is finished first.'), trouble && h('p', { className: 'job-notes bad' }, `Waiting: ${trouble}`),
   h('ul', { className: 'jobs' }, sorted.map(row)),
   old > 0 && h('div', { className: 'card-foot better' }, h('p', { className: 'soft grow' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of these was' : `${old} of these were`} made. Only the subtitles are made again, and what you have corrected is kept. Try one first if you like.`), button(old === 1 ? 'Read it again' : 'Read all again', () => api('POST', 'reformat/reread', {}))),
-  has('waiting', 'sent', 'failed', 'ready') && h('div', { className: 'card-foot' },
-    has('waiting') ? button('Remove those waiting', () => api('POST', 'reformat/stop', {}), 'link danger') : h('span'),
+  has('waiting', 'fetched', 'sent', 'failed', 'ready') && h('div', { className: 'card-foot' },
+    has('waiting', 'fetched') ? button('Remove those waiting', () => api('POST', 'reformat/stop', {}), 'link danger') : h('span'),
     has('sent', 'failed') && h('button', { type: 'button', onclick: () => clearCopies(jobs) }, 'Clear finished'),
     has('ready') && button(jobs.filter((j) => j.status === 'ready').length === 1 ? 'Put it in the library' : 'Put all in the library', () => api('POST', 'reformat/send', {}), 'primary'))].filter(Boolean);
 }

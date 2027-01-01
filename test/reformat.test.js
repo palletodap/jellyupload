@@ -12,7 +12,7 @@ import { pickCrf, plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { align } from '../src/compare.js';
 import { agree, apart, english, parseIdx, readable, readAll, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
-import { fetchFile } from '../src/target.js';
+import { createTarget, fetchFile } from '../src/target.js';
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } };
 const missing = !(has('ffmpeg', ['-version']) && has('mkvmerge', ['--version']) && (await readable()).includes('da')) && 'ffmpeg, mkvmerge or tesseract with Danish is not installed';
@@ -288,6 +288,69 @@ test('a copy for browsers', { skip: missing }, async () => {
   await again.close();
   await queue.close();
   rmSync(dir, { recursive: true });
+});
+
+test('the next film is fetched while others are converted, and only one file is moved at a time', { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const movies = join(dir, 'movies');
+  mkdirSync(movies);
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x576:r=25:d=6', '-c:v', 'mpeg2video', '-aspect', '16:9', '-b:v', '2M', join(dir, 'v.mkv')]);
+  const names = ['A', 'B', 'C', 'D'].map((n) => `${n} (2000).mkv`);
+  for (const n of names) copyFileSync(join(dir, 'v.mkv'), join(movies, n));
+  const dataDir = join(dir, 'data');
+  const settings = new Settings(join(dataDir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'sftp', host: '127.0.0.1', port: 1, username: 'x', libraries: [{ type: 'movie', name: 'Movies', path: movies }] }));
+  const queue = new Queue({ dataDir, settings, pollMs: 1e6 });
+  const reformat = new Reformat({ dataDir, settings, queue, atOnce: 2 });
+  // A server that is a folder here, and slow enough to see what happens at the same time.
+  let moving = 0;
+  const seen = { moving: 0, making: 0, ahead: false };
+  const slow = (o, name) => {
+    const real = o[name].bind(o);
+    o[name] = async (...args) => {
+      const file = await real(...args);
+      const close = file.close.bind(file);
+      seen.moving = Math.max(seen.moving, ++moving);
+      file.close = async () => { moving--; return close(); };
+      await new Promise((r) => { setTimeout(r, 300); });
+      return file;
+    };
+  };
+  reformat.withTarget = async (work) => { const t = createTarget({ ...settings.values, storage: 'local' }); slow(t, 'openToRead'); slow(t, 'open'); try { return await work(t); } finally { t.close(); } };
+  const until = async (test) => {
+    for (let n = 0; !test(); n++) {
+      assert.ok(n < 2400, JSON.stringify(reformat.state()));
+      const making = reformat.jobs.filter((j) => j.status === 'working' && j.phase !== 'fetching').length;
+      seen.making = Math.max(seen.making, making);
+      seen.ahead ||= making > 0 && reformat.jobs.some((j) => j.phase === 'fetching');
+      assert.ok(reformat.jobs.filter((j) => j.status === 'fetched').length <= 1);
+      await new Promise((r) => { setTimeout(r, 15); });
+    }
+  };
+  try {
+    const { files } = await reformat.expand([movies]);
+    reformat.add({ files, auto: true });
+    await until(() => reformat.jobs.filter((j) => j.status === 'sent').length === 4);
+    assert.deepEqual(seen, { moving: 1, making: 2, ahead: true });
+    assert.equal(readdirSync(movies).filter((n) => n.endsWith('- Browser.mp4')).length, 4);
+
+    // Paused with one that was fetched: it is still there after a restart. One that is being fetched can be cancelled.
+    await reformat.clear(['sent']);
+    for (const n of readdirSync(movies)) if (n.includes('Browser')) rmSync(join(movies, n));
+    reformat.atOnce = 0;
+    reformat.add({ files, auto: true });
+    await until(() => reformat.jobs[0].phase === 'fetching');
+    await reformat.drop(reformat.jobs[0].id);
+    await until(() => reformat.jobs[0].status === 'fetched' && !reformat.working);
+    reformat.pause(true);
+    await reformat.close();
+    const again = new Reformat({ dataDir, settings, queue, atOnce: 1 });
+    assert.deepEqual(again.jobs.map((j) => j.status), ['fetched', 'waiting', 'waiting']);
+    assert.ok(existsSync(join(again.jobs[0].folder, 'original')));
+    await again.clear(['waiting', 'fetched']);
+    assert.deepEqual([again.jobs, readdirSync(join(dataDir, 'stage'))], [[], []]);
+    await again.close();
+  } finally { await reformat.close(); await queue.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a title from a disc is converted before it is uploaded', { skip: missing }, async () => {
