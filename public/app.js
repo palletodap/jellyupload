@@ -2179,7 +2179,7 @@ let pickTurn = 0;
 const STATES = { plays: ['Plays directly', 'good'], quick: ['Quick fix', 'link-tone'], convert: ['Needs converting', 'warn'] };
 const QUICK = 0.1; // how much of the time it takes when the picture is only copied, roughly
 const timeFor = (files) => files.reduce((sum, f) => sum + f.size * state.reformat.rate * (f.state === 'quick' ? QUICK : 1), 0);
-const look = { root: null, all: false, word: '', open: new Set() };
+const look = { root: null, all: false, word: '', title: null, season: undefined };
 async function pickTitles(again, fresh = false) {
   const box = $('reformat-pick');
   const turn = ++pickTurn;
@@ -2233,48 +2233,55 @@ function drawTitles(box, roots, { titles: found, why }) {
     const n = count((f) => f.state === worst);
     return h('span', { className: `mark ${tone}` }, worst === 'convert' ? `${n} of ${files.length} ${n === 1 ? 'needs' : 'need'} converting` : `${plural(n, 'quick fix', 'quick fixes')} of ${files.length}`);
   };
-  // Only the box chooses. A show or a season opens when the rest of its line is pressed.
-  const fold = (id, open) => { if (open) look.open.delete(id); else look.open.add(id); draw(); };
-  const row = (id, files, name, text, { className = '', picture = null, open = null } = {}) => h('li', { className: `${className}${files.some((f) => f.state !== 'plays') ? '' : ' playable'}` },
+  // A show opens its seasons, and a season its episodes. The path at the top leads back.
+  const enter = (title = null, season = undefined) => { Object.assign(look, { title, season }); draw(); if (ul.getBoundingClientRect().top < 0 || title) crumbs.scrollIntoView({ block: 'nearest' }); (crumbs.hidden ? search : crumbs.querySelector('button')).focus({ preventScroll: true }); };
+  // Only the box chooses. The rest of the line opens it, when there is something in it.
+  const row = (id, files, name, text, { picture = null, open = null } = {}) => h('li', { className: files.some((f) => f.state !== 'plays') ? '' : 'playable' },
     h('label', { className: files.some(free) ? '' : 'off' }, tick(`tick-${id}`, files, name)),
-    h('div', { className: `about${files.some(free) ? '' : ' off'}${open === null ? '' : ' opens'}`, ...(open !== null && { onclick: () => fold(id, open) }) }, picture, h('span', { className: 'grow' }, h('span', { className: 'name' }, name), text && h('span', { className: 'soft block' }, text)), mark(files)),
-    open !== null && h('button', { type: 'button', className: 'icon', id: `open-${id}`, icon: open ? 'up' : 'down', title: open ? 'Close' : 'Open', 'aria-label': `${open ? 'Close' : 'Open'} ${name}`, 'aria-expanded': String(open), onclick: () => fold(id, open) }));
+    h('div', { className: `about${files.some(free) ? '' : ' off'}${open ? ' opens' : ''}`, ...(open && { onclick: open }) }, picture, h('span', { className: 'grow' }, h('span', { className: 'name' }, name), text && h('span', { className: 'soft block' }, text)), mark(files)),
+    open && h('button', { type: 'button', className: 'icon', id: `open-${id}`, icon: 'forward', title: 'Open', 'aria-label': `Open ${name}`, onclick: open }));
   const size = (files) => bytes(files.reduce((sum, f) => sum + f.size, 0));
-  const rows = (x) => {
-    const name = `${x.name}${x.year && !x.name.includes(`(${x.year})`) ? ` (${x.year})` : ''}`;
+  const nameOf = (x) => `${x.name}${x.year && !x.name.includes(`(${x.year})`) ? ` (${x.year})` : ''}`;
+  const seasonName = (n) => (n === null ? 'Other' : n === 0 ? 'Specials' : `Season ${n}`);
+  const seasonsOf = (x) => [...new Set(x.files.map((f) => f.season))];
+  const isShow = (x) => x.files.some((f) => f.season !== null);
+  const titleRow = (x) => {
     const picture = why === null && (x.poster ? h('img', { className: 'poster', src: `/api/reformat/poster?id=${x.id}`, alt: '', loading: 'lazy', onerror: (e) => { x.poster = false; e.target.replaceWith(h('span', { className: 'poster', icon: 'film' })); } }) : h('span', { className: 'poster', icon: 'film' }));
-    const many = x.files.length > 1 || x.files[0].season !== null;
-    if (!many) return [row(x.id, x.files, name, [size(x.files), x.files[0].why].filter(Boolean).join(' · '), { picture })];
-    const open = look.open.has(x.id);
-    const show = x.files.some((f) => f.season !== null);
-    const out = [row(x.id, x.files, name, [show ? plural(x.files.length, 'episode') : videos(x.files.length), size(x.files)].join(' · '), { picture, open })];
-    if (!open) return out;
-    const seasons = Map.groupBy ? Map.groupBy(x.files, (f) => f.season) : x.files.reduce((map, f) => map.set(f.season, [...(map.get(f.season) ?? []), f]), new Map());
-    for (const [season, files] of seasons) {
-      const id = `${x.id}/${season}`;
-      const title = season === null ? 'Other' : season === 0 ? 'Specials' : `Season ${season}`;
-      const unfolded = !show || look.open.has(id);
-      if (show) out.push(row(id, files, title, [plural(files.length, 'episode'), size(files)].join(' · '), { className: 'season', open: unfolded }));
-      if (unfolded) out.push(...files.map((f) => row(f.path, [f], show && f.episode !== null && why === null ? `${f.episode}. ${f.label}` : f.label, [bytes(f.size), f.why].filter(Boolean).join(' · '), { className: show ? 'episode' : 'season' })));
-    }
-    return out;
+    if (x.files.length === 1 && !isShow(x)) return row(x.id, x.files, nameOf(x), [size(x.files), x.files[0].why].filter(Boolean).join(' · '), { picture });
+    return row(x.id, x.files, nameOf(x), [isShow(x) ? plural(x.files.length, 'episode') : videos(x.files.length), size(x.files)].join(' · '), { picture, open: () => enter(x.id) });
   };
+  const seasonRow = (x, season) => {
+    const files = x.files.filter((f) => f.season === season);
+    return row(`${x.id}/${season}`, files, seasonName(season), [plural(files.length, 'episode'), size(files)].join(' · '), { open: () => enter(x.id, season) });
+  };
+  const fileRow = (x, f) => row(f.path, [f], isShow(x) && f.episode !== null && why === null ? `${f.episode}. ${f.label}` : f.label, [bytes(f.size), f.why].filter(Boolean).join(' · '));
   const draw = () => {
     const held = ul.contains(document.activeElement) ? document.activeElement.id : null;
+    const inside = list.find((x) => x.id === look.title) ?? null;
+    if (!inside) Object.assign(look, { title: null, season: undefined });
+    const deep = inside && (!isShow(inside) || seasonsOf(inside).includes(look.season));
     const word = look.word.trim().toLowerCase();
     const shown = list.filter((x) => (look.all || x.files.some((f) => f.state !== 'plays')) && x.name.toLowerCase().includes(word));
-    const files = shown.flatMap((x) => x.files).filter(free);
-    ul.replaceChildren(...shown.slice(0, 300).flatMap(rows), ...(shown.length > 300 ? [h('li', { className: 'soft more' }, `${shown.length - 300} more. Search to find them`)] : []),
+    const here = !inside ? shown.flatMap((x) => x.files) : deep && isShow(inside) ? inside.files.filter((f) => f.season === look.season) : inside.files;
+    const files = here.filter(free);
+    const library = roots.find((d) => d.path === look.root).name;
+    const path = [[library, () => enter()], ...(inside ? [[nameOf(inside), () => enter(inside.id)]] : []), ...(deep && isShow(inside) ? [[seasonName(look.season)]] : [])];
+    crumbs.hidden = !inside;
+    crumbs.replaceChildren(...path.flatMap(([text, to], n) => [n > 0 && h('span', { className: 'soft', 'aria-hidden': 'true' }, '/'), n < path.length - 1 ? h('button', { type: 'button', className: 'link', onclick: to }, text) : h('strong', { 'aria-current': 'page' }, text)]).filter(Boolean));
+    if (inside) ul.replaceChildren(...(deep ? here.map((f) => fileRow(inside, f)) : seasonsOf(inside).map((n) => seasonRow(inside, n))));
+    else ul.replaceChildren(...shown.slice(0, 300).map(titleRow), ...(shown.length > 300 ? [h('li', { className: 'soft more' }, `${shown.length - 300} more. Search to find them`)] : []),
       ...(shown.length ? [] : [h('li', { className: 'soft more' }, !list.length ? 'There are no videos here' : word ? 'Nothing found' : 'Everything here plays directly')]));
     const every = files.length > 0 && files.every((f) => ticked.has(f.path));
     everything.hidden = !files.length;
     put(everything, every ? 'Select none' : 'Select all');
     everything.onclick = () => set(files, !every);
     const better = list.filter((x) => x.files.some((f) => f.state !== 'plays')).length;
-    put(note, better ? `${better} of ${plural(list.length, 'title')} can be improved` : `${plural(list.length, 'title')}, and all play directly`);
+    const needs = here.filter((f) => f.state !== 'plays').length;
+    if (inside) put(note, needs ? `${needs} of ${isShow(inside) ? plural(here.length, 'episode') : videos(here.length)} can be improved` : 'All of it plays directly');
+    else put(note, better ? `${better} of ${plural(list.length, 'title')} can be improved` : `${plural(list.length, 'title')}, and all play directly`);
     [...segments.children].forEach((b, n) => b.setAttribute('aria-pressed', String(Boolean(n) === look.all)));
     drawFoot();
-    if (held) $(held)?.focus();
+    if (held) $(held)?.focus({ preventScroll: true });
   };
   const drawFoot = () => {
     const all = [...ticked.values()];
@@ -2283,12 +2290,13 @@ function drawTitles(box, roots, { titles: found, why }) {
     foot.replaceChildren(h('div', { className: 'grow' }, h('strong', {}, `${videos(all.length)} chosen`), h('p', { className: 'soft' }, [size(all), state.reformat.rate && about(timeFor(all)), quick > 0 && plural(quick, 'quick fix', 'quick fixes')].filter(Boolean).join(' · '))),
       h('button', { type: 'button', className: 'link', onclick: () => { ticked.clear(); draw(); } }, 'Clear'), h('button', { type: 'button', className: 'primary', onclick: confirmFilms }, 'Make playable'));
   };
-  const segments = h('div', { className: 'segments', role: 'group', 'aria-label': 'Show' }, ['Can be improved', 'All'].map((text, n) => h('button', { type: 'button', onclick: () => { look.all = Boolean(n); draw(); } }, text)));
-  const search = h('input', { type: 'search', id: 'find-title', 'aria-label': 'Find a title', placeholder: 'Find a title', value: look.word, oninput: (e) => { look.word = e.target.value; draw(); } });
-  const which = roots.length > 1 && h('select', { id: 'which-library', 'aria-label': 'Library', onchange: (e) => { look.root = e.target.value; pickTitles(); } }, roots.map((d) => h('option', { value: d.path }, d.name)));
+  const segments = h('div', { className: 'segments', role: 'group', 'aria-label': 'Show' }, ['Can be improved', 'All'].map((text, n) => h('button', { type: 'button', onclick: () => { Object.assign(look, { all: Boolean(n), title: null }); draw(); } }, text)));
+  const crumbs = h('nav', { className: 'crumbs', 'aria-label': 'Where you are', hidden: true });
+  const search = h('input', { type: 'search', id: 'find-title', 'aria-label': 'Find a title', placeholder: 'Find a title', value: look.word, oninput: (e) => { Object.assign(look, { word: e.target.value, title: null }); draw(); } });
+  const which = roots.length > 1 && h('select', { id: 'which-library', 'aria-label': 'Library', onchange: (e) => { Object.assign(look, { root: e.target.value, title: null }); pickTitles(); } }, roots.map((d) => h('option', { value: d.path }, d.name)));
   if (which) which.value = look.root;
   const guess = why !== null && h('p', { className: 'soft guess' }, why === 'off' ? ['This goes by the type of each file. ', h('button', { type: 'button', className: 'link inline', onclick: () => openSettings('jellyfin') }, 'Connect Jellyfin'), ' to know what is inside them.'] : `Jellyfin could not be used, so this goes by the type of each file. ${why}.`);
-  box.replaceChildren(...[h('div', { className: 'finder' }, which, search, segments), guess, h('div', { className: 'panel films-box' }, h('div', { className: 'films-head' }, note, everything, h('button', { type: 'button', className: 'icon', icon: 'update', title: 'Look again', 'aria-label': 'Look through the library again', onclick: () => pickTitles(false, true) })), ul), foot].filter(Boolean));
+  box.replaceChildren(...[h('div', { className: 'finder' }, which, search, segments), guess, crumbs, h('div', { className: 'panel films-box' }, h('div', { className: 'films-head' }, note, everything, h('button', { type: 'button', className: 'icon', icon: 'update', title: 'Look again', 'aria-label': 'Look through the library again', onclick: () => pickTitles(false, true) })), ul), foot].filter(Boolean));
   draw();
   if (typing) search.focus();
 }
