@@ -38,35 +38,36 @@ Everything follows one of these paths. On **Home** you see which step each film 
 
 ```mermaid
 flowchart TD
-  subgraph disc [A disc]
-    A1[Insert a disc] --> A2[The disc is read and the title is found]
-    A2 --> A3{Hands-free?}
-    A3 -- No --> A4[You check the title, and press Rip] --> A5[Ripping]
-    A3 -- Yes --> A5
-    A5 --> A6{File type}
+  A1[Insert a disc] --> A2[The disc is read, and the title is looked up] --> A3{Hands-free?}
+  subgraph manual [By hand]
+    M1[You check the title and episodes] --> M2[You press Rip and send, or Only rip] --> M3[Ripping]
   end
-  subgraph library [A film from your library]
-    B1[Choose films under Library, and press Make playable] --> B2[/Queue for fetching/]
-    B2 --> B3[Fetched from the library]
+  subgraph auto [Hands-free]
+    H1{Do you have it already?} -- Yes --> H2[The disc is skipped and comes out]
+    H1 -- No --> H3[Ripping, and errors are tried again] --> H4[The disc comes out, ready for the next]
   end
-  A6 -- Plays everywhere --> C1[/Queue for converting: discs go first/]
+  A3 -- No --> M1
+  A3 -- Yes --> H1
+  subgraph library [From your library]
+    B1[You choose films, and press Make playable] --> B2[/Queue for fetching/] --> B3[Fetched from the library]
+  end
+  M3 --> T{File type}
+  H4 --> T
+  T -- Plays everywhere --> C1[/Queue for converting: discs go first/]
   B3 --> C1
-  subgraph make [Make playable]
-    C2[Read the subtitles] --> C3[Look at the picture] --> C4[Convert] --> C5[Make clips to compare]
-  end
-  C1 --> C2
-  C5 --> D{When it is ready}
-  A6 -- As on the disc --> D
-  D -- Wait for me --> E[It waits for you on Home] --> F[/Queue for sending: one file at a time/]
-  D -- Send it --> F
-  F --> G[Sent to the library]
-  G --> H{From your library?}
-  H -- Yes: Replace it --> I[The original is moved away, and the copy takes its place] --> K
-  H -- Yes: Keep it too --> J[The copy is put next to the original] --> K
-  H -- No, from a disc --> K[/Waits until the rest has been sent/]
-  K --> L[Jellyfin is asked to scan] --> M[Ready to watch]
+  C1 --> C2[Subtitles are read, and the film is converted] --> D
+  T -- As on the disc --> D{Who sends it?}
+  D -- "You chose Send it" --> F
+  D -- "You chose Wait for me" --> E1[You look at it on Home, and press Send] --> F
+  D -- Hands-free --> S{"A movie, Send movies by itself is on, and everything fits?"}
+  S -- Yes --> F[/Queue for sending: one file at a time/]
+  S -- "No, and always for shows" --> E2[You check the title and episodes on Home, and press Send] --> F
+  F --> G[In the library. A copy of a film that was there replaces it, unless you keep both]
+  G --> K[/Waits until the rest has been sent/] --> L[Jellyfin is asked to scan] --> M[Ready to watch]
 ```
 
+- **The title is checked once.** By hand you do it before the rip, and with hands-free after it, just before it is sent. A title that has been ripped is made playable meanwhile, so nothing waits for you but the sending.
+- **Everything fits** means that the title is certain, the length is right, audio and subtitles follow your languages, there were no errors, and the movie is not on the server. See [Hands-free](#hands-free).
 - **One film is fetched ahead**, so that the next one is ready when the machine is. Nothing is fetched when the library is on the same machine.
 - **One or two are converted at a time**, depending on what is fastest on your machine. Each of two is slower than one alone, but together they get more done. The speed and the time left go by the latest minute and a half.
 - **Only one file is moved at a time.** Fetching and sending take turns.
