@@ -59,21 +59,21 @@ flowchart TD
   A[Choose films under Library] --> B[Fetch] --> C[Make playable] --> D{When it is ready}
   D -- Send it --> F{The original}
   D -- Wait for me --> E[You watch it on Home] --> F
-  F -- Keep both --> G[The copy is put next to it]
-  F -- One file --> H[The original is moved away] --> I[The copy takes its place]
+  F -- Replace it --> H[The original is moved away] --> I[The copy takes its place]
+  F -- Keep it too --> G[The copy is put next to it]
   I -. Put back or delete .-> J[Originals under Library]
 ```
 
 | You can change | Until |
 | --- | --- |
 | **When it is ready:** send it, or wait for you | It is being sent |
-| **The original:** keep both, or one file | It is being sent |
+| **The original:** replace it, or keep it too | It is being sent |
 | **File type** of a title from a disc | That title is being made playable, or sent |
 | **Do it next:** which of those waiting comes first | It is its turn |
 
 If you say **Wait for me** while a title from a disc is being made playable, it goes on, and then waits under what needs you.
 
-**Your usual way** is under **Settings, Workflow**. It is what happens when you choose nothing else. From the start, films from your library are sent by themselves when you choose several at once, and a single one waits for you. When you press **Make playable**, you can change it for all of them, or press one of them to choose something else just for that. **Do it this way from now on** saves your choice.
+**Your usual way** is under **Settings, Workflow**. It is what happens when you choose nothing else. From the start, films from your library are sent by themselves when you choose several at once, and a single one waits for you. The copy replaces the original, except for films that look like Blu-ray or 4K, where both are kept. When you press **Make playable**, you can change it for all of them, or press one of them to choose something else just for that. **Do it this way from now on** saves your choice.
 
 ## Adding files
 
@@ -238,8 +238,8 @@ When the copies are not put in place by themselves, they wait on **Home**. Press
 
 The copy is an MP4 file with H.264 video and AAC audio. When you start, you choose what happens with the original:
 
-- **Keep both.** The copy is called *Name - Browser.mp4*. For movies, Jellyfin shows it under **Version**. An episode may be shown twice.
-- **One file.** The copy gets the name of the original, so there is only one in Jellyfin. The original is not deleted, but moved to the folder `.jellyupload/originals` in the library, which Jellyfin does not look in. It still takes up space there.
+- **Replace it.** This is what is usual. The copy gets the name of the original, so there is only one in Jellyfin. The original is not deleted, but moved to the folder `.jellyupload/originals` in the library, which Jellyfin does not look in. It still takes up space there, until you delete it under **Library**.
+- **Keep it too.** The copy is called *Name - Browser.mp4*, and is put next to the original. For movies, Jellyfin shows it under **Version**. An episode may be shown twice.
 
 If you kept both, you can press **Details** and **Replace the original** later, as long as it is under **Done**.
 

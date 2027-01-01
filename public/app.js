@@ -1080,7 +1080,7 @@ function jobChoices(jobs, save, send = true) {
   const [auto, replace] = [same('auto'), same('replace')];
   const hint = (now, yes, no) => (now === null ? 'Different for some of them' : now ? yes : no);
   return [send && either('When it is ready', [[true, 'Send it'], [false, 'Wait for me']], auto, (value) => save({ auto: value }), hint(auto, 'It goes to your library by itself', 'You can watch it first')),
-    either('The original', [[false, 'Keep both'], [true, 'One file']], replace, (value) => save({ replace: value }), hint(replace, 'It is moved out of the way, not deleted', 'The new file is put next to it'))].filter(Boolean);
+    either('The original', [[true, 'Replace it'], [false, 'Keep it too']], replace, (value) => save({ replace: value }), hint(replace, 'It is moved out of the way, and can be put back', 'The new file is put next to it'))].filter(Boolean);
 }
 const changeJobs = (jobs, after = () => {}) => (change) => act(async () => { await api('POST', 'reformat/change', { ids: jobs.map((j) => j.id), ...change }); after(); });
 const jobNext = (job) => `${job.auto || job.status === 'outbox' ? 'sent' : 'waits for you, then sent'}, ${job.replace ? 'in place of' : 'next to'} the original`;
@@ -1689,7 +1689,7 @@ async function showSettings() {
     h('h3', {}, 'Discs'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent. You press Rip and send or Only rip for each disc, or turn on hands-free under Discs and files.'),
     group(row('File type', choice('ripFormat', FORMATS))),
     h('h3', {}, 'Films from your library'), h('p', { className: 'soft' }, 'For what you make playable under Library.'),
-    group(row('When it is ready', choice('whenReady', { many: 'Send it, if I chose several', always: 'Send it', ask: 'Wait for me' })), row('The original', choice('original', { both: 'Keep both', one: 'One file: move the original away' })))),
+    group(row('When it is ready', choice('whenReady', { many: 'Send it, if I chose several', always: 'Send it', ask: 'Wait for me' })), row('The original', choice('original', { one: 'Replace it', both: 'Keep it too' })))),
   pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when everything has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
@@ -1732,7 +1732,7 @@ async function showSettings() {
     ['libraries', 'folder', 'Libraries', have.length ? have.map((l) => l.name || l.path).join(', ') : not('None yet')],
     ['titles', 'tag', 'Titles', v.saved.tmdbKey ? `${langName(LOCALES[v.language])}, from TMDB` : not('The TMDB key is missing')],
     ['dvd', 'disc', 'DVD', `Audio: ${langs(v.audioLangs)}. Subtitles: ${langs(v.subLangs)}`],
-    ['flow', 'bolt', 'Workflow', `Discs: ${v.ripFormat === 'original' ? 'as they are' : 'play everywhere'}. Library: ${{ many: 'several are sent by themselves', always: 'sent by itself', ask: 'waits for you' }[v.whenReady]}, ${v.original === 'one' ? 'one file' : 'keep both'}`],
+    ['flow', 'bolt', 'Workflow', `Discs: ${v.ripFormat === 'original' ? 'as they are' : 'play everywhere'}. Library: ${{ many: 'several are sent by themselves', always: 'sent by itself', ask: 'waits for you' }[v.whenReady]}, ${v.original === 'one' ? 'and replaces the original' : 'next to the original'}`],
     ['jellyfin', 'film', 'Jellyfin', v.jellyfinUrl && v.saved.jellyfinKey ? `Is asked to scan at ${v.jellyfinUrl}` : 'Not connected. Optional'],
     ['copies', 'server', 'Storage', state.space ? state.space.away ? not(`${state.space.name} is not connected`) : `${bytes(state.space.free)} free${state.space.name ? ` on ${state.space.name}` : ' on this machine'}` : 'Where files are kept until they have been sent'],
     ['system', 'system', 'System', 'Updates, restart, turning off, and how the machine is doing'],
@@ -2257,7 +2257,7 @@ async function confirmFilms(e) {
   const { rate } = state.reformat;
   // They start with what is usual, which can be changed for all of them, or for one at a time.
   const { usual } = state.reformat;
-  for (const f of files) Object.assign(f, { auto: usual.whenReady === 'always' || (usual.whenReady === 'many' && files.length > 1), replace: usual.original === 'one' });
+  for (const f of files) Object.assign(f, { auto: usual.whenReady === 'always' || (usual.whenReady === 'many' && files.length > 1), replace: usual.original === 'one' && !f.large });
   const flow = h('div', { className: 'flow' });
   const list = h('ul', { className: 'chosen' });
   const opened = new Set();
@@ -2277,7 +2277,7 @@ async function confirmFilms(e) {
   draw();
   openDialog(files.length === 1 ? 'Make playable' : `Make ${files.length} videos playable`, flow, files.length > 1 && h('p', { className: 'soft small' }, 'Press a film to choose something else for it.'), list,
     h('p', {}, `${bytes(size)}${rate ? `, ${about(timeFor(files))} on this machine` : ''}.${quick ? ` ${quick === files.length ? 'The picture is' : `In ${videos(quick)}, the picture is`} copied without any change.` : ''}`),
-    large > 0 && h('p', { className: 'warn' }, `${videos(large)} ${large === 1 ? 'does' : 'do'} not look like ${large === 1 ? 'a DVD' : 'DVDs'}. This is not tested with Blu-ray and 4K: it can take very long, and subtitles may be left out. Keep the ${large === 1 ? 'original' : 'originals'}.`), gone && h('p', { className: 'warn' }, gone), skipped && h('p', { className: 'soft' }, skipped),
+    large > 0 && h('p', { className: 'warn' }, `${videos(large)} ${large === 1 ? 'does' : 'do'} not look like ${large === 1 ? 'a DVD' : 'DVDs'}. This is not tested with Blu-ray and 4K: it can take very long, and subtitles may be left out. The ${large === 1 ? 'original is' : 'originals are'} kept too, unless you choose something else.`), gone && h('p', { className: 'warn' }, gone), skipped && h('p', { className: 'soft' }, skipped),
     h('p', { className: 'soft hint' }, 'You can change your mind until each of them is being sent. An original that is moved still takes up space, until you delete it under Library.'),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
       event.target.disabled = true;
@@ -2294,7 +2294,7 @@ $('how-library').onclick = () => openDialog('How it works',
   h('p', {}, 'JellyUpload does it once instead. It makes an MP4 file with the subtitles as text, and puts it in your library. '),
   h('ul', { className: 'marks' }, [['plays', 'A browser can play it as it is.'], ['quick', 'Only the sound or the kind of file is changed. The picture is copied, so it is fast.'], ['convert', 'The picture has to be made again. All DVDs need it.']].map(([id, text]) => h('li', {}, h('strong', { className: STATES[id][1] }, STATES[id][0]), ` ${text}`))),
   h('p', { className: 'soft' }, 'Jellyfin tells what is inside each file. Browsers are different, so this goes by what Chrome, Edge and Safari can all do.'),
-  h('p', {}, 'The original is never deleted by itself. You choose whether it stays next to the new file, or is moved out of the way.'),
+  h('p', {}, 'The original is never deleted by itself. The new file takes its place, and the original is moved out of the way, until you delete it or put it back. You can also keep both.'),
   h('p', { className: 'soft' }, 'This is made for DVDs, and is still in beta. Keep the originals of Blu-ray and 4K films.'));
 
 async function start() {

@@ -134,7 +134,7 @@ test('the library is read from Jellyfin, and from the files when that does not w
 test('what happens next can be changed until it is sent', () => {
   const dir = mkdtempSync(join(tmpdir(), 'jellyupload-change-'));
   const settings = new Settings(join(dir, 'settings.json'));
-  settings.update(settings.merge({ storage: 'local', whenReady: 'nonsense', original: 'one', libraries: [{ type: 'movie', name: 'Movies', path: '/m' }] }));
+  settings.update(settings.merge({ storage: 'local', whenReady: 'nonsense', libraries: [{ type: 'movie', name: 'Movies', path: '/m' }] }));
   const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null } });
   reformat.pump = () => {};
   assert.deepEqual(reformat.state().usual, { whenReady: 'many', original: 'one' });
