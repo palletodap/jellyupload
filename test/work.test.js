@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { judge, translate } from '../src/library.js';
-import { Reformat } from '../src/reformat.js';
+import { Pace, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { Work } from '../src/work.js';
 
@@ -159,4 +159,17 @@ test('what happens next can be changed until it is sent', () => {
   assert.throws(() => reformat.change({ ids: [b.id], auto: false }), /too late/);
   assert.throws(() => reformat.change({ ids: ['x'] }), /no longer/);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('the speed is what it is now, and not since the start', () => {
+  const pace = new Pace();
+  let done = 0;
+  let now = null;
+  const run = (from, to, speed) => { for (let s = from; s < to; s++) { done += speed; now = pace.add(s * 1000, done); } return now && Math.round(now * 10) / 10; };
+  assert.equal(run(0, 10, 2.3), null);
+  assert.equal(run(10, 1000, 2.3), 2.3);
+  assert.equal(run(1000, 1100, 3.9), 3.9); // the other film is done
+  assert.ok(pace.seen.length < 100);
+  pace.clear();
+  assert.equal(run(1100, 1105, 2), null);
 });

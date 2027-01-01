@@ -43,6 +43,19 @@ const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => 
   });
 });
 
+// How many seconds of film are made in a second, over the latest minute and a half. Nothing until there is enough to go by.
+export class Pace {
+  constructor(window = 90000, least = 15000) { Object.assign(this, { window, least, seen: [] }); }
+  clear() { this.seen = []; }
+  add(at, done) {
+    const last = this.seen.at(-1);
+    if (!last || at - last.at >= 1000) this.seen.push({ at, done });
+    while (this.seen.length > 2 && at - this.seen[1].at >= this.window) this.seen.shift();
+    const [first] = this.seen;
+    return at - first.at >= this.least && done > first.done ? (done - first.done) / ((at - first.at) / 1000) : null;
+  }
+}
+
 // What a picture from a DVD goes through to be shown on a screen, which needs whole pictures and square pixels.
 // With whole pictures on the disc, only those few that still have stripes are changed.
 export const picture = (whole) => `${whole ? 'fieldmatch=mode=pc_n:combmatch=full,' : ''}${DEINTERLACE},scale=trunc(iw*sar/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1,format=yuv420p`;
@@ -583,6 +596,7 @@ export class Reformat {
     return new Promise((resolve, reject) => {
       let message = '';
       let rest = '';
+      const pace = new Pace();
       const child = spawn('nice', ['-n', '15', 'ffmpeg', '-v', 'error', '-nostdin', '-y', '-progress', 'pipe:1', ...args], { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
       const encoder = { child, job, done: 0 };
       this.encoders.set(job, encoder);
@@ -593,7 +607,11 @@ export class Reformat {
         const values = Object.fromEntries(lines.map((l) => l.split('=')));
         const done = Number(values.out_time_us ?? values.out_time_ms) / 1e6;
         if (done > 0) encoder.done = done;
-        if (done > 0 && info.seconds) this.progress(job, from, done / info.seconds, { speedNow: Number.parseFloat(values.speed) || null });
+        if (!(done > 0 && info.seconds)) return;
+        // ffmpeg tells the speed since the start. What it is now is another thing when a second film has come or gone.
+        if (this.measuring) pace.clear();
+        const now = pace.add(Date.now(), done);
+        this.progress(job, from, done / info.seconds, now ? { speedNow: now, left: Math.round(Math.max(0, info.seconds - done) / now) } : { speedNow: Number.parseFloat(values.speed) || null });
       });
       child.on('error', reject);
       child.on('close', (code) => this.encoders.delete(job) && (code === 0 ? resolve() : reject(new Error(message.trim().split('\n').at(-1) || `ffmpeg stopped with ${code}`))));

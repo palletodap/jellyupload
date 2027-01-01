@@ -68,7 +68,7 @@ flowchart TD
 ```
 
 - **One film is fetched ahead**, so that the next one is ready when the machine is. Nothing is fetched when the library is on the same machine.
-- **One or two are converted at a time**, depending on what is fastest on your machine.
+- **One or two are converted at a time**, depending on what is fastest on your machine. Each of two is slower than one alone, but together they get more done. The speed and the time left go by the latest minute and a half.
 - **Only one file is moved at a time.** Fetching and sending take turns.
 
 **When Jellyfin is asked to scan**, if it is set up under **Settings, Jellyfin**
