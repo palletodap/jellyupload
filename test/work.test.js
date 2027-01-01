@@ -130,3 +130,33 @@ test('the library is read from Jellyfin, and from the files when that does not w
   server.close();
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('what happens next can be changed until it is sent', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-change-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', whenReady: 'nonsense', original: 'one', libraries: [{ type: 'movie', name: 'Movies', path: '/m' }] }));
+  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null } });
+  reformat.pump = () => {};
+  assert.deepEqual(reformat.state().usual, { whenReady: 'many', original: 'one' });
+  reformat.add({ files: [{ path: '/m/a.mkv' }, { path: '/m/b.mkv', auto: false, replace: true }, { path: '/m/c.mkv' }], auto: true });
+  const look = () => reformat.jobs.map((j) => [j.name[0], j.status, j.auto, j.replace]);
+  assert.deepEqual(look(), [['a', 'waiting', true, false], ['b', 'waiting', false, true], ['c', 'waiting', true, false]]);
+  const [a, b, c] = reformat.jobs;
+  a.status = 'working';
+  reformat.change({ ids: [a.id, c.id], replace: true });
+  reformat.change({ ids: [a.id], auto: false });
+  reformat.change({ ids: [c.id], next: true });
+  assert.deepEqual(look(), [['c', 'waiting', true, true], ['a', 'working', false, true], ['b', 'waiting', false, true]]);
+  // One that is ready goes when it is told to, and stays when it has not gone yet.
+  b.status = 'ready';
+  reformat.change({ ids: [b.id], auto: true, replace: false });
+  assert.deepEqual([b.status, reformat.files({ ...b, subs: [] })[0].to], ['outbox', '/m/b - Browser.mp4']);
+  reformat.change({ ids: [b.id], auto: false });
+  assert.equal(b.status, 'ready');
+  b.status = 'sending';
+  assert.throws(() => reformat.change({ ids: [b.id], replace: true }), /too late/);
+  Object.assign(b, { status: 'outbox', moved: true });
+  assert.throws(() => reformat.change({ ids: [b.id], auto: false }), /too late/);
+  assert.throws(() => reformat.change({ ids: ['x'] }), /no longer/);
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -186,10 +186,12 @@ export class Reformat {
     const rate = timed.reduce((sum, j) => sum + j.took / (j.atOnce ?? 1), 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
     const need = (j) => j.size * rate * (j.quick ? QUICK : 1);
     const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? need(j) : j.status === 'working' ? Math.max(j.left ?? 0, need(j) * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
+    const { whenReady, original } = this.settings.values;
     return {
+      usual: { whenReady, original },
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       gain: this.gain?.times ?? null, local: this.local, paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, first, reader, type, finished }) => ({ type, finished, replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, before, after, subs, replace, seen, reread, first, reader, type, finished }) => ({ type, finished, replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, ...(status === 'working' && before && { from: before }), copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -339,13 +341,13 @@ export class Reformat {
 
   add({ files, auto, replace }) {
     const active = new Set(this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path));
-    const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0, quick: Boolean(f?.quick) }))
+    const fresh = (Array.isArray(files) ? files : []).slice(0, 5000).map((f) => ({ ...this.allowed(f?.path), size: Number(f?.size) || 0, quick: Boolean(f?.quick), auto: Boolean(f?.auto ?? auto), replace: Boolean(f?.replace ?? replace) }))
       .filter(({ path }) => kindOf(path) === 'video' && !isCopy(path) && !active.has(path) && active.add(path));
     if (!fresh.length) throw new HttpError(400, 'Choose at least one film that is not in the list already');
     const paths = new Set(fresh.map((f) => f.path));
     this.jobs = this.jobs.filter((j) => !(j.status === 'failed' && paths.has(j.path)));
-    for (const { path, library, size, quick } of fresh) {
-      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, ...(quick && { quick }), auto: Boolean(auto), replace: Boolean(replace), status: 'waiting', phase: null, part: 0, notes: [] });
+    for (const { path, library, size, quick, auto: send, replace: swap } of fresh) {
+      this.jobs.push({ id: randomUUID().slice(0, 8), path, root: library.path, type: library.type, name: posix.basename(path), size, ...(quick && { quick }), auto: send, replace: swap, status: 'waiting', phase: null, part: 0, notes: [] });
     }
     this.go();
   }
@@ -848,6 +850,21 @@ export class Reformat {
   // One, or all that are finished.
   approve(id) {
     for (const job of id ? [this.find(id, ['ready'])] : this.jobs.filter((j) => j.status === 'ready' && !j.reread)) if (job.reread) throw new HttpError(409, 'Wait until the subtitles have been read again'); else Object.assign(job, { status: 'outbox', error: null, again: 0, sends: 0 });
+    this.go();
+  }
+  // What happens when a copy is ready can be changed until it is being sent, as the copy is made the same way in any case.
+  change({ ids, auto, replace, next }) {
+    const jobs = this.jobs.filter((j) => Array.isArray(ids) && ids.includes(j.id));
+    if (!jobs.length) throw new HttpError(404, 'It is no longer in the list');
+    if (jobs.some((j) => j.moved || !['waiting', 'fetched', 'working', 'ready', 'outbox'].includes(j.status))) throw new HttpError(409, 'It is too late to change this. It is being sent, or has been');
+    for (const j of jobs) {
+      if (typeof replace === 'boolean') j.replace = replace;
+      if (typeof auto !== 'boolean') continue;
+      j.auto = auto;
+      if (!auto && j.status === 'outbox') Object.assign(j, { status: 'ready', error: null });
+      if (auto && j.status === 'ready' && !j.reread) Object.assign(j, { status: 'outbox', error: null, sends: 0, again: 0 });
+    }
+    if (next) { const first = jobs.filter((j) => ['waiting', 'fetched'].includes(j.status)); this.jobs = [...first, ...this.jobs.filter((j) => !first.includes(j))]; }
     this.go();
   }
   // Never over another file.

@@ -408,7 +408,24 @@ test('a title from a disc is converted before it is uploaded', { skip: missing }
   // One that is not converted does not wait for the other.
   await until(() => plain.status === 'done');
   assert.equal(heat.status, 'queued');
+  // The user can take it back while it is being made. It goes on, and is not sent before it is told to.
+  await queue.editGroup(heat.group, { auto: false });
+  assert.deepEqual([heat.status, Boolean(heat.copying)], ['review', true]);
+  await until(() => heat.copy);
+  await new Promise((r) => { setTimeout(r, 300); });
+  assert.equal(heat.status, 'review');
+  await queue.editGroup(heat.group, { auto: true });
   await until(() => heat.status === 'done');
+  // The type of the file can be changed as long as it has not been made.
+  const next = queue.nextCopy;
+  queue.nextCopy = () => null;
+  const late = await rip('Late', join(dir, 'rip.mkv'));
+  await until(() => late.status === 'queued');
+  assert.match(late.dest, /\.mp4$/);
+  await queue.editGroup(late.group, { format: 'original' });
+  await until(() => late.status === 'done');
+  assert.deepEqual(readdirSync(file('Late (1995)')), ['Late (1995).mkv']);
+  queue.nextCopy = next;
   assert.ok(readFileSync(file('Plain (1995)/Plain (1995).mkv')).equals(readFileSync(join(dir, 'rip.mkv'))));
   assert.deepEqual(readdirSync(file('Heat (1995)')).sort(), ['Heat (1995).da.default.srt', 'Heat (1995).mp4']);
   assert.equal((await probe(file('Heat (1995)/Heat (1995).mp4'))).video.codec, 'h264');

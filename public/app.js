@@ -958,6 +958,8 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const groupItems = (group) => state.items.filter((i) => i.group === group.id && i.status === 'review');
 const groupName = (group) => (group.match ? `${group.match.title}${group.match.year ? ` (${group.match.year})` : ''}` : group.title || group.disc?.label || 'Unknown title');
 // Everything that is done, or will be, without the user.
+// Ripped, and is being made playable, or is going to be.
+const beingMade = (i) => Boolean(i.copying) || (i.rip === 'done' && (i.format ?? 'original') !== 'original' && !i.copy && !i.copyFailed);
 const byItself = (group, items) => group.auto && group.match && !group.waits?.length && !group.error && items.some((i) => i.rip && i.rip !== 'pending') && !items.some((i) => i.rip === 'failed' || (group.type === 'tv' && i.rip !== 'pending' && !i.extra && (i.season === null || i.episode === null)));
 const ripsNow = (items) => items.some((i) => ['waiting', 'ripping'].includes(i.rip));
 
@@ -974,13 +976,13 @@ function needsYou() {
   const first = ({ items }) => (items.some((i) => i.rip === 'pending') ? 0 : 1);
   for (const { group, items } of groups.sort((a, b) => first(a) - first(b))) {
     const { text, warnings } = summary(group, items);
-    const ripping = ripsNow(items);
     const pending = items.some((i) => i.rip === 'pending');
+    const ripping = ripsNow(items) || (!pending && items.some(beingMade));
     const wrong = [...warnings, ...(group.waits ?? [])].filter((w, n, all) => all.indexOf(w) === n);
     if (ripping ? !wrong.length : byItself(group, items)) continue;
     const hard = items.reduce((sum, i) => sum + hardOf(i), 0);
     const from = group.disc && [group.disc.label, state.drives.length > 1 && driveOf(group)?.name].filter(Boolean).join(', ');
-    add(`group-${group.id}`, groupName(group), ripping ? 'You can do it while it rips' : [text, from].filter(Boolean).join(' · '), pending ? 'Check and rip' : ripping ? 'Look' : 'Check and send', () => openSheet(group.id),
+    add(`group-${group.id}`, groupName(group), ripping ? 'You can do it while it works' : [text, from].filter(Boolean).join(' · '), pending ? 'Check and rip' : ripping ? 'Look' : 'Check and send', () => openSheet(group.id),
       { poster: group.match?.poster ?? null, icon: group.disc ? 'disc' : 'film', primary: !ripping, warn: [...wrong, hard > 0 && `${plural(hard, 'subtitle')} to check`].filter(Boolean).join('. ') });
   }
   for (const i of state.items.filter((x) => x.status === 'conflict')) add(`conflict-${i.id}`, base(i.dest), 'The file already exists on the server', 'Overwrite', () => act(() => api('POST', `items/${i.id}/overwrite`)), { icon: 'warn', cancel: () => act(() => api('DELETE', `items/${i.id}`)) });
@@ -1054,16 +1056,46 @@ function moveBars(el, steps) {
     li.setAttribute('aria-label', `${steps[n][0]}, ${Math.floor(part * 100)}%`);
   });
 }
-function workLine({ key, name, steps, time = '', text = '', tone = 'soft', open, details, cancel, look = [] }) {
+// `next` tells what happens afterwards, and opens the details, where it can be changed.
+function workLine({ key, name, steps, time = '', text = '', tone = 'soft', next = '', open, details, cancel, look = [] }) {
   const shown = openRows.has(key);
-  return { key, look: [name, steps.map(([s]) => s), tone, Boolean(open), shown, shown && look],
+  const fold = { 'aria-expanded': String(shown), onclick: () => toggleRow(key) };
+  return { key, look: [name, steps.map(([s]) => s), tone, next, Boolean(open), shown, shown && look],
     build: () => h('li', { className: 'work' }, h('div', { className: 'line' },
-      h('div', { className: 'grow' }, h('div', { className: 'ends' }, h('h3', {}, name), h('span', { className: 'soft small when' })), stepBars(steps), h('p', { className: `${tone} small what` })),
+      h('div', { className: 'grow' }, h('div', { className: 'ends' }, h('h3', {}, name), h('span', { className: 'soft small when' })), stepBars(steps), h('p', { className: `${tone} small what` }),
+        next && h('button', { type: 'button', className: 'link small next', title: shown ? 'Close' : 'Change what happens next', ...fold }, h('span', {}, `Next: ${next}`), icon(shown ? 'up' : 'down'))),
       open && h('button', { type: 'button', onclick: open }, 'Open'),
-      details && h('button', { type: 'button', className: 'icon', icon: shown ? 'up' : 'down', title: shown ? 'Hide the details' : 'Show the details', 'aria-label': `${shown ? 'Hide' : 'Show'} the details of ${name}`, 'aria-expanded': String(shown), onclick: () => toggleRow(key) }),
+      details && !next && h('button', { type: 'button', className: 'icon', icon: shown ? 'up' : 'down', title: shown ? 'Hide the details' : 'Show the details', 'aria-label': `${shown ? 'Hide' : 'Show'} the details of ${name}`, ...fold }),
       cancel && h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Cancel', 'aria-label': `Cancel ${name}`, onclick: cancel })),
     shown && details && h('ul', { className: 'inside' }, details())),
     live: (el) => { moveBars(el, steps); put(el.querySelector('.when'), time); put(el.querySelector('.what'), text); el.querySelector('.what').hidden = !text; } };
+}
+// A question with its answers next to each other. None is chosen when they are different for several films.
+const either = (title, options, now, pick, hint = '') => h('div', { className: 'choice' }, h('span', { className: 'grow' }, title, hint && h('span', { className: 'soft small block' }, hint)),
+  h('div', { className: 'segments', role: 'group', 'aria-label': title }, options.map(([value, text]) => h('button', { type: 'button', 'aria-pressed': String(value === now), onclick: () => { if (value !== now) pick(value); } }, text))));
+// What happens to films from the library when their copies are ready.
+const changeable = (job) => ['waiting', 'fetched', 'working', 'ready', 'outbox'].includes(job.status);
+function jobChoices(jobs, save, send = true) {
+  const same = (key) => (jobs.every((j) => Boolean(j[key]) === Boolean(jobs[0][key])) ? Boolean(jobs[0][key]) : null);
+  const [auto, replace] = [same('auto'), same('replace')];
+  const hint = (now, yes, no) => (now === null ? 'Different for some of them' : now ? yes : no);
+  return [send && either('When it is ready', [[true, 'Send it'], [false, 'Wait for me']], auto, (value) => save({ auto: value }), hint(auto, 'It goes to your library by itself', 'You can watch it first')),
+    either('The original', [[false, 'Keep both'], [true, 'One file']], replace, (value) => save({ replace: value }), hint(replace, 'It is moved out of the way, not deleted', 'The new file is put next to it'))].filter(Boolean);
+}
+const changeJobs = (jobs, after = () => {}) => (change) => act(async () => { await api('POST', 'reformat/change', { ids: jobs.map((j) => j.id), ...change }); after(); });
+const jobNext = (job) => `${job.auto || job.status === 'outbox' ? 'sent' : 'waits for you, then sent'}, ${job.replace ? 'in place of' : 'next to'} the original`;
+// What is in the file, and what becomes of it.
+function jobFacts({ from, size }) {
+  if (!from) return null;
+  const keep = from.video === 'h264';
+  const sounds = from.audio.map((a) => `${langName(a.lang)} ${codec(a.codec)}${channels(a.channels)}`).join(', ');
+  return h('p', { className: 'soft small facts' }, [`${bytes(size)}, ${codec(from.video)}, ${from.width} x ${from.height}`, sounds && `Audio: ${sounds}`, from.subs?.length && `Subtitles: ${[...new Set(from.subs.map((s) => langName(s.lang)))].join(', ')}`, `Becomes an MP4 file with H.264 video${keep ? '. The picture is copied if it can be' : ''}`].filter(Boolean).map((x) => h('span', { className: 'block' }, x)));
+}
+// What happens to the titles of a disc after the rip, as long as they have not been sent.
+function groupChoices(group, yours, formats) {
+  const save = (change) => act(() => api('PATCH', `groups/${group.id}`, change));
+  return [either('When it is ready', [[true, 'Send it'], [false, 'Wait for me']], !yours, (auto) => save({ auto }), yours ? 'You check it, and send it yourself' : 'Each title is sent as soon as it can be'),
+    formats.length > 0 && either('File type', [['original', 'As on the disc'], ['mp4', 'Plays everywhere']], (formats[0].format ?? 'original') === 'original' ? 'original' : 'mp4', (format) => save({ format }), 'For the titles that have not been made yet')].filter(Boolean);
 }
 // A disc, or files that were added together.
 function groupWork(group) {
@@ -1072,12 +1104,15 @@ function groupWork(group) {
   const moving = all.filter((i) => ['queued', 'sending'].includes(i.status));
   const ripping = ripsNow(review);
   const receiving = all.some((i) => i.received < i.size && !i.rip);
-  if (!ripping && !moving.length && !receiving && !(review.length && byItself(group, review))) return null;
+  const making = review.some(beingMade);
+  if (!ripping && !moving.length && !receiving && !making && !(review.length && byItself(group, review))) return null;
   const whole = all.reduce((sum, i) => sum + i.size, 0) || 1;
   const share = (one) => all.reduce((sum, i) => sum + i.size * Math.min(1, one(i)), 0) / whole;
   const disc = all.some((i) => i.rip);
   const makes = all.some((i) => i.rip && !i.copyFailed && (i.format ?? 'original') !== 'original');
   const yours = review.length > 0 && !group.auto;
+  const open = all.filter((i) => i.rip && (i.status === 'review' || (i.status === 'queued' && !i.sent)));
+  const formats = open.filter((i) => !i.copy && !i.copying && !i.copyFailed);
   const steps = [disc ? ['Rip', share((i) => (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped ?? 0 : 0))] : ['Receive', share((i) => i.received / i.size)],
     makes && ['Make playable', share((i) => (i.status === 'done' || i.copy || i.copyFailed || (i.format ?? 'original') === 'original' ? (i.rip === 'done' ? 1 : 0) : i.copying?.part ?? 0))],
     [yours ? 'Send, when you have checked it' : 'Send', share((i) => (i.status === 'done' ? 1 : i.status === 'sending' ? i.sent / i.size : 0))]].filter(Boolean);
@@ -1086,9 +1121,11 @@ function groupWork(group) {
   const wrong = moving.find((i) => i.error || i.away);
   const copying = all.find((i) => i.copying);
   const text = ripping ? sum.text : sending ? `Sending ${moving.length > 1 ? `${plural(moving.length, 'file')}, ` : ''}${bytes(moving.reduce((n, i) => n + i.size - (i.sent ?? 0), 0))} left${speedText(sending) || ''}`
-    : copying ? copyText(copying) : wrong ? (wrong.away ? 'Connect the disk it is on' : `Tries again by itself: ${wrong.error}`) : moving.map(copyText).find(Boolean) ?? (receiving ? 'Receiving from your browser' : 'Waiting for its turn');
+    : copying ? copyText(copying) : wrong ? (wrong.away ? 'Connect the disk it is on' : `Tries again by itself: ${wrong.error}`) : all.map(copyText).find(Boolean) ?? (receiving ? 'Receiving from your browser' : 'Waiting for its turn');
   return workLine({ key: `work-${group.id}`, name: groupName(group), steps, text, tone: wrong && !sending && !ripping && !copying ? 'warn' : 'soft', time: sum?.time ? [sum.time, sum.done.toLowerCase()].filter(Boolean).join(', ') : '',
-    open: review.length > 0 && (() => openSheet(group.id)), details: moving.length > 0 && (() => moving.map(transferRow)), look: [moving, state.drawing, moving.length && state.speed] });
+    next: group.disc && open.length ? [makes && !all.every((i) => i.copy || i.copying || i.copyFailed) && 'made playable', yours ? 'waits for you' : 'sent by itself'].filter(Boolean).join(', then ') : '',
+    open: review.length > 0 && (() => openSheet(group.id)), details: (moving.length > 0 || (group.disc && open.length > 0)) && (() => [group.disc && open.length > 0 && h('li', { className: 'flow' }, groupChoices(group, yours, formats)), ...moving.map(transferRow)].filter(Boolean)),
+    look: [moving, state.drawing, moving.length && state.speed, yours, formats.map((i) => i.format)] });
 }
 const INNER = { turn: 0, fetching: 0, fetched: 0, reading: 0.02, subtitles: 0.05, checking: 0.12, converting: 0.15, comparing: 0.92 };
 function jobWork(job) {
@@ -1097,7 +1134,19 @@ function jobWork(job) {
   const made = job.status === 'working' && job.phase !== 'fetching' ? (INNER[job.phase] ?? 0) + part * ({ subtitles: 0.07, checking: 0.03, converting: 0.77, comparing: 0.08 }[job.phase] ?? 0) : order > 2 ? 1 : 0;
   const steps = job.reread ? [!state.reformat.local && ['Fetch', job.phase === 'fetching' ? part : job.phase === 'turn' ? 0 : 1], ['Read the subtitles', ['fetching', 'turn', 'fetched'].includes(job.phase) ? 0 : part]].filter(Boolean)
     : [!state.reformat.local && ['Fetch', job.status === 'working' && job.phase === 'fetching' ? part : 1], ['Make playable', made], [job.auto || order > 2 ? 'Send' : 'Send, when you have seen it', job.status === 'sending' ? part : 0]].filter(Boolean);
-  return workLine({ key: `job-${job.id}`, name: plain(job.name), steps, text: jobText(job), tone: job.error ? 'warn' : 'soft', cancel: () => act(() => api('DELETE', `reformat/${job.id}`)) });
+  return workLine({ key: `job-${job.id}`, name: plain(job.name), steps, text: jobText(job), tone: job.error ? 'warn' : 'soft', next: !job.reread && changeable(job) ? jobNext(job) : '',
+    details: !job.reread && changeable(job) && (() => [h('li', { className: 'flow' }, jobChoices([job], changeJobs([job])), jobFacts(job))]), look: [job.auto, job.replace, job.from], cancel: () => act(() => api('DELETE', `reformat/${job.id}`)) });
+}
+// One that waits for its turn. Press it to change what happens with it.
+function waitingRow(job, first) {
+  const key = `next-${job.id}`;
+  const shown = openRows.has(key);
+  const name = plain(job.name);
+  return h('li', {}, h('div', { className: `line${first ? ' tight' : ''}` },
+    h('div', { className: 'grow' }, h('p', { className: 'name' }, name), h('p', { className: 'soft' }, jobText(job)), h('button', { type: 'button', className: 'link small next', title: shown ? 'Close' : 'Change what happens next', 'aria-expanded': String(shown), onclick: () => toggleRow(key) }, h('span', {}, `Next: ${jobNext(job)}`), icon(shown ? 'up' : 'down'))),
+    h('div', { className: 'buttons' }, !first && h('button', { type: 'button', onclick: () => act(() => api('POST', 'reformat/change', { ids: [job.id], next: true })) }, 'Do it next'),
+      h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Remove from the list', 'aria-label': `Remove ${name} from the list`, onclick: () => act(() => api('DELETE', `reformat/${job.id}`)) }))),
+  shown && h('div', { className: 'flow' }, jobChoices([job], changeJobs([job]))));
 }
 function working() {
   const { jobs, gain } = state.reformat;
@@ -1107,12 +1156,14 @@ function working() {
   const rest = waitingJobs().filter((j) => !now.includes(j)).sort((a, b) => Number(Boolean(b.first)) - Number(Boolean(a.first)));
   if (rest.length) {
     const open = openRows.has('waiting');
+    const mine = rest.filter((j) => !j.reread);
     const only = (statuses) => rest.some((j) => statuses.includes(j.status));
     const next = rest.find((j) => j.first) ?? rest.find((j) => j.status === 'fetched') ?? rest[0];
-    rows.push({ key: 'waiting', look: [rest.map((j) => [j.id, j.status, j.reread, j.first]), open, gain], build: () => h('li', { className: 'work' },
+    rows.push({ key: 'waiting', look: [rest.map((j) => [j.id, j.status, j.reread, j.first, j.auto, j.replace, openRows.has(`next-${j.id}`)]), open, gain], build: () => h('li', { className: 'work' },
       h('button', { type: 'button', className: 'line fold', 'aria-expanded': String(open), onclick: () => toggleRow('waiting') }, h('span', { className: 'badge', icon: 'clock' }),
         h('span', { className: 'grow' }, h('span', { className: 'name' }, rest.length === 1 ? '1 more is waiting' : `${rest.length} more are waiting`), h('span', { className: 'soft block' }, `Next: ${plain(next.name)}`)), icon(open ? 'up' : 'down')),
-      open && h('ul', { className: 'inside' }, rest.map(jobRow)),
+      open && h('ul', { className: 'inside' }, mine.length > 1 && h('li', { className: 'flow' }, h('p', { className: 'name' }, `For all ${mine.length}`), jobChoices(mine, changeJobs(mine))),
+        rest.map((j) => (j.reread ? jobRow(j) : waitingRow(j, j === mine[0])))),
       open && h('div', { className: 'card-foot' }, h('p', { className: 'soft small grow' }, gain ? gain < 1.1 ? 'One film is made playable at a time, as two are not faster on this machine.' : `Two films are made playable at a time. Measured on this machine, that gets ${Math.round(gain * 100 - 100)}% more done.` : ''),
         only(['waiting', 'fetched']) && h('button', { type: 'button', className: 'link danger', onclick: () => { if (confirm('Remove all those that are waiting? Nothing happens to your films.')) act(() => api('POST', 'reformat/stop', {})); } }, 'Remove those waiting'))) });
   }
@@ -1633,9 +1684,12 @@ async function showSettings() {
     h('h3', {}, 'Languages'), h('p', { className: 'soft' }, 'The first language in the list that is on the disc becomes the default.'),
     group(row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
       row('Other languages', choice('otherLangs', { keep: 'Keep', drop: 'Remove, except the original language' })),
-      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }))),
-    h('h3', {}, 'File type'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent. You can choose for each disc too.'),
-    group(row('New discs', choice('ripFormat', FORMATS)))),
+      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })))),
+  pane('flow', 'Workflow', 'What happens when you do not choose anything else. You can always change it for one disc or one film, also while it is being worked on.',
+    h('h3', {}, 'Discs'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent. You press Rip and send or Only rip for each disc, or turn on hands-free under Discs and files.'),
+    group(row('File type', choice('ripFormat', FORMATS))),
+    h('h3', {}, 'Films from your library'), h('p', { className: 'soft' }, 'For what you make playable under Library.'),
+    group(row('When it is ready', choice('whenReady', { many: 'Send it, if I chose several', always: 'Send it', ask: 'Wait for me' })), row('The original', choice('original', { both: 'Keep both', one: 'One file: move the original away' })))),
   pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when everything has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
@@ -1677,7 +1731,8 @@ async function showSettings() {
     ['connection', 'upload', 'Connection', v.storage === 'local' ? 'This machine' : v.host ? `${v.host}, over SFTP` : not('Not set up yet')],
     ['libraries', 'folder', 'Libraries', have.length ? have.map((l) => l.name || l.path).join(', ') : not('None yet')],
     ['titles', 'tag', 'Titles', v.saved.tmdbKey ? `${langName(LOCALES[v.language])}, from TMDB` : not('The TMDB key is missing')],
-    ['dvd', 'disc', 'DVD', `Audio: ${langs(v.audioLangs)}. Subtitles: ${langs(v.subLangs)}. ${FORMATS[v.ripFormat]}`],
+    ['dvd', 'disc', 'DVD', `Audio: ${langs(v.audioLangs)}. Subtitles: ${langs(v.subLangs)}`],
+    ['flow', 'bolt', 'Workflow', `Discs: ${v.ripFormat === 'original' ? 'as they are' : 'play everywhere'}. Library: ${{ many: 'several are sent by themselves', always: 'sent by itself', ask: 'waits for you' }[v.whenReady]}, ${v.original === 'one' ? 'one file' : 'keep both'}`],
     ['jellyfin', 'film', 'Jellyfin', v.jellyfinUrl && v.saved.jellyfinKey ? `Is asked to scan at ${v.jellyfinUrl}` : 'Not connected. Optional'],
     ['copies', 'server', 'Storage', state.space ? state.space.away ? not(`${state.space.name} is not connected`) : `${bytes(state.space.free)} free${state.space.name ? ` on ${state.space.name}` : ' on this machine'}` : 'Where files are kept until they have been sent'],
     ['system', 'system', 'System', 'Updates, restart, turning off, and how the machine is doing'],
@@ -1775,6 +1830,7 @@ function jobView(job) {
       (compare || again || !job.replace) && h('div', { className: 'buttons go' }, again, compare, !job.replace && h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original'))];
   }
   return [h('p', { className: 'good' }, `The copy is ready${job.took ? `, after ${span(job.took)}` : ''}`), h('p', { className: 'soft names' }, 'It is only on this machine until you put it in your library.'), ...body,
+    h('div', { className: 'flow' }, jobChoices([job], changeJobs([job], () => jobDetails(job)), false)),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', className: 'link danger', onclick: does(() => api('DELETE', `reformat/${job.id}`)) }, 'Delete the copy'),
       again, compare, h('button', { type: 'button', onclick: () => watchCopy(job) }, 'Watch it here'),
       h('button', { type: 'button', className: 'primary', onclick: does(() => api('POST', 'reformat/send', { id: job.id })) }, `${job.replace ? 'Replace the original' : 'Put it next to the original'}`))];
@@ -2199,20 +2255,33 @@ async function confirmFilms(e) {
   if (!files.length) { openDialog('Nothing to do', h('p', {}, skipped || gone || 'There are no videos in what you have selected.')); return; }
   const size = files.reduce((sum, f) => sum + f.size, 0);
   const { rate } = state.reformat;
-  const auto = h('input', { type: 'checkbox', checked: files.length > 1 });
-  const moved = h('p', { className: 'soft', hidden: true }, 'The original disappears from Jellyfin, but is not deleted. It is moved to a folder that Jellyfin does not see, and still takes up space, until you delete it under Library. You can put it back until then.');
-  const way = (value, title, text) => h('label', { className: 'way' }, h('input', { type: 'radio', name: 'way', value, checked: value === (localStorage.getItem('way') ?? 'both'), onchange: () => { moved.hidden = value !== 'one'; } }), h('span', {}, h('strong', { className: 'block' }, title), h('span', { className: 'soft' }, text)));
-  const ways = h('div', { className: 'ways', role: 'radiogroup', 'aria-label': 'The original' }, way('both', 'Keep both', 'The new file is put next to the original'), way('one', 'One file', 'The new file takes the place of the original'));
-  const one = () => ways.querySelector(':checked').value === 'one';
-  moved.hidden = !one();
-  openDialog(files.length === 1 ? 'Make playable' : `Make ${files.length} videos playable`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
+  // They start with what is usual, which can be changed for all of them, or for one at a time.
+  const { usual } = state.reformat;
+  for (const f of files) Object.assign(f, { auto: usual.whenReady === 'always' || (usual.whenReady === 'many' && files.length > 1), replace: usual.original === 'one' });
+  const flow = h('div', { className: 'flow' });
+  const list = h('ul', { className: 'chosen' });
+  const opened = new Set();
+  let touched = false;
+  const draw = () => {
+    const held = [flow, list].find((el) => el.contains(document.activeElement));
+    const nth = held && [...held.querySelectorAll('button')].indexOf(document.activeElement);
+    const even = files.every((f) => f.auto === files[0].auto && f.replace === files[0].replace);
+    flow.replaceChildren(...jobChoices(files, (change) => { touched = true; files.forEach((f) => Object.assign(f, change)); draw(); }),
+      ...(touched && even ? [h('p', {}, h('button', { type: 'button', className: 'link', onclick: async () => {
+        try { await api('PUT', 'settings', { whenReady: files[0].auto ? 'always' : 'ask', original: files[0].replace ? 'one' : 'both' }); touched = false; notice('Saved. You can change it under Settings, Workflow'); draw(); } catch (err) { notice(err.message); }
+      } }, 'Do it this way from now on'))] : []));
+    list.replaceChildren(...files.slice(0, 300).map((f) => (files.length === 1 ? h('li', { className: 'soft' }, f.name) : h('li', {}, h('button', { type: 'button', 'aria-expanded': String(opened.has(f)), title: 'Choose for this one', onclick: () => { if (opened.has(f)) opened.delete(f); else opened.add(f); draw(); } }, h('span', { className: 'grow' }, f.name, !even && h('span', { className: 'soft small block' }, `Next: ${jobNext(f)}`)), icon(opened.has(f) ? 'up' : 'down')),
+      opened.has(f) && h('div', { className: 'flow' }, jobChoices([f], (change) => { Object.assign(f, change); draw(); }))))), ...(files.length > 300 ? [h('li', { className: 'soft' }, `and ${files.length - 300} more`)] : []));
+    if (held) held.querySelectorAll('button')[nth]?.focus();
+  };
+  draw();
+  openDialog(files.length === 1 ? 'Make playable' : `Make ${files.length} videos playable`, flow, files.length > 1 && h('p', { className: 'soft small' }, 'Press a film to choose something else for it.'), list,
     h('p', {}, `${bytes(size)}${rate ? `, ${about(timeFor(files))} on this machine` : ''}.${quick ? ` ${quick === files.length ? 'The picture is' : `In ${videos(quick)}, the picture is`} copied without any change.` : ''}`),
     large > 0 && h('p', { className: 'warn' }, `${videos(large)} ${large === 1 ? 'does' : 'do'} not look like ${large === 1 ? 'a DVD' : 'DVDs'}. This is not tested with Blu-ray and 4K: it can take very long, and subtitles may be left out. Keep the ${large === 1 ? 'original' : 'originals'}.`), gone && h('p', { className: 'warn' }, gone), skipped && h('p', { className: 'soft' }, skipped),
-    ways, moved, h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put it in the library when it is ready' : 'Put each of them in the library when it is ready'),
-    h('p', { className: 'soft hint' }, 'Otherwise they wait for you on Home, so that you can watch them first. Subtitles that were hard to read can be corrected in both cases.'),
+    h('p', { className: 'soft hint' }, 'You can change your mind until each of them is being sent. An original that is moved still takes up space, until you delete it under Library.'),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
       event.target.disabled = true;
-      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size, quick: f.state === 'quick' })), auto: auto.checked, replace: one() }); localStorage.setItem('way', one() ? 'one' : 'both'); ticked.clear(); closeDialog(); show('home'); await poll(); } catch (err) { notice(err.message); event.target.disabled = false; }
+      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size, quick: f.state === 'quick', auto: f.auto, replace: f.replace })) }); ticked.clear(); closeDialog(); show('home'); await poll(); } catch (err) { notice(err.message); event.target.disabled = false; }
     } }, 'Start')));
 }
 const go = { home: () => show('home'), add: () => show('add'), library: () => { show('library'); filmLook = null; }, settings: () => openSettings() };

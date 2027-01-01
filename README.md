@@ -47,7 +47,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 </p>
 
 **Play it in a browser (beta)**
-- **Make your library play everywhere.** Browsers cannot play the video on a DVD. See which ones need it, as Jellyfin knows what is in each file. Tick a film, a season or a whole show, and get MP4 files that play without Jellyfin having to convert them. New discs can be made that way from the start. [How it works](docs/guide.md#make-it-play-everywhere-beta)
+- **Make your library play everywhere.** Browsers cannot play the video on a DVD. See which ones need it, as Jellyfin knows what is in each file. Tick a film, a season or a whole show, and get MP4 files that play without Jellyfin having to convert them. New discs can be made that way from the start. Choose your usual way once, and change it for any film, also while it is being worked on. [How it works](docs/guide.md#make-it-play-everywhere-beta)
 - **Subtitles become text.** The small pictures on a DVD are read by a model that runs on your own machine, in 11 languages. What it was not sure about is shown next to the picture from the disc, so you can correct it. [More about subtitles](docs/guide.md#subtitles-as-text)
 - **See the difference.** Compare the original and the copy with a slider.
 - **You keep the original** until you delete it yourself, also when a copy takes its place.

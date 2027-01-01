@@ -205,6 +205,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         if (id === 'clear') return reformat.clear(body.sent ? ['sent'] : ['sent', 'failed']);
         if (id === 'stop') return reformat.clear(['waiting', 'fetched']);
         if (id === 'send') return reformat.approve(body.id);
+        if (id === 'change') return reformat.change(body);
         if (id === 'replace') return reformat.replace(body.id);
         if (id === 'restore') return reformat.restore(body.id);
         if (id === 'delete-originals') return reformat.deleteOriginals(body.ids);

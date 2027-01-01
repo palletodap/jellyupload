@@ -32,6 +32,49 @@ The bar on the left has four pages. On a phone it is at the bottom.
 - **Done** shows the latest, with episodes of a season on one line. Press a line to see them one by one, compare, or look at the subtitles. **Clear list** only empties the list. Your files stay in your library.
 - **Not now** hides something you do not need to do, such as checking a few subtitles. You still find it under **Done**.
 
+## The way from start to finish
+
+Everything follows one of these paths. On **Home** you see which step each film is at, and the line **Next** tells what happens afterwards. Press it to change that, also while the film is being worked on.
+
+**A disc**
+
+```mermaid
+flowchart TD
+  A[Insert a disc] --> B{Hands-free?}
+  B -- No --> C[Check the title] --> D[Rip]
+  B -- Yes --> D
+  D --> E{File type}
+  E -- As on the disc --> G{When it is ready}
+  E -- Plays everywhere --> F[Make playable] --> G
+  G -- Send it --> H[Send]
+  G -- Wait for me --> I[You check it on Home] --> H
+  H --> J[In Jellyfin]
+  J -. Subtitles were hard to read .-> K[You correct them]
+```
+
+**A film from your library**
+
+```mermaid
+flowchart TD
+  A[Choose films under Library] --> B[Fetch] --> C[Make playable] --> D{When it is ready}
+  D -- Send it --> F{The original}
+  D -- Wait for me --> E[You watch it on Home] --> F
+  F -- Keep both --> G[The copy is put next to it]
+  F -- One file --> H[The original is moved away] --> I[The copy takes its place]
+  I -. Put back or delete .-> J[Originals under Library]
+```
+
+| You can change | Until |
+| --- | --- |
+| **When it is ready:** send it, or wait for you | It is being sent |
+| **The original:** keep both, or one file | It is being sent |
+| **File type** of a title from a disc | That title is being made playable, or sent |
+| **Do it next:** which of those waiting comes first | It is its turn |
+
+If you say **Wait for me** while a title from a disc is being made playable, it goes on, and then waits under what needs you.
+
+**Your usual way** is under **Settings, Workflow**. It is what happens when you choose nothing else. From the start, films from your library are sent by themselves when you choose several at once, and a single one waits for you. When you press **Make playable**, you can change it for all of them, or press one of them to choose something else just for that. **Do it this way from now on** saves your choice.
+
 ## Adding files
 
 1. Go to **Discs and files** and press **Add files**. Drag files or folders to the window, or choose them. You can also drag them straight to the page. Subtitle files can come along.
@@ -169,7 +212,10 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 > **Made for DVDs.** This is developed for films from DVDs, and tested with them. Files of the types MKV, MP4, M4V, AVI, MOV, TS, M2TS, MPG, MPEG, WMV and WEBM can be chosen, but films from Blu-ray and in 4K have not been tested. The subtitles on a Blu-ray are pictures of another kind (PGS), and do not come along. The colours of films in HDR may look pale. Keep the original of such films, and look at the copy before you use it.
 
 1. Go to **Library**, and tick what you want. The list starts with what can be improved, and **All** shows the rest too. Press the arrow next to a show to see its seasons and episodes. You can tick the whole show, a season, or single episodes, and only those that need it are taken.
-2. Press **Make playable**. Choose what happens to the original, and whether each copy is put in the library by itself when it is ready. Press **Start**.
+2. Press **Make playable**. What is [usual for you](#the-way-from-start-to-finish) is chosen already. Change it for all of them, or for one at a time, and press **Start**.
+
+   ![The window where you choose what happens with each film](flow.png)
+
 3. The rest happens by itself, and you can follow it on **Home**. It often takes in between a quarter and all of the length of the film for each.
 
 ![The library, with what can be improved](library.png)
@@ -245,7 +291,7 @@ Good to know:
 
 ### From a disc, before it is sent
 
-You can get new DVDs this way from the start. Choose **Plays everywhere (MP4)** at **File type** under **More choices** before you rip, or for all discs under **Settings, DVD**. Each title is then converted after it was ripped, and sent as *Name.mp4* with its subtitles **instead of** the MKV file, so there is only one in your library.
+You can get new DVDs this way from the start. Choose **Plays everywhere (MP4)** at **File type** under **More choices** before you rip, or for all discs under **Settings, Workflow**. Each title is then converted after it was ripped, and sent as *Name.mp4* with its subtitles **instead of** the MKV file, so there is only one in your library.
 
 - You can rip the next disc meanwhile. Titles from discs go before those from your library.
 - All audio and subtitles that you keep in the rip come along.

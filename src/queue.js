@@ -422,7 +422,7 @@ export class Queue {
         // An episode without a number waits for one. When everything has been ripped, the user is told.
         if (items.some((i) => ['waiting', 'ripping'].includes(i.rip)) && group.type === 'tv') ready = ready.filter((i) => i.extra || (i.season !== null && i.episode !== null));
         if (!ready.length) continue;
-        try { await this.approve(group.id, ready.map((i) => i.id)); group.error = null; } catch (e) {
+        try { await this.approve(group.id, ready.map((i) => i.id)); group.error = null; if (!group.auto) this.holdBack(group); } catch (e) {
           group.error = e.message;
           if (e.status === 502) group.nextAuto = Date.now() + 30000; // the server is not responding right now
           else group.auto = false; // the user must fix something
@@ -430,17 +430,27 @@ export class Queue {
       }
     } finally { this.approving = false; }
   }
+  // Nothing of it is on the server yet.
+  canChange(i) { return i.status === 'queued' && i !== this.active && !i.sent && !i.finishing; }
+  // Titles from a disc that are waiting to be sent wait for the user instead. They go on being made playable.
+  holdBack(group) { for (const i of this.itemsOf(group, 'queued')) if (i.rip && this.canChange(i)) Object.assign(i, { status: 'review', error: null, nextTry: 0 }); }
   async editGroup(id, input) {
     const group = this.group(id);
     if ('library' in input) group.library = this.settings.libraries(group.type).find((l) => l.id === input.library)?.id ?? null;
-    if ('auto' in input) group.auto = Boolean(input.auto);
-    if (FORMATS.includes(input.format)) group.format = input.format;
+    if ('auto' in input) { group.auto = Boolean(input.auto); if (!group.auto) this.holdBack(group); }
+    if (FORMATS.includes(input.format)) {
+      group.format = input.format;
+      const format = this.formatOf(group);
+      const ending = format === 'original' ? '.mkv' : '.mp4';
+      for (const i of this.itemsOf(group, 'queued')) if (i.rip && this.canChange(i) && !i.copy && !i.copying && !i.copyFailed) Object.assign(i, { format, name: `title${ending}`, dest: i.dest.replace(/\.(mkv|mp4)$/, ending), copyWait: null });
+    }
     if ('tracks' in input) this.pickTracks(group, input.tracks);
     if (input.skipThere) for (const i of this.itemsOf(group)) if (i.rip === 'pending' && i.there) i.selected = false;
     if ('firstEpisode' in input) this.numberEpisodes(group, integer(input.season) ?? 1, integer(input.firstEpisode));
     await this.refresh(group);
     this.save();
     this.onCopy?.();
+    this.kick();
   }
 
   // --- Title and path ---
