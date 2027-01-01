@@ -38,7 +38,8 @@ export class Queue {
     this.discs = new Discs(join(dataDir, 'discs.json'));
     mkdirSync(this.stage, { recursive: true });
     this.sweep(this.stage); // rips that were interrupted
-    const saved = readJson(this.stateFile, { items: [], groups: [] });
+    const saved = readJson(this.stateFile, { items: [], groups: [], named: true });
+    this.named = saved.named ?? false; // see moveFolders
     this.items = new Map(saved.items.map((i) => [i.id, { ...i, status: i.status === 'sending' ? 'queued' : i.status, nextTry: 0 }]));
     // A rip cannot be resumed; the disc is read again after a restart.
     for (const i of this.items.values()) if (i.rip && i.rip !== 'done') this.items.delete(i.id);
@@ -55,6 +56,7 @@ export class Queue {
     this.prune();
     this.seek(this.lost());
     this.measure().catch(() => {});
+    this.moveFolders().catch(() => {});
     this.saver = setInterval(() => this.dirty && this.save(), 2000);
     this.timer = setInterval(() => { this.kick(); this.recheck(); }, Math.min(1000, retryMs));
     this.saver.unref(); this.timer.unref();
@@ -62,7 +64,7 @@ export class Queue {
 
   save() {
     this.dirty = false;
-    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], toScan: [...this.toScan], checks: this.checks, leftovers: this.leftovers });
+    writeJson(this.stateFile, { items: [...this.items.values()], groups: [...this.groups.values()], toScan: [...this.toScan], checks: this.checks, leftovers: this.leftovers, named: this.named });
   }
   applySettings() {
     this.abort?.abort(new Error('The settings were changed'));
@@ -726,7 +728,7 @@ export class Queue {
     const root = this.settings.libraries().find((l) => l.id === group.target).path;
     items.forEach((i, n) => Object.assign(i, {
       status: 'queued', dest: paths[n], sent: 0, error: null, held: false,
-      part: posix.join(root, '.jellyupload', `${i.id}.part`),
+      part: posix.join(root, '.jellymaker', `${i.id}.part`),
     }));
     if (group.waits?.includes(HARD) && !this.itemsOf(group, 'review').some((i) => i.held)) group.waits = null;
     this.save();
@@ -839,6 +841,34 @@ export class Queue {
   }
 
   // --- Sending ---
+  // The folder on the server was called .jellyupload until January 2027. It gets its new name once, before anything else is done
+  // there, and so do the paths that are kept here. Where that is not possible, both stay as they are, and still work.
+  moveFolders(target = this.target) {
+    if (this.named) return Promise.resolve();
+    this.naming ??= (async () => {
+      const mine = [...this.items.values()].map((i) => i.part).concat(this.keptPaths?.() ?? []).filter((p) => p?.includes('/.jellyupload/')).map((p) => p.slice(0, p.indexOf('/.jellyupload/')) || '/');
+      const moved = [];
+      for (const root of new Set([...this.settings.values.libraries.map((l) => l.path).filter(Boolean), ...mine])) {
+        const [from, to] = ['.jellyupload', '.jellymaker'].map((n) => posix.join(root, n));
+        try {
+          const [old, now] = [await target.size(from), await target.size(to)];
+          if (old !== null && now === null) await target.rename(from, to);
+          else if (old !== null || now === null) continue; // both are there, or none
+          moved.push(root);
+        } catch (e) {
+          // Only an answer from the server counts. When there is no connection, it is tried again.
+          if (this.settings.values.storage !== 'local' && ![3, 4].includes(e.code)) throw e;
+          console.error(`${from} could not get its new name: ${e.message}`);
+        }
+      }
+      const path = (p) => { const root = moved.find((r) => p?.startsWith(posix.join(r, '.jellyupload/'))); return root ? posix.join(root, '.jellymaker', p.slice(posix.join(root, '.jellyupload').length)) : p; };
+      for (const i of this.items.values()) if (i.part) i.part = path(i.part);
+      this.onMoved?.(path);
+      this.named = true;
+      this.save();
+    })().finally(() => { this.naming = null; });
+    return this.naming;
+  }
   canSend(i) { return i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.away(i) && !this.needsTiles(i) && !this.needsCopy(i); }
   // Films from the library are moved too, and only one file is moved at a time. Reformat puts its own line here.
   turn(work) { return work(); }
@@ -864,6 +894,7 @@ export class Queue {
     item.status = 'sending';
     item.error = null;
     try {
+      await this.moveFolders(target);
       const partSize = await target.size(item.part);
       const existing = await target.size(item.dest);
       const alreadyMoved = item.finishing && partSize === null && existing === item.size;

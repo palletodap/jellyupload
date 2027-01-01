@@ -21,24 +21,24 @@ test('which disks can be chosen', () => {
     disk('sdb', 'Portable_SSD_T7', [part('sdb1', 'BBBB-0001', 'vfat', { size: 2e8 }), part('sdb2', 'BBBB-0002', 'exfat')]),
     disk('sdc', 'Stick', undefined, { uuid: 'CCCC-0001', fstype: 'vfat', label: 'FAT' }),
     disk('sdd', 'New', undefined),
-    disk('sde', 'Mine', [part('sde1', 'eeee-0001', 'ext4', { mountpoints: ['/media/jellyupload/eeee-0001'] })]),
+    disk('sde', 'Mine', [part('sde1', 'eeee-0001', 'ext4', { mountpoints: ['/media/jellymaker/eeee-0001'] })]),
     disk('sdf', 'Tiny', undefined, { size: 1e9, uuid: 'FFFF-0001', fstype: 'exfat' }),
     disk('sdg', 'Raid', undefined, { uuid: 'abcd-0001', fstype: 'linux_raid_member' }),
     disk('sdh', 'Works', [part('sdh1', 'abcd-0009', 'vfat', { size: 5e11 }), part('sdh2', 'abcd-0002', 'ntfs', { size: 1e11 })]),
     disk('sr0', null, undefined, { type: 'rom' }), disk('zram0', null, undefined),
-  ], '/media/jellyupload');
+  ], '/media/jellymaker');
   assert.deepEqual(found.map((d) => [d.name, d.id, d.problem?.split(/[. ]/)[0] ?? null, d.format]), [['Portable SSD T7', 'BBBB-0002', null, true], ['FAT', 'CCCC-0001', 'FAT32', true], ['New', null, 'Not', true], ['Mine', 'eeee-0001', null, true], ['Raid', 'abcd-0001', 'JellyMaker', false], ['Works', 'abcd-0002', null, true]]);
 });
 
 test('files stay on their disk, and nothing goes elsewhere when it is gone', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-disks-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-disks-'));
   const [base, results, unit, mounts, dev] = ['media', 'results', 'unit', 'mounts', 'dev'].map((n) => join(root, n));
   for (const d of [base, results, dev]) await fs.mkdir(d);
   for (const f of [unit, mounts, join(dev, 'sdb1')]) await fs.writeFile(f, '');
   const lsblk = async () => [disk('sdb', 'T7', [part('sdb1', 'BBBB-0002', 'exfat')])];
   const disks = new Disks({ dataDir: root, base, results, unit, mounts, dev, lsblk });
   const at = join(base, 'BBBB-0002');
-  const plug = async () => { await fs.mkdir(at, { recursive: true }); await fs.writeFile(mounts, `1 2 8:1 /JellyUpload ${at} rw - exfat /dev/sdb1 rw\n`); };
+  const plug = async () => { await fs.mkdir(at, { recursive: true }); await fs.writeFile(mounts, `1 2 8:1 /JellyMaker ${at} rw - exfat /dev/sdb1 rw\n`); };
   const unplug = async () => { await fs.writeFile(mounts, ''); await fs.rename(at, join(root, 'kept')); };
   // Plays the part of the script that runs as root.
   let answer = 'ok';
@@ -88,7 +88,7 @@ test('files stay on their disk, and nothing goes elsewhere when it is gone', asy
 });
 
 test('formatting asks for what was seen and the word', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-format-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-format-'));
   t.after(() => fs.rm(root, { recursive: true }));
   let now = [disk('sdc', 'Stick', undefined, { uuid: 'CCCC-0001', fstype: 'vfat' }), disk('sdb', 'Good', undefined, { uuid: 'BBBB-0001', fstype: 'exfat' })];
   const disks = new Disks({ dataDir: root, base: join(root, 'media'), mounts: join(root, 'none'), lsblk: async () => now });

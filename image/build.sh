@@ -5,7 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(realpath "${1:-jellymaker-usb.iso}")
 base=https://cdimage.debian.org/debian-cd/current/amd64/iso-cd
-cache=${CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/jellyupload}
+cache=${CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/jellymaker}
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 mkdir -p "$cache"
@@ -16,9 +16,9 @@ iso=$(awk '{print $2}' "$work/sums")
 (cd "$cache" && sha256sum -c "$work/sums")
 
 # The answers are added to the installer's start-up file system.
-mkdir -p "$work/add/jellyupload"
+mkdir -p "$work/add/jellymaker"
 cp "$here/preseed.cfg" "$work/add/"
-cp "$here/late.sh" "$here/firstboot.sh" "$work/add/jellyupload/"
+cp "$here/late.sh" "$here/firstboot.sh" "$work/add/jellymaker/"
 (cd "$work/add" && find . | cpio -o -H newc -R 0:0 --quiet | gzip -9n) > "$work/add.gz"
 for name in gtk text; do
   path=/install.amd/initrd.gz
@@ -64,7 +64,7 @@ label text
 CFG
 
 rm -f "$out"
-xorriso -indev "$cache/$iso" -outdev "$out" -boot_image any replay -volid JELLYUPLOAD \
+xorriso -indev "$cache/$iso" -outdev "$out" -boot_image any replay -volid JELLYMAKER \
   -map "$work/gtk.gz" /install.amd/gtk/initrd.gz -map "$work/text.gz" /install.amd/initrd.gz \
   -map "$work/grub.cfg" /boot/grub/grub.cfg -map "$work/isolinux.cfg" /isolinux/isolinux.cfg 2>&1 | tail -3
 ls -lh "$out"

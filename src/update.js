@@ -1,5 +1,5 @@
 // Updates, restarting and turning off from the web UI. The app has no rights to change the system: it leaves a request file in its data folder,
-// and systemd (jellyupload-update.path, set up by install.sh) starts a fixed script as root.
+// and systemd (jellymaker-update.path, set up by install.sh) starts a fixed script as root.
 import { promises as fs } from 'node:fs';
 import { release } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ const REPO = 'https://api.github.com/repos/palletodap/jellymaker';
 const text = (file) => fs.readFile(file, 'utf8').then((s) => s.trim(), () => '');
 
 export class Updater {
-  constructor({ dataDir, busy, api = REPO, unit = '/etc/systemd/system/jellyupload-update.path', results = '/var/lib/jellyupload-update', active = '/run/jellyupload-update', // exists while the script runs
+  constructor({ dataDir, busy, api = REPO, unit = '/etc/systemd/system/jellymaker-update.path', results = '/var/lib/jellymaker-update', active = '/run/jellymaker-update', // exists while the script runs
     app = new URL('..', import.meta.url).pathname, boot = '/boot', kernel = release() }) {
     Object.assign(this, { dataDir, busy, api, unit, results, active, app, boot, kernel });
   }

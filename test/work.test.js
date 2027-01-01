@@ -44,13 +44,13 @@ test('the ring goes up all the way, also when a title is done', () => {
 });
 
 test('the library tells what plays everywhere', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-library-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-library-'));
   const root = join(dir, 'shows');
   const put = (path) => { mkdirSync(join(root, path, '..'), { recursive: true }); writeFileSync(join(root, path), 'x'); };
-  for (const p of ['Alf/Season 01/Alf S01E01.mkv', 'Alf/Season 01/Alf S01E02.mp4', 'Alf/Season 01/Alf S01E03.mkv', 'Alf/Season 01/Alf S01E03 - Browser.mp4', 'Alf/Season 01/Alf S01E01.srt', 'Alf/trailers/Trailer.mkv', 'Bo/Bo S01E01.mp4', 'Empty/readme.txt', '.jellyupload/originals/Old.mkv', 'Loose.avi']) put(p);
+  for (const p of ['Alf/Season 01/Alf S01E01.mkv', 'Alf/Season 01/Alf S01E02.mp4', 'Alf/Season 01/Alf S01E03.mkv', 'Alf/Season 01/Alf S01E03 - Browser.mp4', 'Alf/Season 01/Alf S01E01.srt', 'Alf/trailers/Trailer.mkv', 'Bo/Bo S01E01.mp4', 'Empty/readme.txt', '.jellymaker/originals/Old.mkv', 'Loose.avi']) put(p);
   const settings = new Settings(join(dir, 'settings.json'));
   settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'tv', name: 'Shows', path: root }] }));
-  const queue = { stage: join(dir, 'stage'), nextCopy: () => null, seek() {} };
+  const queue = { stage: join(dir, 'stage'), nextCopy: () => null, seek() {}, moveFolders() {} };
   const reformat = new Reformat({ dataDir: dir, settings, queue });
   reformat.pump = () => {};
   const see = async (...more) => Object.fromEntries((await reformat.overview(root, ...more)).titles.map((t) => [t.name, [t.files.length, t.files.filter((f) => f.state === 'plays').length, t.files.filter((f) => f.listed).length]]));
@@ -94,7 +94,7 @@ test('paths in Jellyfin become ours', () => {
   assert.equal(at('/movies', '/a/movies').path('/a/movies2/B.mkv'), null);
 });
 test('the library is read from Jellyfin, and from the files when that does not work', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-jellyfin-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-jellyfin-'));
   const root = join(dir, 'shows');
   for (const n of [1, 2, 3]) { mkdirSync(join(root, 'Alf (1986)'), { recursive: true }); writeFileSync(join(root, 'Alf (1986)', `Alf S01E0${n}.mkv`), 'x'); }
   let base = '/data/shows';
@@ -108,7 +108,7 @@ test('the library is read from Jellyfin, and from the files when that does not w
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const settings = new Settings(join(dir, 'settings.json'));
   settings.update(settings.merge({ storage: 'local', jellyfinUrl: `http://127.0.0.1:${server.address().port}`, jellyfinKey: 'k', libraries: [{ type: 'tv', name: 'Shows', path: root }] }));
-  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null, seek() {} } });
+  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null, seek() {}, moveFolders() {} } });
   reformat.pump = () => {};
   const { why, titles } = await reformat.overview(root);
   assert.equal(why, null);
@@ -134,10 +134,10 @@ test('the library is read from Jellyfin, and from the files when that does not w
 });
 
 test('what happens next can be changed until it is sent', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-change-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-change-'));
   const settings = new Settings(join(dir, 'settings.json'));
   settings.update(settings.merge({ storage: 'local', whenReady: 'nonsense', libraries: [{ type: 'movie', name: 'Movies', path: '/m' }] }));
-  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null, seek() {} } });
+  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null, seek() {}, moveFolders() {} } });
   reformat.pump = () => {};
   assert.deepEqual(reformat.state().usual, { whenReady: 'many', original: 'one', keepAudio: 'all', keepSubs: 'mine', audioLangs: ['en'], subLangs: ['en'] });
   reformat.add({ files: [{ path: '/m/a.mkv' }, { path: '/m/b.mkv', auto: false, replace: true }, { path: '/m/c.mkv' }], auto: true });
@@ -194,7 +194,7 @@ test('the speed is what it is now, and not since the start', () => {
 });
 
 test('a disc waits while a film from the library is moved', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-turn-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-turn-'));
   const settings = new Settings(join(dir, 'settings.json'));
   const queue = new Queue({ dataDir: dir, settings, pollMs: 1e6 });
   const reformat = new Reformat({ dataDir: dir, settings, queue });
@@ -232,7 +232,7 @@ test('a language is known by its codes, and by what others call it', () => {
 });
 
 test('the same subtitles twice are removed from the library', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-twins-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-twins-'));
   const film = join(dir, 'movies', 'Heat (1995)');
   mkdirSync(film, { recursive: true });
   const srt = (word) => Array.from({ length: 30 }, (_, n) => `${n + 1}\n00:00:${String(n + 10)},000 --> 00:00:${String(n + 10)},900\n${word} ${n}\n`).join('\n');
@@ -242,7 +242,7 @@ test('the same subtitles twice are removed from the library', async () => {
   const settings = new Settings(join(dir, 'settings.json'));
   settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
   const changed = [];
-  const queue = { stage: join(dir, 'stage'), nextCopy: () => null, seek() {}, items: new Map(), changed: (root) => changed.push(root), save() {} };
+  const queue = { stage: join(dir, 'stage'), nextCopy: () => null, seek() {}, moveFolders() {}, items: new Map(), changed: (root) => changed.push(root), save() {} };
   const reformat = new Reformat({ dataDir: dir, settings, queue });
   reformat.pump = () => {};
   const path = join(film, 'Heat (1995).mkv');
@@ -269,12 +269,12 @@ test('a few lines that were hard to read do not stop a film', () => {
 });
 
 test('the original language is kept with those of the user', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-sound-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-sound-'));
   const settings = new Settings(join(dir, 'settings.json'));
   settings.update(settings.merge({ storage: 'local', audioLangs: 'da,en', libraries: [{ type: 'movie', name: 'Movies', path: '/m' }] }));
   const asked = [];
   const tmdb = { details: async (type, id) => { asked.push([type, id]); return { originalLang: 'ja' }; }, guess: async ({ title, year }) => { asked.push([title, year]); return { certain: title !== 'Odd', match: { originalLang: 'de' } }; } };
-  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null, seek() {}, tmdb } });
+  const reformat = new Reformat({ dataDir: dir, settings, queue: { stage: join(dir, 'stage'), nextCopy: () => null, seek() {}, moveFolders() {}, tmdb } });
   const all = ['ja', 'de', 'fr', 'da', null].map((lang, index) => ({ index, lang }));
   const see = async (path, audio = all) => { const job = { path, root: '/m', type: 'movie', notes: [] }; return [(await reformat.mySound(job, audio)).map((a) => a.lang).join(), job.notes.length]; };
   assert.deepEqual(await see('/m/Spirited Away (2001) [tmdbid-129]/Spirited Away (2001).mkv'), ['ja,da,', 0]);
@@ -289,7 +289,7 @@ test('the original language is kept with those of the user', async () => {
 });
 
 test('a title from a disc waits when its subtitles were hard to read', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-held-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-held-'));
   const settings = new Settings(join(dir, 'settings.json'));
   settings.update(settings.merge({ storage: 'local', hardSubs: 'ask', ripFormat: 'mp4', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
   const queue = new Queue({ dataDir: dir, settings, tmdbBase: 'http://127.0.0.1:1' });
@@ -331,7 +331,7 @@ test('a title from a disc waits when its subtitles were hard to read', async () 
 });
 
 test('a disc is saved as it is, or as the user prefers', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-way-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-way-'));
   const settings = new Settings(join(dir, 'settings.json'));
   settings.update(settings.merge({ storage: 'local', ripFormat: 'mp4', audioLangs: 'da', subLangs: 'da', otherLangs: 'drop', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
   const queue = new Queue({ dataDir: dir, settings, tmdbBase: 'http://127.0.0.1:1' });
@@ -370,7 +370,7 @@ test('a disc is saved as it is, or as the user prefers', async () => {
 });
 
 test('a transfer tells how fast it goes, and how much there is left', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-flow-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-flow-'));
   const settings = new Settings(join(dir, 'settings.json'));
   const queue = new Queue({ dataDir: dir, settings, tmdbBase: 'http://127.0.0.1:1' });
   const reformat = new Reformat({ dataDir: dir, settings, queue });

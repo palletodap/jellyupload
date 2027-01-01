@@ -194,6 +194,8 @@ export class Reformat {
     for (const o of this.originals) if (!o.files?.includes(o.path)) this.queue.forget(o.path);
     this.queue.lostCopies = () => this.jobs.filter((j) => j.seen === 'no' && j.status === 'sent').map((j) => ({ id: j.id, path: j.sent?.[0], root: j.root }));
     this.queue.seek(this.queue.lostCopies());
+    this.queue.keptPaths = () => this.originals.map((o) => o.kept);
+    this.queue.onMoved = (path) => { for (const o of this.originals) o.kept = path(o.kept); this.save(); };
     // Jellyfin is asked to scan when these are done.
     this.queue.turn = (work) => this.turn(work);
     this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
@@ -261,7 +263,7 @@ export class Reformat {
   }
   async withTarget(work) {
     const target = createTarget({ ...this.settings.values }, (hostKey) => { this.settings.values.hostKey = hostKey; this.settings.save(); });
-    try { return await work(target); } finally { target.close(); }
+    try { await this.queue.moveFolders(target); return await work(target); } finally { target.close(); }
   }
   async list(path) {
     if (!path) return { path: null, dirs: this.libraries().map((l) => ({ name: l.name, path: l.path })), files: [] };
@@ -888,7 +890,7 @@ export class Reformat {
     await this.withTarget(async (target) => {
       for (const f of touched) if (!job.sent.includes(f.to) && (await target.size(f.to)) !== null) throw Object.assign(new HttpError(409, `${posix.basename(f.to)} is already there. Remove it first`), { final: true });
       for (const [n, f] of touched.entries()) {
-        const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-text-${n}.part`);
+        const part = posix.join(job.root, '.jellymaker', `reformat-${job.id}-text-${n}.part`);
         await target.mkdirp(posix.dirname(part));
         await sendFile(target, join(folder, f.from), part, { offset: 0, exists: false });
         await target.rename(part, f.to, true);
@@ -1023,7 +1025,7 @@ export class Reformat {
           await this.stream('send', job.id, total, async (tell) => {
             for (const [n, f] of files.entries()) {
               if (placed.has(f)) continue;
-              const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-${n}.part`);
+              const part = posix.join(job.root, '.jellymaker', `reformat-${job.id}-${n}.part`);
               await target.mkdirp(posix.dirname(part));
               parts[n] = part;
               await sendFile(target, join(job.folder, f.from), part, { offset: 0, exists: false, signal, onProgress: (p) => { tell(before + p); this.progress(job, from, (before + p) / total); } });
@@ -1051,7 +1053,7 @@ export class Reformat {
     if (job.replace && !job.moved) {
       if ((await target.size(job.path)) !== job.size) throw Object.assign(new Error('The original is not the same file any more'), { final: true });
       // Jellyfin does not look in folders with a dot. It is on the same disk, so nothing is copied.
-      const kept = posix.join(job.root, '.jellyupload', 'originals', posix.relative(job.root, job.path));
+      const kept = posix.join(job.root, '.jellymaker', 'originals', posix.relative(job.root, job.path));
       if ((await target.size(kept)) !== null) throw Object.assign(new Error('There is already an original with this name among those that were replaced'), { final: true });
       await target.mkdirp(posix.dirname(kept));
       job.moved = true;

@@ -1,9 +1,9 @@
 #!/bin/sh
 # Runs at the end of the Debian installation: sets up JellyMaker to be installed on the first start.
 set -e
-cp /jellyupload/firstboot.sh /target/usr/local/sbin/jellyupload-firstboot
-chmod 755 /target/usr/local/sbin/jellyupload-firstboot
-cat > /target/etc/systemd/system/jellyupload-firstboot.service <<'UNIT'
+cp /jellymaker/firstboot.sh /target/usr/local/sbin/jellymaker-firstboot
+chmod 755 /target/usr/local/sbin/jellymaker-firstboot
+cat > /target/etc/systemd/system/jellymaker-firstboot.service <<'UNIT'
 [Unit]
 Description=Install JellyMaker
 Wants=network-online.target
@@ -12,7 +12,7 @@ Before=getty@tty1.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/jellyupload-firstboot
+ExecStart=/usr/local/sbin/jellymaker-firstboot
 StandardInput=tty
 StandardOutput=tty
 StandardError=tty
@@ -22,4 +22,4 @@ TTYReset=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
-in-target systemctl enable jellyupload-firstboot.service
+in-target systemctl enable jellymaker-firstboot.service

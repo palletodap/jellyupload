@@ -59,7 +59,7 @@ The PC restarts and installs JellyMaker, which often takes 5 to 15 minutes. If i
 
 ## 4. Set it up
 
-Open the address in a browser on your normal computer or phone, for example `http://192.168.1.50`. `http://jellymaker.local` works on most devices too, or `http://jellyupload.local` if the machine was installed before the program changed its name. Write `http`, not `https`.
+Open the address in a browser on your normal computer or phone, for example `http://192.168.1.50`. `http://jellymaker.local` works on most devices too. Write `http`, not `https`.
 
 **Choose a password right away.** The first person to open the page sets it. Then open each of these under **Settings**, and press **Save changes** when you are done. What is missing is marked:
 
@@ -131,7 +131,7 @@ If you need it, [connect with SSH](#connect-with-ssh) and run this once:
 wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/dvdcss.sh | sudo bash
 ```
 
-It adds libdvdcss from VideoLAN, the makers of VLC. Getting around copy protection is restricted in some countries, so check the rules where you live. Press **Read again** at the drive afterwards. It is kept, and renewed when needed, when you update. To remove it, type `sudo rm /usr/local/bin/jellyupload-dvdcss`.
+It adds libdvdcss from VideoLAN, the makers of VLC. Getting around copy protection is restricted in some countries, so check the rules where you live. Press **Read again** at the drive afterwards. It is kept, and renewed when needed, when you update. To remove it, type `sudo rm /usr/local/bin/jellymaker-dvdcss`.
 
 Some discs may still not open, for example when the region of the drive does not match the disc.
 
@@ -223,8 +223,8 @@ Continue with [Set it up](#4-set-it-up).
 | `Permission denied` with SSH | Check the username and password for the upload machine. Capital letters matter |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Normal if you have just reinstalled Debian. Run `ssh-keygen -R 192.168.1.50` on your normal computer with your own address, and try again |
 | `is not in the sudoers file` or `sudo: command not found` | A root password was set while installing Debian yourself. The easiest fix is to install again and leave it empty |
-| The page does not open | Use `http://` and the number address. Then run `sudo systemctl restart jellyupload` on the machine |
+| The page does not open | Use `http://` and the number address. Then run `sudo systemctl restart jellymaker` on the machine |
 | The server's SSH key has changed | Normal if the server was reinstalled. Otherwise find out why first. Turn on **Forget the server key** under **Settings, Connection, Advanced**, and save |
 | The drive keeps saying *Reading* | Press **Eject** or open the tray. Wipe the disc from the middle outwards, put it back, or try it in another drive |
 | The DVD drive is not found | Try another USB port directly on the machine, not through a hub without its own power supply |
-| Something else | Run `sudo journalctl -u jellyupload -n 50`, and [open an issue](https://github.com/palletodap/jellymaker/issues) with what it says. Remove private details first |
+| Something else | Run `sudo journalctl -u jellymaker -n 50`, and [open an issue](https://github.com/palletodap/jellymaker/issues) with what it says. Remove private details first |

@@ -1,5 +1,5 @@
 // Extra disks that rips and files can be kept on until they are uploaded. Only root may connect a disk, so the program
-// leaves a request, and /usr/local/sbin/jellyupload-disk (see install.sh) does the work.
+// leaves a request, and /usr/local/sbin/jellymaker-disk (see install.sh) does the work.
 import { execFile } from 'node:child_process';
 import { promises as fs, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,19 +35,19 @@ export function usable(devices, base) {
 }
 
 export class Disks {
-  constructor({ dataDir, base = '/media/jellyupload', results = '/run/jellyupload-disk', unit = '/etc/systemd/system/jellyupload-disk.path', mounts = '/proc/self/mountinfo', dev = '/dev', lsblk } = {}) {
+  constructor({ dataDir, base = '/media/jellymaker', results = '/run/jellymaker-disk', unit = '/etc/systemd/system/jellymaker-disk.path', mounts = '/proc/self/mountinfo', dev = '/dev', lsblk } = {}) {
     Object.assign(this, { dataDir, base, results, unit, mounts, dev, resting: new Set(), tried: new Map() });
     this.lsblk = lsblk ?? (() => new Promise((resolve, reject) => {
       execFile('lsblk', ['-J', '-b', '-o', 'NAME,UUID,FSTYPE,LABEL,SIZE,MODEL,TYPE,MOUNTPOINTS,RO,TRAN'], { timeout: 10000 }, (e, out) => (e ? reject(e) : resolve(JSON.parse(out).blockdevices)));
     }));
   }
-  // The folder JellyUpload on the disk is connected here.
+  // The folder JellyMaker on the disk is connected here.
   folder(id) { return join(this.base, id); }
   // Connected and still there. A disk that was pulled out stays in the list of mounts, but its device is gone.
   connected(id) {
     try {
       const line = readFileSync(this.mounts, 'utf8').split('\n').findLast((l) => l.split(' ')[4] === this.folder(id));
-      if (!line?.split(' ')[3].endsWith('/JellyUpload')) return false;
+      if (!line?.split(' ')[3].endsWith('/JellyMaker')) return false;
       const device = line.split(' - ')[1].split(' ')[1];
       return existsSync(join(this.dev, device.replace(/^\/dev\//, '')));
     } catch { return false; }

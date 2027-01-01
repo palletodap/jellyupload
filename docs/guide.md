@@ -209,7 +209,7 @@ For the days when you just want to feed the drives and look through it all later
 Rips are kept on the JellyMaker machine until they have been sent. If its own disk is small, plug in another one, such as a USB SSD, even if it is only for a while.
 
 1. Plug it in, and go to **Settings, Storage**.
-2. Choose the disk. Model, format and USB or built-in are shown, so you can tell two of the same size apart. From then on, new rips and files go in a folder called `JellyUpload` on it, which is what JellyMaker was called before. Nothing else on the disk is touched.
+2. Choose the disk. Model, format and USB or built-in are shown, so you can tell two of the same size apart. From then on, new rips and files go in a folder called `JellyMaker` on it. Nothing else on the disk is touched.
 3. Press **Disconnect** before you unplug it.
 
 - **The format** should be exFAT, NTFS (Windows) or ext4 (Linux). FAT32 does not work, as it cannot hold files over 4 GB.
@@ -224,7 +224,7 @@ Rips are kept on the JellyMaker machine until they have been sent. If its own di
 
 **Space in your library** under **Discs and files** shows how full the disk is that your movies and shows end up on. If they are on the same disk, it is counted once; if they are on different disks, each has its own bar. It turns orange below 50 GB free and red below 10 GB. A few SFTP servers do not tell, and then it is not shown. **Home** tells you when there is less than 10 GB left.
 
-- A file only appears in your library when it is complete. Until then it is in a `.jellyupload` folder next to your movies and shows.
+- A file only appears in your library when it is complete. Until then it is in a `.jellymaker` folder next to your movies and shows.
 - If the connection drops, it continues where it left off.
 - If a file with the same name exists, you are asked before it is replaced.
 - Jellyfin can be asked to scan afterwards. Set it up under **Settings, Jellyfin**. It happens when everything has been sent, and only the libraries that got something new are scanned. If a disc is still being ripped with **Send when ripped**, or more copies are on their way, JellyMaker waits for them, but not for more than an hour. **Test Jellyfin** tells which library in Jellyfin belongs to each of yours. When one cannot be found, all are scanned.
@@ -277,7 +277,7 @@ When the copies are not put in place by themselves, they wait on **Home**. Press
 
 The copy is an MP4 file with H.264 video and AAC audio. When you start, you choose what happens with the original:
 
-- **Replace it.** This is what is usual. The copy gets the name of the original, so there is only one in Jellyfin. The original is not deleted, but moved to the folder `.jellyupload/originals` in the library, which Jellyfin does not look in. It still takes up space there, until you delete it under **Library**.
+- **Replace it.** This is what is usual. The copy gets the name of the original, so there is only one in Jellyfin. The original is not deleted, but moved to the folder `.jellymaker/originals` in the library, which Jellyfin does not look in. It still takes up space there, until you delete it under **Library**.
 - **Keep it too.** The copy is called *Name - Browser.mp4*, and is put next to the original. For movies, Jellyfin shows it under **Version**. An episode may be shown twice.
 
 If you kept both, you can press **Details** and **Replace the original** later, as long as it is under **Finished**.
@@ -366,8 +366,8 @@ The phone must be on the same network as the machine.
 - **Updates:** press **Update now** under **Settings, System**. It also updates Debian, and keeps your settings and queue. It cannot be done while a drive is ripping, or while a film is being made playable. If more are waiting, press **Pause the rest** on **Home**, wait until it says that you can update, and press **Go on** afterwards.
 - **Saving power:** press **Shut down**, or let the machine turn itself off when it has not been used for a while. It never does that during a rip, while something is being sent or made playable, or while someone is logged in over SSH, and the page warns five minutes before. Titles waiting for you are kept. Use the power button to turn it on again.
 - **Log out** is at the bottom of **Settings**.
-- **Passwords and keys** are stored unencrypted in `/var/lib/jellyupload/settings.json`, readable only by the service and root.
-- **Log:** `sudo journalctl -u jellyupload`. It also has the average speed of each rip.
-- **Forgotten password:** stop the service with `sudo systemctl stop jellyupload`, change `"auth"` to `null` in `settings.json`, start it with `sudo systemctl start jellyupload`, and choose a new one.
+- **Passwords and keys** are stored unencrypted in `/var/lib/jellymaker/settings.json`, readable only by the service and root.
+- **Log:** `sudo journalctl -u jellymaker`. It also has the average speed of each rip.
+- **Forgotten password:** stop the service with `sudo systemctl stop jellymaker`, change `"auth"` to `null` in `settings.json`, start it with `sudo systemctl start jellymaker`, and choose a new one.
 
 Something not working? See [Problems](install.md#problems).

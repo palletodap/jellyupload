@@ -66,7 +66,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         const dirs = [...new Set(draft.libraries.map((l) => l.path).filter(Boolean))];
         for (const dir of dirs) {
           try { await target.list(dir); } catch (e) { throw new Error(`Cannot read ${dir}: ${e.message}`); }
-          try { await target.mkdirp(posix.join(dir, '.jellyupload')); } catch (e) { throw new Error(`Cannot write to ${dir}: ${e.message}`); }
+          try { await target.mkdirp(posix.join(dir, '.jellymaker')); } catch (e) { throw new Error(`Cannot write to ${dir}: ${e.message}`); }
         }
         return dirs.length ? 'The connection works and the folders are writable' : 'The connection works. Now choose the folders under Libraries';
       });
@@ -142,17 +142,19 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     return res;
   }
 
+  // Those who were logged in when the program was called JellyUpload stay so, and a page that was open then still works.
+  const NO_OLD = 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0';
   const login = (req, res) => {
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-    res.setHeader('set-cookie', `jellyupload=${settings.issueToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
+    res.setHeader('set-cookie', [`jellymaker=${settings.issueToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`, NO_OLD]);
   };
-  const authed = (req) => settings.validToken(/(?:^|;\s*)jellyupload=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]);
+  const authed = (req) => [...(req.headers.cookie ?? '').matchAll(/(?:^|;\s*)jelly(?:maker|upload)=([^;]+)/g)].some(([, token]) => settings.validToken(token));
 
   async function api(req, res, url) {
     const [, , area, id, action] = url.pathname.split('/');
     const route = `${req.method} ${area}${id ? '/:id' : ''}${action ? `/${action}` : ''}`;
     // Another site cannot set this header without CORS permission, which is never granted.
-    if (req.method !== 'GET' && req.headers['x-jellyupload'] !== '1') throw new HttpError(403, 'Rejected');
+    if (req.method !== 'GET' && (req.headers['x-jellymaker'] ?? req.headers['x-jellyupload']) !== '1') throw new HttpError(403, 'Rejected');
 
     if (route === 'GET session') return { setup: !settings.auth, loggedIn: authed(req) };
     if (route === 'POST setup') {
@@ -170,7 +172,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
 
     if (!WATCHING.includes(route)) idle.used();
     switch (route) {
-      case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
+      case 'POST logout': res.setHeader('set-cookie', ['jellymaker=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0', NO_OLD]); return;
       case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), work: work.state(), drives: drives.state(), power: idle.state(), auto: { way: settings.values.discWay, format: settings.values.ripFormat, careful: settings.values.hardSubs === 'ask', rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST scan': return queue.scanNow();

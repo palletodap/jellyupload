@@ -293,7 +293,7 @@ export class MakeMkv {
   }
 }
 
-// The first edition of jellyupload-dvdcss kept a file for every small piece it read. There should be one for each video file on a disc.
+// The first edition of jellymaker-dvdcss kept a file for every small piece it read. There should be one for each video file on a disc.
 async function tidyKeys(dir) {
   for (const name of await fs.readdir(dir)) {
     const disc = join(dir, name);

@@ -15,7 +15,7 @@ async function until(check) {
 }
 
 test('from upload to finished file', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-'));
   const film = join(root, 'film');
   const serier = join(root, 'serier');
   await fs.mkdir(join(film, '101 Dalmatinere - Hund og hund imellem (1961)'), { recursive: true });
@@ -27,7 +27,7 @@ test('from upload to finished file', async (t) => {
 
   let cookie = '';
   const call = async (method, path, body, raw) => {
-    const res = await fetch(`${base}/api/${path}`, { method, headers: { cookie, 'x-jellyupload': '1' }, body: raw ? body : body && JSON.stringify(body) });
+    const res = await fetch(`${base}/api/${path}`, { method, headers: { cookie, 'x-jellymaker': '1' }, body: raw ? body : body && JSON.stringify(body) });
     if (res.headers.get('set-cookie')) cookie = res.headers.get('set-cookie').split(';')[0];
     return { status: res.status, ...(await res.json()) };
   };
@@ -83,7 +83,7 @@ test('from upload to finished file', async (t) => {
     await call('POST', `items/${id}/overwrite`);
     await until(async () => (await find(id)).item.status === 'done');
     assert.equal(await fs.readFile(dest, 'utf8'), 'new version');
-    assert.deepEqual(await fs.readdir(join(film, '.jellyupload')), []);
+    assert.deepEqual(await fs.readdir(join(film, '.jellymaker')), []);
   });
   await t.test('local copy is kept, can be sent again and is deleted when due', async () => {
     await call('PUT', 'settings', { keepDays: '3' });
@@ -132,7 +132,7 @@ test('from upload to finished file', async (t) => {
 });
 
 test('how full the library disks are', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-space-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-space-'));
   for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
   const { queue, settings } = createApp({ dataDir: join(root, 'data'), retryMs: 20 });
   t.after(async () => { await queue.close(); await fs.rm(root, { recursive: true }); });
@@ -161,7 +161,7 @@ test('how full the library disks are', async (t) => {
 });
 
 test('what is kept on a disk, and cleaning up', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-kept-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-kept-'));
   const { queue } = createApp({ dataDir: join(root, 'data'), retryMs: 1e6 });
   t.after(async () => { await queue.close(); await fs.rm(root, { recursive: true }); });
   const put = async (name) => { const path = join(queue.stage, name); await fs.mkdir(join(path, '..'), { recursive: true }); await fs.writeFile(path, 'x'.repeat(5000)); };
@@ -191,7 +191,7 @@ test('what is kept on a disk, and cleaning up', async (t) => {
 });
 
 test('the page can be put on a home screen', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-home-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-home-'));
   const app = createApp({ dataDir: join(root, 'data') });
   const base = await listen(app.server);
   t.after(async () => { app.server.close(); app.server.closeAllConnections(); await app.queue.close(); await fs.rm(root, { recursive: true }); });
@@ -202,4 +202,68 @@ test('the page can be put on a home screen', async (t) => {
   assert.equal(manifest.display, 'standalone');
   // Everything is there without logging in, as phones ask for it on their own.
   for (const path of [...links, ...manifest.icons.map((i) => i.src)]) assert.equal((await fetch(base + path)).status, 200, path);
+});
+
+test('what is left from when it was called JellyUpload gets the new name', async (t) => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-named-'));
+  const [film, tv, both] = ['film', 'tv', 'both'].map((n) => join(root, n));
+  const data = join(root, 'data');
+  for (const d of [join(film, '.jellyupload/originals/Heat (1995)'), tv, join(both, '.jellyupload'), join(both, '.jellymaker'), join(data, 'stage')]) await fs.mkdir(d, { recursive: true });
+  await fs.writeFile(join(film, '.jellyupload/originals/Heat (1995)/Heat (1995).mkv'), 'original');
+  await fs.writeFile(join(film, '.jellyupload/aaaa.part'), 'half');
+  const item = (id, dir) => ({ id, group: 'g', kind: 'video', name: `${id}.mkv`, size: 9, received: 9, status: 'conflict', dest: join(dir, `${id}.mkv`), part: join(dir, '.jellyupload', `${id}.part`) });
+  const original = { id: 'o', name: 'Heat', path: join(film, 'Heat (1995)/Heat (1995).mkv'), kept: join(film, '.jellyupload/originals/Heat (1995)/Heat (1995).mkv'), size: 8, root: film, files: [join(film, 'Heat (1995)/Heat (1995).mp4')] };
+  await fs.writeFile(join(data, 'settings.json'), JSON.stringify({ auth: null, values: { storage: 'local', libraries: [{ id: 'f', name: 'Film', type: 'movie', path: film }, { id: 't', name: 'TV', type: 'tv', path: tv }] } }));
+  const write = async () => {
+    await fs.writeFile(join(data, 'queue.json'), JSON.stringify({ items: [item('aaaa', film), item('bbbb', both)], groups: [{ id: 'g', name: 'Heat', type: 'movie', match: {} }] }));
+    await fs.writeFile(join(data, 'reformat.json'), JSON.stringify({ jobs: [], originals: [original] }));
+  };
+  const open = () => createApp({ dataDir: data, retryMs: 1e6 });
+  const close = async (app) => { await app.reformat.close(); await app.drives.close(); await app.queue.close(); };
+  t.after(() => fs.rm(root, { recursive: true }));
+  const right = async (app) => {
+    await until(() => app.queue.named);
+    assert.equal(app.queue.items.get('aaaa').part, join(film, '.jellymaker/aaaa.part'));
+    assert.equal(app.queue.items.get('bbbb').part, join(both, '.jellyupload/bbbb.part')); // both are there, so nothing is touched
+    assert.equal(await fs.readFile(app.reformat.originals[0].kept, 'utf8'), 'original');
+    assert.match(app.reformat.originals[0].kept, /\.jellymaker\/originals/);
+    assert.deepEqual(await fs.readdir(film), ['.jellymaker']);
+    assert.deepEqual(await fs.readdir(tv), []);
+    assert.equal(JSON.parse(await fs.readFile(join(data, 'queue.json'), 'utf8')).named, true);
+  };
+  await write();
+  let app = open();
+  await right(app);
+  await close(app);
+
+  // The power went when the folder had been moved, but the paths had not been saved.
+  await write();
+  app = open();
+  await right(app);
+
+  // No connection: nothing is changed, and it is tried again.
+  const { queue } = app;
+  const gone = { size: async () => { throw new Error('The SFTP connection was closed'); } };
+  Object.assign(queue, { named: false });
+  Object.assign(queue.settings.values, { storage: 'sftp' });
+  await assert.rejects(queue.moveFolders(gone), /closed/);
+  assert.equal(queue.named, false);
+  // The server says no: the old name is kept, and still works.
+  queue.items.get('aaaa').part = join(film, '.jellyupload/aaaa.part');
+  await queue.moveFolders({ size: async (p) => (p.endsWith('.jellyupload') ? 1 : null), rename: async () => { throw Object.assign(new Error('Permission denied'), { code: 3 }); } });
+  assert.equal(queue.items.get('aaaa').part, join(film, '.jellyupload/aaaa.part'));
+  assert.equal(queue.named, true);
+
+  // Those who were logged in stay so, and pages that are open still work. Logging out counts for both names.
+  const base = await listen(app.server);
+  const ask = async (method, path, headers, body) => { const res = await fetch(`${base}/api/${path}`, { method, headers, body: body && JSON.stringify(body) }); return { status: res.status, cookies: res.headers.getSetCookie(), ...(await res.json()) }; };
+  assert.equal((await ask('POST', 'setup', {}, { password: 'hemmeligt' })).status, 403);
+  const { cookies } = await ask('POST', 'setup', { 'x-jellyupload': '1' }, { password: 'hemmeligt' });
+  const token = /^jellymaker=([^;]+)/.exec(cookies[0])[1];
+  for (const name of ['jellymaker', 'jellyupload']) assert.equal((await ask('GET', 'session', { cookie: `a=b; ${name}=${token}` })).loggedIn, true);
+  assert.equal((await ask('GET', 'session', { cookie: 'jellyupload=wrong' })).loggedIn, false);
+  const out = await ask('POST', 'logout', { cookie: `jellyupload=${token}`, 'x-jellymaker': '1' });
+  assert.ok(out.cookies.some((c) => c.startsWith('jellyupload=;')) && out.cookies.some((c) => c.startsWith('jellymaker=;')));
+  app.server.close(); app.server.closeAllConnections();
+  await close(app);
 });

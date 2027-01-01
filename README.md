@@ -146,8 +146,6 @@ JellyMaker stands on the work of others:
 - [MKVToolNix](https://mkvtoolnix.download) sorts audio and subtitles.
 - [Jellyfin](https://jellyfin.org) is what it is all for. JellyMaker is not affiliated with the Jellyfin project.
 
-JellyMaker was called JellyUpload until January 2027, and the service and folders on the machine still are.
-
 ## License
 
 [MIT](LICENSE). The programs above have their own licenses.

@@ -37,7 +37,7 @@ const bytes = (n) => (n >= 1e12 ? `${(n / 1e12).toFixed(2)} TB` : n >= 1e9 ? `${
 
 async function api(method, path, body, raw, signal) {
   const res = await fetch(`/api/${path}`, {
-    method, headers: { 'x-jellyupload': '1', ...(body && !raw && { 'content-type': 'application/json' }) },
+    method, headers: { 'x-jellymaker': '1', ...(body && !raw && { 'content-type': 'application/json' }) },
     body: raw ? body : body && JSON.stringify(body), signal,
   });
   const data = await res.json().catch(() => ({ error: `The server responded with ${res.status}` }));

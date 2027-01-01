@@ -1,4 +1,4 @@
-// Reads copy protected parts of a disc through jellyupload-dvdcss, a small program that dvdcss.sh installs for those who want it.
+// Reads copy protected parts of a disc through jellymaker-dvdcss, a small program that dvdcss.sh installs for those who want it.
 import { spawn } from 'node:child_process';
 
 const SECTOR = 2048;
@@ -6,7 +6,7 @@ const MOST = 64; // sectors at a time
 const PATIENCE = 90000; // finding a key can take a while when the drive will not give it
 
 // Returns { read(start, sector, count), close() }, where start is the first sector of the video file, or null when it is not installed.
-export async function unlock(path, { program = process.env.JELLYUPLOAD_DVDCSS || '/usr/local/bin/jellyupload-dvdcss', cache, signal } = {}) {
+export async function unlock(path, { program = process.env.JELLYMAKER_DVDCSS || '/usr/local/bin/jellymaker-dvdcss', cache, signal } = {}) {
   const child = spawn(program, [path], { stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL', env: { ...process.env, ...(cache && { DVDCSS_CACHE: cache }) } });
   const started = await new Promise((resolve) => { child.once('spawn', () => resolve(true)); child.once('error', () => resolve(false)); });
   child.on('error', () => {});

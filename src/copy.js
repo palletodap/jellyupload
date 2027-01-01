@@ -91,7 +91,7 @@ const run = (args, signal) => new Promise((resolve, reject) => {
   });
 });
 
-// Reads sectors, from the drive or through jellyupload-dvdcss when that is installed.
+// Reads sectors, from the drive or through jellymaker-dvdcss when that is installed.
 async function reader(path, start, options) {
   const key = await unlock(path, options);
   if (key) return { read: (at, count) => key.read(start, start + at, count), close: () => key.close(), keyed: true };
@@ -107,7 +107,7 @@ async function reader(path, start, options) {
   };
 }
 
-// Whether a title needs jellyupload-dvdcss and it is missing. Looks at a piece in the middle, as the start is often open.
+// Whether a title needs jellymaker-dvdcss and it is missing. Looks at a piece in the middle, as the start is often open.
 export async function needsKey(path, title, starts, options) {
   const cell = title.cells.reduce((a, b) => (b.last - b.first > a.last - a.first ? b : a));
   const source = await reader(path, starts.get(cell.set), options);

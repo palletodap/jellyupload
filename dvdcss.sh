@@ -3,12 +3,12 @@
 #   wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/dvdcss.sh | sudo bash
 # It downloads libdvdcss from VideoLAN, the makers of VLC, and builds a small program that reads through it.
 # Getting around copy protection is restricted in some countries. Check the rules where you live.
-# To remove it again: sudo rm /usr/local/bin/jellyupload-dvdcss
+# To remove it again: sudo rm /usr/local/bin/jellymaker-dvdcss
 set -euo pipefail
 
 VERSION=1.4.3
 SHA256=233cc92f5dc01c5d3a96f5b3582be7d5cee5a35a52d3a08158745d3d86070079
-PROGRAM="${PROGRAM:-/usr/local/bin/jellyupload-dvdcss}"
+PROGRAM="${PROGRAM:-/usr/local/bin/jellymaker-dvdcss}"
 
 main() {
   [ "$(id -u)" = 0 ] || { echo 'Run as root: put "sudo" in front of "bash".' >&2; exit 1; }
@@ -34,7 +34,7 @@ main() {
 #include <dvdcss/dvdcss.h>
 
 /* install.sh builds the program again when it does not find this text in it. */
-__attribute__((used)) static const char edition[] = "jellyupload-dvdcss edition 2";
+__attribute__((used)) static const char edition[] = "jellymaker-dvdcss edition 2";
 
 int main(int argc, char **argv) {
   static unsigned char block[64 * DVDCSS_BLOCK_SIZE];

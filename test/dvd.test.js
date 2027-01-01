@@ -77,7 +77,7 @@ const discImage = (label) => {
   return image;
 };
 test('several drives read and rip at the same time', async (t) => {
-  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-drives-')));
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellymaker-drives-')));
   const hardware = await twoDrives(root);
   const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, hardware, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
   t.after(async () => { await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
@@ -135,7 +135,7 @@ test('several drives read and rip at the same time', async (t) => {
 });
 
 test('drives of the same model get a number', async (t) => {
-  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-same-')));
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellymaker-same-')));
   t.after(() => fs.rm(root, { recursive: true }));
   const hardware = await twoDrives(root);
   for (const [file, text] of [['vendor', 'TSSTcorp'], ['model', 'CDDVDW SE-208GB']]) await fs.writeFile(join(hardware.sys, 'sr0/device', file), text);
@@ -143,7 +143,7 @@ test('drives of the same model get a number', async (t) => {
 });
 
 test('disc to finished episodes, edited while ripping', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-dvd-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-dvd-'));
   for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
   const device = join(root, 'disc');
   const tmdb = mockTmdb().listen(0, '127.0.0.1');
@@ -239,7 +239,7 @@ test('disc to finished episodes, edited while ripping', async (t) => {
 });
 
 test('the drive rests when the disc has been read, and starts again for a rip', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-rest-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-rest-'));
   const hardware = { sys: join(root, 'sys'), dev: join(root, 'dev'), udev: join(root, 'udev') };
   for (const d of [join(hardware.sys, 'sr0/device'), hardware.dev, hardware.udev, join(root, 'film')]) await fs.mkdir(d, { recursive: true });
   await fs.writeFile(join(hardware.sys, 'sr0/dev'), '11:0\n');
@@ -291,7 +291,7 @@ test('the drive rests when the disc has been read, and starts again for a rip', 
 });
 
 test('rip progress is only for the video itself', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-progress-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-progress-'));
   t.after(() => fs.rm(root, { recursive: true }));
   // What MakeMKV 2.1.0 really prints, shortened, with a read error added.
   const lines = ['PRGT:5018,0,"Scanning CD-ROM devices"', 'PRGV:65536,65536,65536', 'PRGT:3100,0,"Opening DVD disc"', 'PRGV:65536,4000,65536', 'PRGT:5024,0,"Saving all titles to MKV files"',
@@ -306,7 +306,7 @@ test('rip progress is only for the video itself', async (t) => {
 });
 
 test('episodes that are parts of one "Play all" title', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-parts-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-parts-'));
   t.after(() => fs.rm(root, { recursive: true }));
   const image = gunzipSync(await fs.readFile(new URL('menu.iso.gz', import.meta.url)));
   // The two chapters of title 1 become episode 1 and episode 2.
@@ -336,7 +336,7 @@ test('episodes that are parts of one "Play all" title', async (t) => {
 });
 
 test('specials and extra material', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-extra-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-extra-'));
   const tmdb = mockTmdb().listen(0, '127.0.0.1');
   await once(tmdb, 'listening');
   const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), tmdbBase: `http://127.0.0.1:${tmdb.address().port}`, retryMs: 20, pollMs: 1e6 });
@@ -401,7 +401,7 @@ test('short titles do not affect the choice of the long ones', () => {
 });
 
 test('ejecting while the disc is being read', async (t) => {
-  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellyupload-eject-')));
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'jellymaker-eject-')));
   const device = join(root, 'disc');
   const command = join(root, 'makemkvcon');
   await fs.writeFile(command, `#!/bin/sh\necho $$ >> ${root}/started\nexec sleep 60\n`, { mode: 0o755 });
@@ -443,7 +443,7 @@ test('ejecting while the disc is being read', async (t) => {
 });
 
 test('what is already on the server is found before the rip', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-there-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-there-'));
   const season = join(root, 'serier/The Bear (2022)/Sæson 2');
   await fs.mkdir(season, { recursive: true });
   await fs.mkdir(join(root, 'film/Alene hjemme 2 (1992) [tmdbid-772]'), { recursive: true });
@@ -499,7 +499,7 @@ test('what is already on the server is found before the rip', async (t) => {
 });
 
 test('titles are ripped from one opening of the disc', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-once-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-once-'));
   const device = join(root, 'disc');
   const { queue, drives, settings } = createApp({ dataDir: join(root, 'data'), retryMs: 1e6, pollMs: 1e6, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
   t.after(async () => { delete process.env.FAKE_FAIL; await drives.close(); await queue.close(); await fs.rm(root, { recursive: true }); });
@@ -563,7 +563,7 @@ test('when a movie may be uploaded without asking', () => {
 });
 
 test('full auto', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-auto-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-auto-'));
   for (const d of ['film', 'serier']) await fs.mkdir(join(root, d));
   const tmdb = mockTmdb().listen(0, '127.0.0.1');
   await once(tmdb, 'listening');
@@ -827,7 +827,7 @@ const twoParts = async (root) => {
 const noMkvmerge = spawnSync('mkvmerge', ['--version']).error ? 'mkvmerge is not installed' : false;
 
 test('joining the parts of a title', async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-join-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-join-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const { image, layout, title } = await twoParts(root);
   assert.deepEqual(title.streams.audio.map((a) => [a.id, a.lang]), [[0x80, 'da'], [0x81, 'en']]);
@@ -848,7 +848,7 @@ test('joining the parts of a title', async (t) => {
 });
 
 test('reading a title without MakeMKV', { skip: noMkvmerge }, async (t) => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'jellyupload-copy-'));
+  const root = await fs.mkdtemp(join(tmpdir(), 'jellymaker-copy-'));
   const { image, layout, title } = await twoParts(root);
   const app = createApp({ dataDir: join(root, 'data'), pollMs: 1e6, makemkv: fileURLToPath(new URL('fake-makemkvcon.js', import.meta.url)) });
   const { settings, queue, drives } = app;

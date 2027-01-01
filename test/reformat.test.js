@@ -58,7 +58,7 @@ test('subtitle text and what is converted', () => {
 });
 
 test('fetching a file in pieces that come late and short', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const data = Buffer.from(Array.from({ length: 200000 }, (_, i) => (i * 7) % 251));
   let closed = 0;
   const target = (length) => ({ openToRead: async () => ({
@@ -78,7 +78,7 @@ test('frames that belong together are found', () => {
 });
 
 test('slanted letters are read right', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const films = JSON.parse(gunzipSync(readFileSync(new URL('slanted.json.gz', import.meta.url))));
   const palette = [[0, 0, 0], [240, 240, 240], [130, 130, 130], [16, 16, 16]];
   try {
@@ -94,7 +94,7 @@ test('slanted letters are read right', { skip: missing }, async () => {
 });
 
 test('a film with a lot of grain is compressed more', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const make = (name, look, rate) => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc2=s=720x576:r=25:d=3${look}`, '-c:v', 'mpeg2video', '-aspect', '16:9', '-b:v', rate, '-maxrate', '8M', '-bufsize', '1835k', join(dir, name)]);
   make('plain.mkv', '', '6M');
   make('grain.mkv', ',noise=alls=12:allf=t', '5M');
@@ -107,7 +107,7 @@ test('a film with a lot of grain is compressed more', { skip: missing }, async (
 });
 
 test('a copy for browsers', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const film = join(dir, 'movies', 'Heat (1995)');
   const original = join(film, 'Heat (1995).mkv');
   mkdirSync(film, { recursive: true });
@@ -231,7 +231,7 @@ test('a copy for browsers', { skip: missing }, async () => {
 
   // Taking the place of the original moves it out of the way, and back again. A name that is taken changes nothing.
   const job = again.jobs[0];
-  const kept = join(dir, 'movies/.jellyupload/originals/Heat (1995)/Heat (1995).mkv');
+  const kept = join(dir, 'movies/.jellymaker/originals/Heat (1995)/Heat (1995).mkv');
   writeFileSync(join(film, 'Heat (1995).da.srt'), 'mine');
   const all = there();
   await assert.rejects(again.replace(job.id), /already there/);
@@ -292,7 +292,7 @@ test('a copy for browsers', { skip: missing }, async () => {
 });
 
 test('the next film is fetched while others are converted, and only one file is moved at a time', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const movies = join(dir, 'movies');
   mkdirSync(movies);
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x576:r=25:d=6', '-c:v', 'mpeg2video', '-aspect', '16:9', '-b:v', '2M', join(dir, 'v.mkv')]);
@@ -369,7 +369,7 @@ test('subtitles that are the same are found', () => {
 });
 
 test('subtitles that are there twice are kept once', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   execFileSync('tar', ['xzf', new URL('subtitles.tar.gz', import.meta.url).pathname, '-C', dir]);
   writeFileSync(join(dir, 'other.srt'), '1\n00:00:01,000 --> 00:00:02,000\nNoget andet\n');
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x576:r=25:d=20', '-c:v', 'mpeg2video', join(dir, 'v.mkv')]);
@@ -398,7 +398,7 @@ test('subtitles that are there twice are kept once', { skip: missing }, async ()
 });
 
 test('only the languages of the user come along', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const movies = join(dir, 'movies');
   mkdirSync(movies);
   writeFileSync(join(dir, 's.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHej\n');
@@ -431,7 +431,7 @@ test('only the languages of the user come along', { skip: missing }, async () =>
 test('two at a time only when it helps', () => {
   // Two that share the machine, and get `both` of their own speed when they do.
   const run = async (both) => {
-    const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+    const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
     const settings = new Settings(join(dir, 'settings.json'));
     const queue = new Queue({ dataDir: dir, settings, pollMs: 1e6 });
     const reformat = new Reformat({ dataDir: dir, settings, queue, atOnce: 2, test: 0.4 });
@@ -452,7 +452,7 @@ test('two at a time only when it helps', () => {
 });
 
 test('a title from a disc is converted before it is uploaded', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const file = (n) => join(dir, 'movies', n);
   mkdirSync(join(dir, 'movies'));
   execFileSync('tar', ['xzf', new URL('subtitles.tar.gz', import.meta.url).pathname, '-C', dir]);
@@ -560,7 +560,7 @@ test('only the libraries with something new are scanned', async () => {
   assert.deepEqual(asked, ['/Items/id2/Refresh', '/Items/id1/Refresh', '/Library/Refresh']);
 
   // Not before the last upload is done, and only once.
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const values = new Settings(join(dir, 'settings.json'));
   values.update(values.merge({ ...settings, storage: 'local', trickplay: 'off', libraries: [{ type: 'tv', name: 'TV', path: join(dir, 'tv') }] }));
   const queue = new Queue({ dataDir: dir, settings: values });
@@ -639,7 +639,7 @@ test('only the libraries with something new are scanned', async () => {
 });
 
 test('everything can be kept just as it is on the disc', { skip: missing }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const [film, output] = [join(dir, 'film.mkv'), join(dir, 'sorted.mkv')];
   const sound = ['-f', 'lavfi', '-i', 'sine=d=1'];
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=25:d=1', ...sound, ...sound, '-map', '0', '-map', '1', '-map', '2', '-c:a', 'ac3', '-metadata:s:a:0', 'language=ger', '-metadata:s:a:1', 'language=dan', film]);

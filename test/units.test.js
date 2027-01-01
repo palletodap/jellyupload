@@ -68,14 +68,14 @@ test('episode name', () => {
   assert.equal(episodeFile({ title: 'The Bear', year: 2022 }, { name: 'a.mkv', kind: 'video', season: 2, episode: 3, episodeEnd: 3 }, 'Sundae'), 'The Bear (2022) S02E03 - Sundae.mkv');
 });
 test('folders saved by an older version become libraries', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'jellyupload-old-')), 'settings.json');
+  const file = join(mkdtempSync(join(tmpdir(), 'jellymaker-old-')), 'settings.json');
   writeFileSync(file, JSON.stringify({ values: { moviesDir: '/film', showsDir: '/serier' } }));
   assert.deepEqual(new Settings(file).libraries().map((l) => [l.type, l.path]), [['movie', '/film'], ['tv', '/serier']]);
 });
 
 test('timeline images have the name and form Jellyfin expects', async (t) => {
   assert.equal(trickplayDir('/serier/Show/Season 01/Show S01E02 - Mr. X.mkv'), '/serier/Show/Season 01/Show S01E02 - Mr. X.trickplay/320 - 10x10');
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-trick-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-trick-'));
   const video = join(dir, 'v.mkv');
   if (spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=72x57:r=1', '-t', '1015', '-aspect', '4:3', '-c:v', 'mpeg4', '-g', '5', video]).error) return t.skip('ffmpeg is not installed');
   assert.equal(await makeTrickplay(video, join(dir, 'tiles')), 2);
@@ -85,7 +85,7 @@ test('timeline images have the name and form Jellyfin expects', async (t) => {
 });
 
 test('updating from the web UI', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-update-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-update-'));
   const github = http.createServer((req, res) => res.end(JSON.stringify({ commits: ['Older\n\nDetails', 'Newest'].map((message) => ({ commit: { message } })) }))).listen(0, '127.0.0.1');
   await once(github, 'listening');
   t.after(() => github.close());
@@ -127,7 +127,7 @@ test('episode descriptions come from the original language when the chosen one h
 
 test('disc menus: where every button leads', async () => {
   // Made with dvdauthor. The buttons go straight to a title, through a hidden menu that reads a register, and to other menus.
-  const image = join(mkdtempSync(join(tmpdir(), 'jellyupload-menu-')), 'menu.iso');
+  const image = join(mkdtempSync(join(tmpdir(), 'jellymaker-menu-')), 'menu.iso');
   writeFileSync(image, gunzipSync(readFileSync(new URL('menu.iso.gz', import.meta.url))));
   const menus = await readMenus(image);
   assert.deepEqual(menus.map((m) => m.buttons.map((b) => (b.title ? `title ${b.title.number} at ${b.title.sector}` : `menu ${b.menu}`))), [
@@ -195,7 +195,7 @@ test('information about the machine', async () => {
   assert.equal(modelName('HP', 'HP EliteDesk 800', ''), 'HP EliteDesk 800');
   assert.equal(modelName('To Be Filled By O.E.M.', 'To Be Filled By O.E.M.', ''), null);
 
-  const root = mkdtempSync(join(tmpdir(), 'jellyupload-system-'));
+  const root = mkdtempSync(join(tmpdir(), 'jellymaker-system-'));
   const put = (path, content) => { mkdirSync(join(root, path, '..'), { recursive: true }); writeFileSync(join(root, path), content); return join(root, path); };
   put('sys/class/hwmon/hwmon0/name', 'acpitz\n');
   put('sys/class/hwmon/hwmon1/name', 'coretemp\n');
@@ -223,13 +223,13 @@ test('upload speed', () => {
 });
 
 test('copy protected menus', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-locked-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-locked-'));
   const plain = gunzipSync(readFileSync(new URL('menu.iso.gz', import.meta.url)));
   writeFileSync(join(dir, 'plain.iso'), plain);
   const locked = Buffer.from(plain);
   for (let at = 0; at < locked.length; at += 2048) if (locked.readUInt32BE(at) === 0x1ba && locked[at + 0x11] === 0xe0) { locked[at + 0x14] |= 0x30; locked.fill(0x55, at + 0x80, at + 2048); }
   writeFileSync(join(dir, 'locked.iso'), locked);
-  // Imitates jellyupload-dvdcss by reading the disc that is not protected, a few sectors at a time.
+  // Imitates jellymaker-dvdcss by reading the disc that is not protected, a few sectors at a time.
   const program = join(dir, 'dvdcss');
   writeFileSync(program, `#!/usr/bin/env node
     const disc = require('fs').readFileSync(process.argv[2].replace('locked.iso', 'plain.iso'));
@@ -249,7 +249,7 @@ test('copy protected menus', async () => {
 });
 
 test('turning off when idle', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-idle-'));
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-idle-'));
   writeFileSync(join(dir, 'unit'), '');
   mkdirSync(join(dir, 'sessions'));
   const updater = new Updater({ dataDir: dir, busy: () => null, unit: join(dir, 'unit'), active: join(dir, 'active') });
