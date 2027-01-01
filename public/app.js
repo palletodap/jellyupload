@@ -784,7 +784,7 @@ function showScan(id) {
   scanLooks[id] = text;
   $(id).replaceChildren(text, ...(s?.waits ? [' ', h('button', { type: 'button', className: 'link', onclick: () => act(() => api('POST', 'scan', {})) }, 'Ask now')] : []));
 }
-const seenText = { wait: 'Jellyfin has not been asked to scan yet', asked: 'Waiting for Jellyfin to scan', yes: 'In Jellyfin', no: 'Jellyfin has not found it. Look for the title there, and check that the library uses this folder' };
+const seenText = { wait: 'Jellyfin has not been asked to scan yet', asked: 'Waiting for Jellyfin to scan', yes: 'In Jellyfin', no: 'Jellyfin has not found it yet. JellyMaker goes on looking' };
 const speedText = (item) => {
   const speed = atSpeed(state.speed, item.size - item.sent);
   return speed && ` at ${speed}`;
@@ -1020,7 +1020,7 @@ function needsYou() {
     add(`hard-${s.key}`, s.name, `${plural(n, 'subtitle was', 'subtitles were')} hard to read${s.list.length > 1 ? `, in ${plural(s.list.length, s.many)}` : ''}.`, 'Check', () => (s.list.length === 1 ? correctText(s.list[0].check) : openList('hard', s.key)), { icon: 'text', hush: s.list.map((x) => `hard:${x.id}`) });
   }
   const lost = finished().filter((x) => x.seen === 'no' && loud('lost')(x));
-  if (lost.length) add('lost', `Jellyfin has not found ${lost.length === 1 ? plain(lost[0].name) : `${lost.length} videos`}`, 'Look for the title in Jellyfin, and check that the library uses this folder.', 'Look', () => openList('lost'), { icon: 'search', hush: lost.map((x) => `lost:${x.id}`) });
+  if (lost.length) add('lost', `Jellyfin has not found ${lost.length === 1 ? plain(lost[0].name) : `${lost.length} videos`}`, 'The file is in your library. Jellyfin may still be scanning.', 'Look', () => openList('lost'), { icon: 'search', hush: lost.map((x) => `lost:${x.id}`) });
   for (const d of state.server) if (d.free < 10e9 && !hushed.has(`space:${d.names.join(', ')}`)) add(`space-${d.names}`, 'Your library is almost full', `${bytes(d.free)} free in ${d.names.join(', ')}`, 'Look', () => show('add'), { icon: 'server', tone: 'bad', hush: [`space:${d.names.join(', ')}`] });
   return rows;
 }
@@ -1053,7 +1053,7 @@ const LISTS = {
     return { title: 'Could not be made playable', rows: rows.map(jobRow), foot: rows.length > 1 && h('button', { type: 'button', onclick: () => act(async () => { for (const j of rows) await api('POST', 'reformat/retry', { id: j.id }); }) }, 'Try all again') };
   },
   hard: (key) => ({ title: 'Check subtitles', rows: finished().filter((x) => x.hard > 0 && seasonOf(x.name).key === key).map((x) => h('li', { className: 'line' }, h('div', { className: 'grow' }, h('p', { className: 'name' }, plain(x.name)), h('p', { className: 'soft' }, `${plural(x.hard, 'subtitle')} to check`)), h('button', { type: 'button', onclick: () => correctText(x.check, () => openList('hard', key)) }, 'Check'))) }),
-  lost: () => ({ title: 'Not found in Jellyfin', text: 'The files are in your library. Look for the title in Jellyfin, and check that the library there uses this folder.', rows: finished().filter((x) => x.seen === 'no').map((x) => h('li', { className: 'line' }, h('div', { className: 'grow' }, h('p', { className: 'name' }, plain(x.name))))) }),
+  lost: () => ({ title: 'Not found in Jellyfin', text: 'The files are in your library, so nothing is lost. A scan of a large library can take hours, and JellyMaker goes on looking. If a title does not turn up, check in Jellyfin that the library uses this folder.', foot: h('button', { type: 'button', className: 'primary', onclick: () => act(() => api('POST', 'seek', {})) }, 'Ask Jellyfin again'), rows: finished().filter((x) => x.seen === 'no').map((x) => h('li', { className: 'line' }, h('div', { className: 'grow' }, h('p', { className: 'name' }, plain(x.name))))) }),
 };
 const listLook = (kind) => JSON.stringify([state.discs, kind !== 'dirty' && kind !== 'skipped' && [state.reformat.jobs.filter((j) => ['ready', 'failed', 'sent'].includes(j.status)).map((j) => ({ ...j, part: 0, left: 0 })), state.items.filter((i) => i.status === 'done').map((i) => [i.id, i.seen, hardOf(i)])]]);
 function openList(kind, key) {

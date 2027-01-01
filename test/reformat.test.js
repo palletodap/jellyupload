@@ -582,7 +582,7 @@ test('only the libraries with something new are scanned', async () => {
   // When Jellyfin does not answer, it is asked again later. The machine may turn off meanwhile.
   const url = values.values.jellyfinUrl;
   values.values.jellyfinUrl = 'http://127.0.0.1:1';
-  queue.items.set('b', { id: 'b', status: 'done' });
+  queue.items.set('b', { id: 'b', status: 'done', dest: join(dir, 'tv/None.mkv') });
   queue.changed(join(dir, 'tv'), { id: 'b', path: join(dir, 'tv/Ærø/Ærø S01E01.mkv') });
   await queue.scan();
   assert.deepEqual([queue.scanStatus.error, queue.needScan, queue.mayScan(), queue.items.get('b').seen, queue.checks[0].asked], ['Jellyfin does not answer', true, false, 'wait', null]);
@@ -592,7 +592,7 @@ test('only the libraries with something new are scanned', async () => {
   await queue.scan();
   assert.deepEqual([queue.scanStatus.ok, queue.needScan], [true, false]);
   // Then it looks whether the video is there. Another file with a similar name does not count.
-  const look = async () => { queue.checks[0].asked = 1; queue.checkJellyfin(); await queue.checking; return queue.items.get('b').seen; };
+  const look = async () => { Object.assign(queue.checks[0], { asked: 1, next: null }); queue.checkJellyfin(); await queue.checking; return queue.items.get('b').seen; };
   items = [{ Path: '/x/Mere Ærø/Ærø S01E01.mkv' }];
   assert.equal(await look(), 'asked');
   items = [{ Id: 'x', Path: 'D:\\TV\\Ærø\\ærø S01E01 - Other.mkv', MediaSources: [{ Path: 'D:\\TV\\Ærø\\Ærø S01E01.mkv'.normalize('NFD') }] }];
@@ -600,12 +600,40 @@ test('only the libraries with something new are scanned', async () => {
   assert.deepEqual(queue.checks, []);
   queue.changed(join(dir, 'tv'), { id: 'b', path: join(dir, 'tv/None.mkv') });
   for (let n = 0; n < 7; n++) assert.equal(await look(), 'wait');
+  // None are used up while the machine is off.
+  assert.ok(queue.checks[0].next > Date.now() + 500000);
+  queue.checkJellyfin();
+  assert.equal(queue.checking, null);
   values.values.jellyfinUrl = 'http://127.0.0.1:1';
   await look();
   assert.equal(queue.state().scan.check, 'Jellyfin does not answer');
   values.values.jellyfinUrl = url;
+  // Jellyfin is asked to scan once more before the user is told.
+  queue.toScan.clear();
+  assert.deepEqual([await look(), queue.needScan, queue.checks[0].asked], ['wait', true, null]);
+  await queue.scan();
+  for (let n = 0; n < 7; n++) assert.equal(await look(), 'asked');
   assert.equal(await look(), 'no');
+  // It goes on looking, also after a restart, and also for those from before it did.
+  assert.ok(queue.checks[0].next > Date.now() + 3000000);
+  queue.checks = [];
   await queue.close();
+  queue.save();
+  const next = new Queue({ dataDir: dir, settings: values });
+  assert.equal(next.items.get('b').seen, 'no');
+  asked.length = 0;
+  await next.seekAgain();
+  assert.deepEqual([next.items.get('b').seen, asked], ['asked', ['/Items/id2/Refresh']]);
+  items = [{ Path: '/tv/None.mkv' }];
+  next.checks[0].next = 1;
+  next.checkJellyfin();
+  await next.checking;
+  assert.deepEqual([next.items.get('b').seen, next.checks], ['yes', []]);
+  // A file that another took the place of is not looked for.
+  next.changed(join(dir, 'tv'), { id: 'b', path: join(dir, 'tv/None.mkv') });
+  next.forget(join(dir, 'tv/None.mkv'));
+  assert.deepEqual([next.items.get('b').seen, next.checks], [null, []]);
+  await next.close();
   server.close();
   rmSync(dir, { recursive: true });
 });

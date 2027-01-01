@@ -191,6 +191,9 @@ export class Reformat {
     this.queue.onCopy = () => { this.itemRetryAt = 0; this.pump(); };
     this.queue.stopCopy = async (item) => { this.aborts.get(item.id)?.abort(); await this.running.get(item.id); };
     this.queue.onSeen = (id, seen) => { const job = this.jobs.find((j) => j.id === id); if (job) { job.seen = seen; this.save(); } };
+    for (const o of this.originals) if (!o.files?.includes(o.path)) this.queue.forget(o.path);
+    this.queue.lostCopies = () => this.jobs.filter((j) => j.seen === 'no' && j.status === 'sent').map((j) => ({ id: j.id, path: j.sent?.[0], root: j.root }));
+    this.queue.seek(this.queue.lostCopies());
     // Jellyfin is asked to scan when these are done.
     this.queue.turn = (work) => this.turn(work);
     this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
@@ -1072,6 +1075,7 @@ export class Reformat {
       } catch { /* the original is in the list of those that were replaced */ }
       throw e;
     }
+    if (job.replace && !moves.some((m) => m.to === job.path)) this.queue.forget(job.path);
   }
   unmoved(job) {
     job.moved = false;

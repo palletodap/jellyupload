@@ -174,6 +174,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), work: work.state(), drives: drives.state(), power: idle.state(), auto: { way: settings.values.discWay, format: settings.values.ripFormat, careful: settings.values.hardSubs === 'ask', rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST scan': return queue.scanNow();
+      case 'POST seek': return queue.seekAgain();
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
       case 'GET items/:id': return { received: queue.item(id).received };
       case 'PUT items/:id/data': return { received: (await queue.receive(id, Number(url.searchParams.get('offset')), req)).received };

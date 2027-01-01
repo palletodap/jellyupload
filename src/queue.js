@@ -23,6 +23,8 @@ const RESERVE = 1024 ** 3; // always leave 1 GB free
 const FORMATS = ['original', 'mp4']; // as on the disc, or a copy that browsers can play
 const HARD = 'Subtitles were hard to read, or are missing';
 const CHECKS = [10, 30, 90, 180, 360, 600, 1200, 1800]; // seconds after Jellyfin was asked to scan
+const LATE = 3600000; // how often it looks for a video that it has told the user about
+const LATEST = 14 * 86400000; // and for how long
 const troubleOf = (e) => (e.cause?.code === 'ECONNREFUSED' || e.message === 'fetch failed' ? 'Jellyfin does not answer' : e.message);
 const DVD = 7e9; // what a typical disc takes, to tell how many there is room for
 const integer = (v) => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(9999, Math.trunc(Number(v)) || 0)));
@@ -45,12 +47,13 @@ export class Queue {
     this.toScan = new Set(saved.toScan ?? []); // our libraries with something new that Jellyfin has not been told about
     this.scanSince = Date.now();
     this.nextScan = 0; // after a failure
-    this.checks = saved.checks ?? []; // what Jellyfin should have found: { id, path, root, at, asked, tries }
+    this.checks = saved.checks ?? []; // what Jellyfin should have found: { id, path, root, at, asked, tries, next, again }
     this.leftovers = saved.leftovers ?? [];
     this.receiving = new Set();
     this.present = new Set();
     this.applySettings();
     this.prune();
+    this.seek(this.lost());
     this.measure().catch(() => {});
     this.saver = setInterval(() => this.dirty && this.save(), 2000);
     this.timer = setInterval(() => { this.kick(); this.recheck(); }, Math.min(1000, retryMs));
@@ -939,7 +942,7 @@ export class Queue {
     try {
       this.scanStatus = { ok: true, at: Date.now(), names: await scanLibraries(this.settings.values, roots, this.settings.libraries()) };
       this.nextScan = this.scanFails = 0;
-      for (const c of this.checks) if (roots.includes(c.root) && c.at <= began) Object.assign(c, { asked: Date.now(), tries: 0 });
+      for (const c of this.checks) if (roots.includes(c.root) && c.at <= began) Object.assign(c, { asked: Date.now(), tries: 0, next: null });
       for (const c of this.checks) if (c.asked) this.setSeen(c.id, 'asked');
     } catch (e) {
       // Asked again until it answers, also after a restart.
@@ -960,22 +963,53 @@ export class Queue {
     if (item) item.seen = seen; else this.onSeen?.(id, seen);
     this.dirty = true;
   }
+  // Those that Jellyfin has not found, from the queue and from Convert.
+  lost() {
+    const rootOf = (path) => this.settings.libraries().find((l) => path.startsWith(`${l.path.replace(/\/+$/, '')}/`))?.path;
+    return [...[...this.items.values()].filter((i) => i.seen === 'no' && i.dest).map((i) => ({ id: i.id, path: i.dest, root: rootOf(i.dest) })), ...(this.lostCopies?.() ?? [])];
+  }
+  // The videos the user has been told about. It goes on looking for them, as a scan of a large library can take hours.
+  seek(videos) {
+    for (const { id, path, root } of videos) if (path && root && !this.checks.some((c) => c.id === id)) this.checks.push({ id, path, root, at: Date.now(), asked: Date.now(), tries: CHECKS.length, next: Date.now(), again: true });
+  }
+  // The file is no longer there, as another took its place. Jellyfin is not to be expected to show it.
+  forget(path) {
+    const ids = new Set([...this.checks.filter((c) => c.path === path), ...[...this.items.values()].filter((i) => i.seen && i.dest === path)].map((x) => x.id));
+    this.checks = this.checks.filter((c) => !ids.has(c.id));
+    for (const id of ids) this.setSeen(id, null);
+  }
+  // Starts over with them, and asks Jellyfin to scan again.
+  async seekAgain() {
+    for (const { id, path, root } of this.lost()) if (path && root) this.changed(root, { id, path });
+    await this.scanNow();
+  }
   // Looks whether the new videos have turned up in Jellyfin. A scan can take a while, so it looks several times during half an hour.
+  // Then Jellyfin is asked to scan once more, and after another half an hour the user is told. The time between two looks is from
+  // the last one, so that none are used up while the machine is off.
   checkJellyfin() {
     if (this.checking || !this.checks.length) return;
-    const due = this.checks.filter((c) => c.asked && Date.now() >= c.asked + CHECKS[c.tries] * 1000);
+    const due = this.checks.filter((c) => c.asked && Date.now() >= (c.next ?? c.asked + CHECKS[c.tries] * 1000));
     if (!due.length) return;
     this.checking = findInJellyfin(this.settings.values, due).then((found) => {
       this.checkTrouble = null;
       for (const c of due) {
         if (!this.checks.includes(c)) continue; // uploaded once more meanwhile
-        const seen = found.has(c);
-        if (!seen && ++c.tries < CHECKS.length) continue;
-        this.checks.splice(this.checks.indexOf(c), 1);
-        this.setSeen(c.id, seen ? 'yes' : 'no');
+        if (found.has(c) || Date.now() - c.at > LATEST) {
+          this.checks.splice(this.checks.indexOf(c), 1);
+          this.setSeen(c.id, found.has(c) ? 'yes' : 'no');
+        } else if (++c.tries < CHECKS.length) c.next = Date.now() + (CHECKS[c.tries] - CHECKS[c.tries - 1]) * 1000;
+        else if (!c.again) {
+          Object.assign(c, { again: true, asked: null, next: null, tries: 0 });
+          this.setSeen(c.id, 'wait');
+          if (!this.toScan.size) this.scanSince = Date.now();
+          this.toScan.add(c.root);
+        } else {
+          Object.assign(c, { tries: CHECKS.length, next: Date.now() + LATE });
+          this.setSeen(c.id, 'no');
+        }
       }
       this.dirty = true;
-    }, (e) => { this.checkTrouble = e.name === 'TimeoutError' ? 'It takes too long to answer' : troubleOf(e); for (const c of due) c.asked += 60000; this.dirty = true; }).finally(() => { this.checking = null; });
+    }, (e) => { this.checkTrouble = e.name === 'TimeoutError' ? 'It takes too long to answer' : troubleOf(e); for (const c of due) c.next = Date.now() + 60000; this.dirty = true; }).finally(() => { this.checking = null; });
   }
 
   state() {
