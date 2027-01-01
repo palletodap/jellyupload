@@ -11,7 +11,7 @@ import { Queue, matchLibraries, scanLibraries } from '../src/queue.js';
 import { pickCrf, plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { align } from '../src/compare.js';
-import { agree, apart, english, parseIdx, readable, readAll, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
+import { agree, apart, english, fromSrt, sameText, parseIdx, readable, readAll, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
 import { createTarget, fetchFile } from '../src/target.js';
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } };
@@ -351,6 +351,49 @@ test('the next film is fetched while others are converted, and only one file is 
     assert.deepEqual([again.jobs, readdirSync(join(dataDir, 'stage'))], [[], []]);
     await again.close();
   } finally { await reformat.close(); await queue.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('subtitles that are the same are found', () => {
+  const list = (change = (l) => l) => Array.from({ length: 100 }, (_, n) => change({ from: n * 3000, text: `Det her er linje nummer ${n}` }, n)).filter(Boolean);
+  const first = list();
+  assert.ok(sameText(first, list((l) => ({ from: l.from + 200, text: l.text.replace('linje', 'Iinje').toUpperCase() }))));
+  assert.ok(sameText(first, list((l, n) => (n === 50 ? null : l))));
+  assert.ok(!sameText(first, list((l, n) => (n % 10 ? l : { ...l, text: `[dør smækker] ${l.text}` })))); // for the hard of hearing
+  assert.ok(!sameText(first, list((l) => ({ ...l, text: 'Her talte vi om musikken' })))); // a commentary
+  assert.ok(!sameText(first, first.slice(0, 20)));
+  assert.ok(!sameText(first, list((l) => ({ ...l, from: l.from + 1500 }))));
+  assert.ok(!sameText([], []));
+  const read = fromSrt(toSrt([{ from: 3723004, to: 3725000, text: 'Hej\ndu' }, { from: 3726000, to: 3727000, text: 'Ja', top: true }]));
+  assert.deepEqual(read.map((l) => [l.from, l.text.trim()]), [[3723004, 'Hej\ndu'], [3726000, '{\\an8}Ja']]);
+});
+
+test('subtitles that are there twice are kept once', { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  execFileSync('tar', ['xzf', new URL('subtitles.tar.gz', import.meta.url).pathname, '-C', dir]);
+  writeFileSync(join(dir, 'other.srt'), '1\n00:00:01,000 --> 00:00:02,000\nNoget andet\n');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x576:r=25:d=20', '-c:v', 'mpeg2video', join(dir, 'v.mkv')]);
+  const film = join(dir, 'film.mkv');
+  execFileSync('mkvmerge', ['-q', '-o', film, join(dir, 'v.mkv'), ...[1, 2].flatMap(() => ['--language', '0:da', join(dir, 't.idx')]), '--language', '0:da', join(dir, 'other.srt')]);
+  const settings = new Settings(join(dir, 'data', 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', subLangs: 'da' }));
+  const queue = new Queue({ dataDir: join(dir, 'data'), settings, pollMs: 1e6 });
+  const reformat = new Reformat({ dataDir: join(dir, 'data'), settings, queue });
+  const job = { folder: join(dir, 'new'), notes: [] };
+  mkdirSync(job.folder);
+  job.subs = await reformat.subtitles(job, await probe(film), film);
+  assert.deepEqual([job.subs.map((s) => [s.file, s.lang, s.read]), job.notes], [[['sub-0.srt', 'da', false], ['sub-1.srt', 'da', true]], ['Danish: the same subtitles were there twice, so one of them was left out']]);
+  assert.deepEqual(readdirSync(job.folder).filter((n) => n.startsWith('sub-2') || n.startsWith('picture')), []);
+  // What was corrected in the second of them, when both were kept, is not lost.
+  const before = join(dir, 'before');
+  mkdirSync(before);
+  const lines = JSON.parse(readFileSync(join(job.folder, 'sub-1.json')));
+  writeFileSync(join(before, 'sub-1.json'), JSON.stringify(lines));
+  writeFileSync(join(before, 'sub-2.json'), JSON.stringify(lines.map((l, n) => (n ? l : { ...l, text: 'Mit eget', edited: true }))));
+  await reformat.keepCorrections({ folder: before, subs: [job.subs[0], job.subs[1], { ...job.subs[1] }] }, job);
+  assert.match(readFileSync(join(job.folder, 'sub-1.srt'), 'utf8'), /^1\n.*\nMit eget\n/);
+  await reformat.close();
+  await queue.close();
+  rmSync(dir, { recursive: true });
 });
 
 test('only the languages of the user come along', { skip: missing }, async () => {

@@ -348,6 +348,33 @@ async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
 
 const stamp = (ms) => `${[3600000, 60000, 1000].map((n, i) => String(Math.floor(ms / n) % (i ? 60 : 100)).padStart(2, '0')).join(':')},${String(Math.floor(ms % 1000)).padStart(3, '0')}`;
 export const toSrt = (list) => list.map((s, n) => `${n + 1}\n${stamp(s.from)} --> ${stamp(s.to)}\n${s.top ? '{\\an8}' : ''}${s.text}\n`).join('\n');
+// Only when each line starts, and what it says.
+export const fromSrt = (srt) => [...srt.replace(/\r/g, '').matchAll(/^(\d+):(\d\d):(\d\d)[,.](\d{3}) --> .*\n((?:.+\n?)*)/gm)].map(([, h, m, s, ms, text]) => ({ from: ((h * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(ms), text }));
+// Are two lists of subtitles the same? Many discs have them twice, for two shapes of the picture. A few letters may have been read
+// differently, but one with sounds for the hard of hearing, or about something else, is not the same.
+export function sameText(a, b) {
+  const most = Math.max(a.length, b.length);
+  if (!most || Math.min(a.length, b.length) < most * 0.95) return false;
+  const plain = (l) => l.text.replace(/<[^>]*>|\{[^}]*\}/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  let same = 0;
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    const late = a[i].from - b[j].from;
+    if (Math.abs(late) > 1000) { if (late < 0) i++; else j++; continue; }
+    const [x, y] = [plain(a[i++]), plain(b[j++])];
+    if (x === y || differ(x, y) <= Math.floor(Math.max(x.length, y.length) * 0.15)) same++;
+  }
+  return same >= most * 0.95;
+}
+// How many letters have to be changed to make one into the other.
+function differ(x, y) {
+  let row = Array.from({ length: y.length + 1 }, (_, n) => n);
+  for (let i = 1; i <= x.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= y.length; j++) next.push(Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1)));
+    row = next;
+  }
+  return row[y.length];
+}
 export const toVtt = (srt) => `WEBVTT\n\n${srt.replace(/\r/g, '').replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2').replace(/^(.+ --> .+)\n\{\\an8\}/gm, '$1 line:5%\n')}`;
 // SubStation Alpha: Jellyfin shows an .srt at the bottom always, but puts these where they belong.
 export function toAss(list) {

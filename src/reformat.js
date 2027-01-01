@@ -11,7 +11,7 @@ import { join, posix } from 'node:path';
 import { EXTRAS, sidecars } from './naming.js';
 import { kindOf } from './parse.js';
 import { doubtful, language, languageList } from './tracks.js';
-import { pictures, readable, readSubtitles, toVtt, write } from './ocr.js';
+import { fromSrt, pictures, readable, readSubtitles, sameText, toVtt, write } from './ocr.js';
 import { readLibrary } from './library.js';
 import { createTarget, fetchFile, sendFile } from './target.js';
 import { readJson, writeJson } from './settings.js';
@@ -42,6 +42,8 @@ const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => 
     else resolve(out);
   });
 });
+
+const LANGUAGE = new Intl.DisplayNames(['en'], { type: 'language' });
 
 // How many seconds of film are made in a second, over the latest minute and a half. Nothing until there is enough to go by.
 export class Pace {
@@ -663,26 +665,40 @@ export class Reformat {
     const models = await readable();
     const pictures = wanted.filter((s) => s.codec === 'dvd_subtitle' && models.includes(s.lang));
     const done = [];
+    const texts = [];
     const keep = async (s, srt, { ass, list, ...more }, from) => {
       if (!srt.trim()) return;
+      // The same subtitles once more are left out. The one that was easiest to read is kept, in the place of the first.
+      const said = fromSrt(srt);
+      const twin = done.findIndex((d, n) => d.lang === s.lang && sameText(texts[n], said));
+      const at = twin < 0 ? done.length : twin;
+      if (twin >= 0) {
+        const old = done[twin];
+        job.notes.push(`${old.lang ? LANGUAGE.of(old.lang) : 'Subtitles in an unknown language'}: the same subtitles were there twice, so one of them was left out`);
+        if (job.here) more.on = old.on ||= s.on;
+        more.forced = old.forced &&= s.forced;
+        if ((more.unsure ?? 0) >= (old.unsure ?? 0)) return;
+        for (const n of await fs.readdir(job.folder)) if (n.startsWith(`sub-${at}.`) || n.startsWith(`hard-${at}-`)) await fs.rm(join(job.folder, n));
+      }
       if (from) { // the pictures, so that the user can look at any of them
-        for (const x of ['idx', 'sub']) await fs.rename(`${from}.${x}`, join(job.folder, `sub-${done.length}.${x}`));
+        for (const x of ['idx', 'sub']) await fs.rename(`${from}.${x}`, join(job.folder, `sub-${at}.${x}`));
         Object.assign(more, { pictures: true, wide: info.video.wide });
       }
       if (list) { // kept until the copy is sent, so that the user can correct them
         const lines = [];
         for (const [n, { picture, ...line }] of list.entries()) {
-          if (picture) await fs.writeFile(join(job.folder, `hard-${done.length}-${n}.png`), picture);
+          if (picture) await fs.writeFile(join(job.folder, `hard-${at}-${n}.png`), picture);
           lines.push({ ...line, hard: Boolean(picture) });
         }
-        writeJson(join(job.folder, `sub-${done.length}.json`), lines);
+        writeJson(join(job.folder, `sub-${at}.json`), lines);
         more.hard = more.unsure;
       }
-      const file = `sub-${done.length}.srt`;
+      const file = `sub-${at}.srt`;
       await fs.writeFile(join(job.folder, file), srt);
-      const placed = ass ? `sub-${done.length}.ass` : null;
+      const placed = ass ? `sub-${at}.ass` : null;
       if (placed) await fs.writeFile(join(job.folder, placed), ass);
-      done.push({ file, placed, lang: s.lang, forced: s.forced, ...(job.here && { on: s.on }), ...more });
+      done[at] = { file, placed, lang: s.lang, forced: s.forced, ...(job.here && { on: s.on }), ...more };
+      texts[at] = said;
     };
     for (const s of wanted) if (TEXT.has(s.codec)) {
       const out = join(job.folder, 'text.srt');
@@ -781,13 +797,17 @@ export class Reformat {
   }
   // What the user has corrected stays as it is.
   async keepCorrections(job, work) {
+    // The same one is not always in the same place, as one that was there twice may be gone.
+    const left = job.subs.map((s, n) => ({ s, before: readJson(join(job.folder, `sub-${n}.json`), []) }));
     for (const [n, s] of work.subs.entries()) {
-      const old = job.subs[n];
-      if (!old || old.lang !== s.lang) continue;
-      const mine = (l) => l.edited || (old.checked && l.hard);
-      const before = readJson(join(job.folder, `sub-${n}.json`), []);
       const lines = readJson(join(work.folder, `sub-${n}.json`), []);
-      if (!before.some(mine) || before.length !== lines.length) continue;
+      const fits = left.filter((o) => o.s.lang === s.lang && o.before.length === lines.length && o.before.every((l, k) => Math.abs(l.from - lines[k].from) < 1000));
+      const changed = ({ s: old, before: list }) => list.some((l) => l.edited || (old.checked && l.hard));
+      const found = fits.find(changed);
+      if (!found) continue;
+      left.splice(left.indexOf(found), 1);
+      const { s: old, before } = found;
+      const mine = (l) => l.edited || (old.checked && l.hard);
       for (const [k, b] of before.entries()) if (mine(b)) Object.assign(lines[k], { text: b.text, hard: false, edited: true });
       writeJson(join(work.folder, `sub-${n}.json`), lines);
       await this.writeText(work.folder, s, lines);

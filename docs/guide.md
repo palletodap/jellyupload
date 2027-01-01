@@ -297,6 +297,8 @@ The subtitles on a DVD are small pictures. They are read on your own machine, an
 
 **Languages it can read:** Danish, Dutch, English, Finnish, French, German, Icelandic, Italian, Norwegian, Spanish and Swedish. Subtitles in other languages do not come along in the copy, and you are told. They are still in the original.
 
+**The same subtitles twice.** Many discs have the same text twice, for two shapes of the picture. Only the one that was easiest to read is kept, so Jellyfin shows *Danish* and not also a second one, and **Details** tells that one was left out. Subtitles that are not the same are all kept, such as those for the hard of hearing, for a commentary, or only for signs. This is done when a film is made playable, not for titles that are sent as they are on the disc. For copies you have already, use **Read subtitles again**.
+
 Every picture is read two or more times in different ways, slanted letters are made upright first, and each letter is compared with all the others in the film. Mistakes are rare, but possible.
 
 **Check those it was not sure about.** You are told how many there are, often none. Press **Check** on **Home**, or **Check subtitles** at the title, to see each of them next to the picture from the disc, correct the text, and press **Save**. Empty the field to leave a subtitle out. When the disc has the same language twice, you are only asked once about what is the same in both. You can also do it after the copy was put in your library, until you press **Clear list**.
