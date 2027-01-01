@@ -79,7 +79,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 ## Install
 
 > [!CAUTION]
-> **JellyMaker is vibe-coded.** The code, the documentation and the drawings are written by an AI, [Claude Code](https://claude.com/claude-code), from my ideas and my testing at home. There are automated tests, but no independent developer has gone through the code.
+> **JellyMaker is vibe-coded by me and my best AI friend, [Claude Code](https://claude.com/claude-code).** The AI writes the code, the documentation and the drawings, from my ideas and my testing at home. There are automated tests, but no independent developer has gone through the code.
 >
 > That is why it is fully open source, under the [MIT license](LICENSE). Read the code, change it, and build on it as you like.
 >
