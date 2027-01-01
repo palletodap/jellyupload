@@ -70,7 +70,7 @@ flowchart TD
 - **Everything fits** means that the title is certain, the length is right, audio and subtitles follow your languages, there were no errors, and the movie is not on the server. See [Hands-free](#hands-free).
 - **One film is fetched ahead**, so that the next one is ready when the machine is. Nothing is fetched when the library is on the same machine.
 - **One or two are converted at a time**, depending on what is fastest on your machine. Each of two is slower than one alone, but together they get more done. The speed and the time left go by the latest minute and a half.
-- **Only one file is moved at a time.** Fetching and sending take turns.
+- **Only one file is moved at a time.** Discs and films from the library take turns, both when they are fetched and when they are sent.
 
 **When Jellyfin is asked to scan**, if it is set up under **Settings, Jellyfin**
 

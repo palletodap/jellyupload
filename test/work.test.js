@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { judge, translate } from '../src/library.js';
 import { Pace, Reformat } from '../src/reformat.js';
+import { Queue } from '../src/queue.js';
 import { Settings } from '../src/settings.js';
 import { Work } from '../src/work.js';
 
@@ -172,4 +173,28 @@ test('the speed is what it is now, and not since the start', () => {
   assert.ok(pace.seen.length < 100);
   pace.clear();
   assert.equal(run(1100, 1105, 2), null);
+});
+
+test('a disc waits while a film from the library is moved', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-turn-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  const queue = new Queue({ dataDir: dir, settings, pollMs: 1e6 });
+  const reformat = new Reformat({ dataDir: dir, settings, queue });
+  const moved = [];
+  queue.canSend = (i) => i.status === 'queued';
+  queue.send = async (i) => { moved.push(i.id); i.status = 'done'; };
+  for (const id of ['a', 'b']) queue.items.set(id, { id, status: 'queued' });
+  let finish;
+  const film = reformat.turn(() => new Promise((resolve) => { moved.push('film'); finish = resolve; }));
+  queue.kick();
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.deepEqual(moved, ['film']);
+  queue.items.delete('a'); // the user takes it out of the line meanwhile
+  const first = queue.working;
+  finish();
+  await film; await first;
+  while (queue.working) await queue.working;
+  assert.deepEqual(moved, ['film', 'b']);
+  await reformat.close(); await queue.close();
+  rmSync(dir, { recursive: true });
 });

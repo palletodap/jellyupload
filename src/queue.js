@@ -808,6 +808,9 @@ export class Queue {
   }
 
   // --- Sending ---
+  canSend(i) { return i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.away(i) && !this.needsTiles(i) && !this.needsCopy(i); }
+  // Films from the library are moved too, and only one file is moved at a time. Reformat puts its own line here.
+  turn(work) { return work(); }
   kick() {
     if (this.closed) return;
     this.autoApprove();
@@ -815,8 +818,9 @@ export class Queue {
     this.draw();
     this.checkJellyfin();
     if (this.working) return;
-    const next = [...this.items.values()].find((i) => i.status === 'queued' && i.received === i.size && i.nextTry <= Date.now() && !this.away(i) && !this.needsTiles(i) && !this.needsCopy(i));
-    const work = next ? this.send(next) : this.needScan && this.mayScan() ? this.scan() : null;
+    const next = [...this.items.values()].find((i) => this.canSend(i));
+    // It may have been changed or removed while another file was moved.
+    const work = next ? this.turn(() => (!this.closed && this.items.get(next.id) === next && this.canSend(next) ? this.send(next) : null)) : this.needScan && this.mayScan() ? this.scan() : null;
     if (!work) return;
     this.working = work.catch((e) => console.error(e)).finally(() => { this.working = null; if (next) this.kick(); });
   }

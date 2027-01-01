@@ -179,6 +179,7 @@ export class Reformat {
     this.queue.stopCopy = async (item) => { this.aborts.get(item.id)?.abort(); await this.running.get(item.id); };
     this.queue.onSeen = (id, seen) => { const job = this.jobs.find((j) => j.id === id); if (job) { job.seen = seen; this.save(); } };
     // Jellyfin is asked to scan when these are done.
+    this.queue.turn = (work) => this.turn(work);
     this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
     this.queue.makingCopies = () => !this.paused && !this.trouble && this.jobs.some((j) => (j.auto && ['waiting', 'fetched', 'working'].includes(j.status)) || j.reread);
     this.timer = setInterval(() => this.pump(), 5000);
