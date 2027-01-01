@@ -1636,15 +1636,17 @@ async function correctText(job) {
   let tracks;
   try { tracks = await api('GET', `reformat/hard?job=${job.id}`); } catch (e) { notice(e.message); return; }
   const fields = [];
+  // Discs often have the same language twice. What is the same in both is only asked about once.
+  const twins = (sub, lang, l) => fields.find((f) => f.sub !== sub && f.lang === langName(lang) && f.read === l.text && Math.abs(f.from - l.from) < 1000 && !f.also.some((a) => a.sub === sub));
   const line = (sub, lang, { n, from, text, top }) => {
     const field = h('textarea', { rows: 2, defaultValue: text, 'aria-label': 'Text', spellcheck: true });
     const img = h('img', { src: `/api/reformat/picture?sub=${sub}&n=${n}&job=${job.id}`, alt: 'The subtitle on the disc', loading: 'lazy' });
-    fields.push({ sub, n, field, img, read: text, lang: langName(lang), at: clock(from / 1000) });
+    fields.push({ sub, n, also: [], from, field, img, read: text, lang: langName(lang), at: clock(from / 1000) });
     return h('li', {}, h('p', { className: 'soft' }, `At ${clock(from / 1000)}${top ? ', at the top' : ''}`), img, field);
   };
   const save = h('button', { type: 'button', className: 'primary', onclick: async () => {
     save.disabled = true;
-    try { await api('POST', 'reformat/hard', { id: job.id, changes: fields.map(({ sub, n, field }) => ({ sub, n, text: field.value })) }); closeDialog(); await poll(); } catch (e) { notice(e.message); save.disabled = false; }
+    try { await api('POST', 'reformat/hard', { id: job.id, changes: fields.flatMap(({ sub, n, also, field }) => [{ sub, n }, ...also].map((a) => ({ ...a, text: field.value }))) }); closeDialog(); await poll(); } catch (e) { notice(e.message); save.disabled = false; }
   } }, 'Save');
   const share = h('button', { type: 'button', title: 'One picture with all of them, to ask for help with', onclick: async () => {
     share.disabled = true;
@@ -1656,7 +1658,10 @@ async function correctText(job) {
     share.disabled = false;
   } }, 'Save as picture');
   openDialog('Check subtitles', h('p', { className: 'soft' }, `These were hard to read. Compare the text with the picture from the disc, and correct it. Empty the field to leave a subtitle out.${job.status === 'sent' ? ' The files in your library are replaced.' : ''}`),
-    ...tracks.map((t) => h('section', {}, h('h3', {}, langName(t.lang)), h('ul', { className: 'hard' }, t.lines.map((l) => line(t.sub, t.lang, l))))),
+    ...tracks.map((t) => {
+      const rows = t.lines.flatMap((l) => { const twin = twins(t.sub, t.lang, l); if (!twin) return [line(t.sub, t.lang, l)]; twin.also.push({ sub: t.sub, n: l.n }); return []; });
+      return rows.length > 0 && h('section', {}, h('h3', {}, langName(t.lang)), h('ul', { className: 'hard' }, rows));
+    }).filter(Boolean),
     h('div', { className: 'buttons go' }, share, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), save));
 }
 // The originals that copies have taken the place of.

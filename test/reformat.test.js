@@ -80,7 +80,8 @@ test('slanted letters are read right', { skip: missing }, async () => {
   const films = JSON.parse(gunzipSync(readFileSync(new URL('slanted.json.gz', import.meta.url))));
   const palette = [[0, 0, 0], [240, 240, 240], [130, 130, 130], [16, 16, 16]];
   try {
-    for (const [lang, film] of Object.entries(films)) {
+    for (const [name, film] of Object.entries(films)) {
+      const lang = name === 'wide' ? 'en' : name; // much space between the letters, and a / that is not slanted
       const list = film.map((s, n) => ({ from: n * 3000, to: n * 3000 + 2000, top: false, picture: { x: 0, y: 400, width: s.w, height: s.h, pixels: Buffer.from([...s.p].map(Number)) }, look: { colors: [0, 1, 2, 3], solid: [0, 15, 15, 15] } }));
       const read = await readAll({ palette, list }, lang, join(dir, lang), { wide: 1.42 });
       assert.deepEqual(read.list.map((s) => s.text), film.map((s) => s.t));

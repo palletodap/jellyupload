@@ -168,17 +168,22 @@ function slanted(ink, width, height, lean) {
   return bands(ink, width, height).map((band) => {
     const tall = band.bottom - band.top + 1;
     const line = edges(ink, width, band, 0, width - 1, lean) / edges(ink, width, band, 0, width - 1, 0);
+    const columns = [];
+    for (let x = 0; x < width; x++) for (let y = band.top; y <= band.bottom; y++) if (ink[y * width + x] > 0.5) { columns.push(x); break; }
+    // Some discs have much space between the letters, and then there is even more between the words.
+    const gaps = columns.slice(1).map((x, n) => x - columns[n]).filter((g) => g > 1).sort((a, b) => a - b);
+    const space = Math.max(4, tall * 0.2, (gaps[gaps.length >> 1] ?? 0) * 1.7);
     const parts = [];
-    for (let x = 0, last = -Infinity; x < width; x++) {
-      let inked = false;
-      for (let y = band.top; y <= band.bottom && !inked; y++) inked = ink[y * width + x] > 0.5;
-      if (!inked) continue;
-      if (x - last > Math.max(4, tall * 0.2)) parts.push({ from: x, to: x });
-      parts.at(-1).to = last = x;
+    for (const [n, x] of columns.entries()) {
+      if (!n || x - columns[n - 1] > space) parts.push({ from: x, to: x });
+      parts.at(-1).to = x;
     }
+    for (const p of parts) p.word = edges(ink, width, band, p.from, p.to, lean) / edges(ink, width, band, p.from, p.to, 0);
     for (const [n, p] of parts.entries()) {
-      const word = edges(ink, width, band, p.from, p.to, lean) / edges(ink, width, band, p.from, p.to, 0);
-      p.lean = word > CLEAR || (word > 1 / CLEAR && line > 1) ? lean : 0;
+      // A single / leans by itself, so one letter alone goes with the word next to it.
+      const near = p.to - p.from < tall * 0.8 ? [parts[n - 1], parts[n + 1]].filter((o) => o && o.to - o.from >= tall * 0.8) : [];
+      const clear = near.length ? Math.max(...near.map((o) => o.word)) : p.to - p.from < tall * 0.8 ? line : p.word;
+      p.lean = clear > CLEAR || (p.word > 1 / CLEAR && line > 1) ? lean : 0;
       p.end = parts[n + 1] ? (p.to + parts[n + 1].from) / 2 : Infinity;
     }
     return { ...band, middle: (band.top + band.bottom) / 2, parts };

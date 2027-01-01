@@ -23,7 +23,7 @@ const PLAYS = ['aac', 'mp3'];
 const TEXT = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
 // As close to the DVD as makes sense: a film takes about the same space as before. A lower crf makes larger files, and hardly a better picture.
 const PRESET = 'medium'; // slow takes nearly twice as long, for a difference that can be measured but hardly seen
-const READER = 2; // goes up when subtitles are read better, so that those read before can be read again
+const READER = 3; // goes up when subtitles are read better, so that those read before can be read again
 const CRF = 17;
 const MOST = 22; // never compressed more than this
 const DEINTERLACE = 'bwdif=mode=send_frame:parity=auto:deint=interlaced';
