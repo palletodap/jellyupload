@@ -81,6 +81,8 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 > [!CAUTION]
 > **JellyMaker is vibe-coded.** The code, the documentation and the drawings are written by an AI, [Claude Code](https://claude.com/claude-code), from my ideas and my testing at home. There are automated tests, but no independent developer has gone through the code.
 >
+> That is why it is fully open source, under the [MIT license](LICENSE). Read the code, change it, and build on it as you like.
+>
 > It installs programs as root, can format disks you choose, and moves and replaces files in your library when you ask it to. So use a spare PC, **keep a backup of what you cannot do without**, and try it with a few discs first. It comes without any warranty.
 
 **You need** a spare 64-bit PC and a DVD drive. An old office PC is plenty. More drives are optional, and rip at the same time.
@@ -125,11 +127,13 @@ npm test
 
 </details>
 
-## Ideas are welcome
+## Ideas are welcome, and so is your own version
 
 JellyMaker is made for my own needs: a shelf of DVDs, and a Jellyfin server to put them on. It is therefore made for DVDs and tested with them. I have no Blu-ray films to test with.
 
-Suggestions are very welcome. If you miss something, or something does not work with your discs, [open an issue](https://github.com/palletodap/jellymaker/issues) and tell about it.
+**Make it your own.** All of the code is here, and the [MIT license](LICENSE) lets you copy it, change it and share your own version. If you know better ways to do things than an AI does, improvements are very welcome too.
+
+Suggestions are just as welcome. If you miss something, or something does not work with your discs, [open an issue](https://github.com/palletodap/jellymaker/issues) and tell about it.
 
 ## Credits
 
