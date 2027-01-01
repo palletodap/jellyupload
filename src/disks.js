@@ -8,7 +8,7 @@ export const isId = (id) => /^[0-9A-Za-z-]{4,64}$/.test(id);
 const GOOD = ['ext4', 'xfs', 'btrfs', 'exfat', 'ntfs'];
 const problem = (d) => (!d.fstype ? 'Not formatted yet'
   : d.fstype === 'vfat' ? 'FAT32 cannot hold files over 4 GB'
-    : !GOOD.includes(d.fstype) ? `JellyUpload cannot use this format (${d.fstype})` : d.ro ? 'The disk is write protected' : null);
+    : !GOOD.includes(d.fstype) ? `JellyMaker cannot use this format (${d.fstype})` : d.ro ? 'The disk is write protected' : null);
 
 const model = (disk) => (disk.model ?? '').replace(/_/g, ' ').trim() || null;
 const parts = (disk) => [disk, ...(disk.children ?? []).flatMap(parts)];
@@ -65,7 +65,7 @@ export class Disks {
   // Asks for it and waits for the answer.
   request(what, id, print = '') {
     const work = (this.asking ?? Promise.resolve()).then(async () => {
-      if (!existsSync(this.unit)) throw Object.assign(new Error('Update JellyUpload under Settings, System to use other disks'), { status: 409 });
+      if (!existsSync(this.unit)) throw Object.assign(new Error('Update JellyMaker under Settings, System to use other disks'), { status: 409 });
       const answer = join(this.results, 'answer');
       const token = `${Date.now()}`;
       const file = join(this.dataDir, 'request-disk.tmp');

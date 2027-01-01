@@ -1,5 +1,6 @@
 #!/bin/bash
-# Installs or updates JellyUpload on Debian 13. Run the same line again to update.
+# Installs or updates JellyMaker on Debian 13. Run the same line again to update.
+# It was called JellyUpload before. The service, its user and its folders keep that name, so that nothing has to be moved.
 #   wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
 # MakeMKV is downloaded from makemkv.com and its license is accepted. Set MAKEMKV=no to skip it.
 set -euo pipefail
@@ -60,7 +61,7 @@ main() {
     note='MakeMKV could not be installed, so ripping does not work yet. See /var/log/jellyupload-makemkv.log'
   fi
 
-  say '3/4 JellyUpload'
+  say '3/4 JellyMaker'
   mkdir "$work/app"
   curl -fsSL --retry 3 -o "$work/app.tar.gz" "$SOURCE"
   tar xzf "$work/app.tar.gz" -C "$work/app" --strip-components=1
@@ -87,7 +88,7 @@ main() {
   modprobe sg 2>/dev/null || true
   cat > /etc/systemd/system/jellyupload.service <<UNIT
 [Unit]
-Description=JellyUpload
+Description=JellyMaker
 Wants=network-online.target
 After=network-online.target
 
@@ -129,7 +130,9 @@ main() {
   echo '0/4 Updating Debian'
   { apt-get -o DPkg::Lock::Timeout=300 update -qq &&
     apt-get -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade -y -qq; } || debian=failed
-  if curl -fsSL --retry 3 -o /run/jellyupload-install.sh "https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh" &&
+  # The project is called jellymaker, or still jellyupload.
+  if { curl -fsSL --retry 3 -o /run/jellyupload-install.sh https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh ||
+    curl -fsSL --retry 3 -o /run/jellyupload-install.sh https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh; } &&
     bash /run/jellyupload-install.sh; then
     if [ "$debian" = ok ]; then echo "done $(date +%s)"; else echo "partial $(date +%s)"; fi > "$results/status"
   fi
@@ -142,7 +145,7 @@ SCRIPT
   mv /usr/local/sbin/jellyupload-update.new /usr/local/sbin/jellyupload-update # a running copy keeps the old file
   cat > /etc/systemd/system/jellyupload-update.service <<'UNIT'
 [Unit]
-Description=Update JellyUpload and Debian
+Description=Update JellyMaker and Debian
 
 [Service]
 Type=oneshot
@@ -151,7 +154,7 @@ ExecStart=/usr/local/sbin/jellyupload-update
 UNIT
   cat > /etc/systemd/system/jellyupload-update.path <<UNIT
 [Unit]
-Description=Update JellyUpload when the web UI asks for it
+Description=Update JellyMaker when the web UI asks for it
 
 [Path]
 PathExists=$DATA/request-update
@@ -198,7 +201,7 @@ work() {
     ext4|xfs|btrfs) ;;
     exfat) options+=,$owner,umask=077 ;;
     ntfs) type=ntfs3; options+=,$owner,umask=077 ;;
-    *) echo 'JellyUpload cannot use this format'; return ;;
+    *) echo 'JellyMaker cannot use this format'; return ;;
   esac
   # Only the folder JellyUpload is shown to the app: the rest of the disk is none of its business, and may be closed to it.
   mkdir -p "$whole" "$at"
@@ -247,7 +250,7 @@ erase() {
   if ! echo 'type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' | sfdisk --quiet --label gpt --wipe always --wipe-partitions always "$disk" >/dev/null; then echo 'The disk could not be formatted'; return; fi
   udevadm settle -t 20
   parts=$(lsblk -nrpo NAME,TYPE "$disk" | awk '$2 == "part" {print $1}')
-  if [[ $parts != /dev/* || $parts = *$'\n'* ]] || ! mkfs.exfat -L JellyUpload "$parts" >/dev/null; then echo 'The disk could not be formatted'; return; fi
+  if [[ $parts != /dev/* || $parts = *$'\n'* ]] || ! mkfs.exfat -L JellyMaker "$parts" >/dev/null; then echo 'The disk could not be formatted'; return; fi
   sync
   udevadm trigger --settle "$parts"
   echo ok
@@ -259,7 +262,7 @@ SCRIPT
   mv /usr/local/sbin/jellyupload-disk.new /usr/local/sbin/jellyupload-disk
   cat > /etc/systemd/system/jellyupload-disk.service <<'UNIT'
 [Unit]
-Description=Connect or disconnect a disk for JellyUpload
+Description=Connect or disconnect a disk for JellyMaker
 StartLimitIntervalSec=0
 
 [Service]
@@ -270,7 +273,7 @@ ExecStart=/usr/local/sbin/jellyupload-disk
 UNIT
   cat > /etc/systemd/system/jellyupload-disk.path <<UNIT
 [Unit]
-Description=Connect a disk when JellyUpload asks for it
+Description=Connect a disk when JellyMaker asks for it
 
 [Path]
 PathExists=$DATA/request-disk
@@ -287,7 +290,7 @@ UNIT
   local i
   for i in $(seq 20); do
     if curl -fs --noproxy '*' -o /dev/null http://localhost/; then
-      say 'JellyUpload is running, and starts by itself after a reboot.'
+      say 'JellyMaker is running, and starts by itself after a reboot.'
       echo "Open  http://$(hostname -I | awk '{print $1}')  or  http://$(hostname).local"
       echo 'Choose the password right away: the first person to open the page sets it.'
       if [ -n "$note" ]; then echo "$note"; fi
@@ -295,7 +298,7 @@ UNIT
     fi
     sleep 1
   done
-  echo 'JellyUpload did not start. See the error with: journalctl -u jellyupload -n 50' >&2
+  echo 'JellyMaker did not start. See the error with: journalctl -u jellyupload -n 50' >&2
   exit 1
 }
 

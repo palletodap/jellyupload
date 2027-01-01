@@ -799,7 +799,7 @@ test('a movie that MakeMKV leaves out', () => {
   // The button that plays it is found by its number.
   assert.deepEqual(titleOf({ number: 20, set: 3, sector: 0 }, titles, extra), { title: 1020, inside: false });
   const text = report({ label: 'FAR_TIL_FIRE', drive: 'Lite-On', said: ['Title #20 was skipped'], titles, layout, extra });
-  assert.match(text, /20: 5400 s, set 3, 1 cells: 0-900000 \(not listed by MakeMKV, read by JellyUpload\)/);
+  assert.match(text, /20: 5400 s, set 3, 1 cells: 0-900000 \(not listed by MakeMKV, read by JellyMaker\)/);
   assert.match(text, /17: .*\(not listed by MakeMKV\)/);
   assert.match(text, /Title #20 was skipped/);
   assert.match(text, /VTS_03_1/);

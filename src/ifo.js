@@ -168,7 +168,7 @@ export function report({ label, drive, said, titles, layout, error, extra = [] }
     if (!parts.length) lines.push(`  ${n}: empty`);
     for (const p of parts) {
       const cells = p.cells.map((c) => `${c.first}-${c.last}`);
-      lines.push(`  ${n}: ${p.seconds} s, set ${p.cells[0]?.set ?? '?'}, ${cells.length} cells${listed.has(n) && cells.length > 2 ? `: ${cells[0]} ... ${cells.at(-1)}` : `: ${cells.slice(0, 60).join(' ')}${cells.length > 60 ? ' ...' : ''}`}${listed.has(n) ? '' : ` (not listed by MakeMKV${read.has(n) ? ', read by JellyUpload' : ''})`}`);
+      lines.push(`  ${n}: ${p.seconds} s, set ${p.cells[0]?.set ?? '?'}, ${cells.length} cells${listed.has(n) && cells.length > 2 ? `: ${cells[0]} ... ${cells.at(-1)}` : `: ${cells.slice(0, 60).join(' ')}${cells.length > 60 ? ' ...' : ''}`}${listed.has(n) ? '' : ` (not listed by MakeMKV${read.has(n) ? ', read by JellyMaker' : ''})`}`);
     }
   }
   lines.push('', `Files, of ${layout.places.size} sectors:`, ...layout.files.filter((f) => /\.(VOB|IFO)$/.test(f.name)).map((f) => `  ${f.name}: sector ${f.sector}, ${f.size} bytes`), '');

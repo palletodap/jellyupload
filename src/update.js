@@ -18,7 +18,7 @@ export class Updater {
     if (!/^[0-9a-f]{40}$/.test(version)) return { changes: null };
     if (!force && this.checked?.version === version && this.checked.until > Date.now()) return this.checked.news;
     try {
-      const res = await fetch(`${this.api}/compare/${version}...HEAD`, { headers: { 'user-agent': 'JellyUpload' }, signal: AbortSignal.timeout(15000) });
+      const res = await fetch(`${this.api}/compare/${version}...HEAD`, { headers: { 'user-agent': 'JellyMaker' }, signal: AbortSignal.timeout(15000) });
       if (!res.ok) throw new Error([403, 429].includes(res.status) ? 'GitHub has been asked too often' : `GitHub responded with ${res.status}`);
       const { commits } = await res.json();
       const news = { changes: commits.map((c) => c.commit.message.split('\n')[0]).reverse() };

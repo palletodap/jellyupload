@@ -1,9 +1,9 @@
 #!/bin/bash
-# Builds a USB image that installs Debian and JellyUpload: the official Debian installer with our answers added.
+# Builds a USB image that installs Debian and JellyMaker: the official Debian installer with our answers added.
 #   image/build.sh [output.iso]     needs: curl xorriso cpio gzip
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-out=$(realpath "${1:-jellyupload-usb.iso}")
+out=$(realpath "${1:-jellymaker-usb.iso}")
 base=https://cdimage.debian.org/debian-cd/current/amd64/iso-cd
 cache=${CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/jellyupload}
 work=$(mktemp -d)
@@ -37,11 +37,11 @@ if loadfont $prefix/font.pf2 ; then
   terminal_output gfxterm
 fi
 set timeout=-1
-menuentry 'Install JellyUpload (erases the disk you choose)' {
+menuentry 'Install JellyMaker (erases the disk you choose)' {
   linux /install.amd/vmlinuz vga=788 --- quiet
   initrd /install.amd/gtk/initrd.gz
 }
-menuentry 'Install JellyUpload, simple text mode' {
+menuentry 'Install JellyMaker, simple text mode' {
   linux /install.amd/vmlinuz vga=788 --- quiet
   initrd /install.amd/initrd.gz
 }
@@ -51,14 +51,14 @@ path
 default vesamenu.c32
 prompt 0
 timeout 0
-menu title JellyUpload
+menu title JellyMaker
 label gtk
-  menu label Install JellyUpload (erases the disk you choose)
+  menu label Install JellyMaker (erases the disk you choose)
   menu default
   kernel /install.amd/vmlinuz
   append vga=788 initrd=/install.amd/gtk/initrd.gz --- quiet
 label text
-  menu label Install JellyUpload, simple text mode
+  menu label Install JellyMaker, simple text mode
   kernel /install.amd/vmlinuz
   append vga=788 initrd=/install.amd/initrd.gz --- quiet
 CFG

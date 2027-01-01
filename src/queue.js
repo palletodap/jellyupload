@@ -106,7 +106,7 @@ export class Queue {
     if (this.rippingTo(disk)) return;
     for (const n of readdirSync(folder)) if (n.startsWith('rip-')) rmSync(join(folder, n), { recursive: true, force: true });
   }
-  // What is in JellyUpload's folder on a disk, and why. '' is the machine's own.
+  // What is in JellyMaker's folder on a disk, and why. '' is the machine's own.
   async contents(disk) {
     if (disk && !this.disks.connected(disk)) throw new HttpError(409, 'The disk is not connected');
     const folder = disk ? this.disks.folder(disk) : this.stage;
@@ -133,7 +133,7 @@ export class Queue {
     const used = (s.blocks - s.bfree) * s.bsize;
     return { files: files.sort((a, b) => b.size - a.size), used, other: Math.max(0, used - files.reduce((sum, f) => sum + f.size, 0)) };
   }
-  // Deletes only what nothing in JellyUpload uses any more, and only what the user has seen.
+  // Deletes only what nothing in JellyMaker uses any more, and only what the user has seen.
   async clean(disk, ids) {
     const { files } = await this.contents(disk);
     const folder = disk ? this.disks.folder(disk) : this.stage;
@@ -171,7 +171,7 @@ export class Queue {
   // Not while something on it is still waiting to be uploaded.
   async mayFormat(name) {
     const disk = (await this.disks.list()).find((d) => d.disk === name);
-    if (disk?.id && [...this.items.values()].some((i) => i.disk === disk.id && (i.status !== 'done' || i.local))) throw new HttpError(409, 'Files in JellyUpload are still on this disk. Send or remove them first');
+    if (disk?.id && [...this.items.values()].some((i) => i.disk === disk.id && (i.status !== 'done' || i.local))) throw new HttpError(409, 'Files in JellyMaker are still on this disk. Send or remove them first');
     return disk?.id;
   }
   async formatDisk(name, print, confirm) {
@@ -270,7 +270,7 @@ export class Queue {
     if (known && known.status !== 'done') return known;
 
     const { folder, disk, free } = await this.room();
-    if (free - RESERVE < size) throw new HttpError(507, 'Not enough space on the JellyUpload machine. Deleting local copies may help');
+    if (free - RESERVE < size) throw new HttpError(507, 'Not enough space on the JellyMaker machine. Deleting local copies may help');
     await fs.writeFile(join(folder, id), '');
     if (this.items.has(id) && this.items.get(id).status !== 'done') return this.items.get(id);
 

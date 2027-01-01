@@ -1,17 +1,17 @@
 #!/bin/bash
-# Installs JellyUpload the first time the machine starts, and then shows its address on the screen.
-URL=https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh
+# Installs JellyMaker the first time the machine starts, and then shows its address on the screen.
+URL=https://raw.githubusercontent.com/palletodap/%s/HEAD/install.sh # the project is called jellymaker, or still jellyupload
 dmesg -n 1 # keep kernel messages off the screen
 clear
-echo 'Installing JellyUpload. This often takes 5 to 15 minutes.'
-until wget -qO /run/jellyupload-install.sh "$URL" && bash /run/jellyupload-install.sh; do
+echo 'Installing JellyMaker. This often takes 5 to 15 minutes.'
+until { wget -qO /run/jellyupload-install.sh "${URL/\%s/jellyupload}" || wget -qO /run/jellyupload-install.sh "${URL/\%s/jellymaker}"; } && bash /run/jellyupload-install.sh; do
   echo
   echo 'It did not work. Check that the network cable is connected. Trying again in 30 seconds.'
   sleep 30
 done
 cat > /etc/issue <<'ISSUE'
 
-  JellyUpload is ready. Open one of these in a browser on another computer or phone:
+  JellyMaker is ready. Open one of these in a browser on another computer or phone:
 
       http://\4
       http://\n.local

@@ -331,7 +331,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT) || 8080;
   const app = createApp({ dataDir: process.env.DATA_DIR || 'data' });
-  app.server.listen(port, () => console.log(`JellyUpload is running at http://localhost:${port}`));
+  app.server.listen(port, () => console.log(`JellyMaker is running at http://localhost:${port}`));
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, async () => {
       app.server.close();

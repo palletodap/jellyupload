@@ -27,7 +27,7 @@ test('which disks can be chosen', () => {
     disk('sdh', 'Works', [part('sdh1', 'abcd-0009', 'vfat', { size: 5e11 }), part('sdh2', 'abcd-0002', 'ntfs', { size: 1e11 })]),
     disk('sr0', null, undefined, { type: 'rom' }), disk('zram0', null, undefined),
   ], '/media/jellyupload');
-  assert.deepEqual(found.map((d) => [d.name, d.id, d.problem?.split(/[. ]/)[0] ?? null, d.format]), [['Portable SSD T7', 'BBBB-0002', null, true], ['FAT', 'CCCC-0001', 'FAT32', true], ['New', null, 'Not', true], ['Mine', 'eeee-0001', null, true], ['Raid', 'abcd-0001', 'JellyUpload', false], ['Works', 'abcd-0002', null, true]]);
+  assert.deepEqual(found.map((d) => [d.name, d.id, d.problem?.split(/[. ]/)[0] ?? null, d.format]), [['Portable SSD T7', 'BBBB-0002', null, true], ['FAT', 'CCCC-0001', 'FAT32', true], ['New', null, 'Not', true], ['Mine', 'eeee-0001', null, true], ['Raid', 'abcd-0001', 'JellyMaker', false], ['Works', 'abcd-0002', null, true]]);
 });
 
 test('files stay on their disk, and nothing goes elsewhere when it is gone', async (t) => {
@@ -97,7 +97,7 @@ test('formatting asks for what was seen and the word', async (t) => {
   disks.request = async (...args) => {
     asked.push(args);
     if (args[0] === 'look') return [`print ${print}`, 'used 1000', 'file Holiday photos', 'file System Volume Information', 'unknown apfs'];
-    now = [disk('sdc', 'Stick', [part('sdc1', 'DDDD-0001', 'exfat', { label: 'JellyUpload' })])];
+    now = [disk('sdc', 'Stick', [part('sdc1', 'DDDD-0001', 'exfat', { label: 'JellyMaker' })])];
     return [];
   };
   assert.deepEqual(await disks.look('sdc'), { name: 'Stick', size: 1e12, model: null, print, used: 1000, files: ['Holiday photos'], unknown: true });

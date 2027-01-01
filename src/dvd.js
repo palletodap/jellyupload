@@ -94,7 +94,7 @@ export async function findDrives({ sys = '/sys/class/block', dev = '/dev' } = {}
   for (const [i, d] of drives.entries()) if (names.filter((n) => n === d.name).length > 1) d.name += ` (${names.slice(0, i + 1).filter((n) => n === names[i]).length})`;
   return drives;
 }
-const reason = (e) => (e.code === 'ENOENT' ? 'Not connected' : e.code === 'EACCES' || e.code === 'EPERM' ? 'JellyUpload has no access to the drive. Run the install line again' : e.message);
+const reason = (e) => (e.code === 'ENOENT' ? 'Not connected' : e.code === 'EACCES' || e.code === 'EPERM' ? 'JellyMaker has no access to the drive. Run the install line again' : e.message);
 
 export function parseLabel(label) {
   let text = label.replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -367,7 +367,7 @@ export class Drives {
   }
   async test(draft) {
     const drives = await this.candidates(draft.dvdDrive);
-    if (!drives.length) throw new Error('No DVD drive found. Check that it is connected to the JellyUpload machine');
+    if (!drives.length) throw new Error('No DVD drive found. Check that it is connected to the JellyMaker machine');
     for (const { device, name } of drives) {
       const used = this.all.get(device);
       if (used?.state.status === 'ripping') continue; // it works

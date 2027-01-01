@@ -2,13 +2,13 @@
 
 From an empty PC to your first ripped DVD, step by step. You do not need to know Linux.
 
-The ready-made USB stick installs both Debian and JellyUpload and asks only three questions. If you would rather install Debian yourself, see [the manual way](#the-manual-way).
+The ready-made USB stick installs both Debian and JellyMaker and asks only three questions. If you would rather install Debian yourself, see [the manual way](#the-manual-way).
 
 **Contents:** [What you need](#what-you-need) · [1. Make the USB stick](#1-make-the-usb-stick) · [2. Start the PC from the stick](#2-start-the-pc-from-the-stick) · [3. Answer three questions](#3-answer-three-questions) · [4. Set it up](#4-set-it-up) · [5. Rip your first DVD](#5-rip-your-first-dvd) · [Connect with SSH](#connect-with-ssh) · [Later](#later) · [The manual way](#the-manual-way) · [Problems](#problems)
 
 ## What you need
 
-- **A spare 64-bit PC** for JellyUpload, called *the upload machine* below. **Everything on it will be erased**, so copy anything you want to keep first.
+- **A spare 64-bit PC** for JellyMaker, called *the upload machine* below. **Everything on it will be erased**, so copy anything you want to keep first.
 - **A network cable** from the upload machine to your router. Wi-Fi can work, but a cable is easier to set up and faster.
 - **A USB stick** of 2 GB or more. It will be erased too.
 - **A screen and a keyboard** for the upload machine, only while installing.
@@ -19,7 +19,7 @@ The ready-made USB stick installs both Debian and JellyUpload and asks only thre
 
 On your normal computer:
 
-1. Download `jellyupload-usb.iso` from the newest release under [Releases](https://github.com/palletodap/jellyupload/releases). It is about 760 MB.
+1. Download `jellymaker-usb.iso` from the newest release under [Releases](https://github.com/palletodap/jellyupload/releases). It is about 760 MB.
 2. Download and open [balenaEtcher](https://etcher.balena.io).
 3. Choose **Flash from file** and pick the file.
 4. Choose **Select target** and pick your USB stick. Check that it really is the stick.
@@ -40,7 +40,7 @@ On your normal computer:
    | Others | Often F8, F10, F11 or F12 |
 
 3. Pick the USB stick from the list. If it is shown twice, choose the one with **UEFI** in its name.
-4. Choose **Install JellyUpload** and press Enter.
+4. Choose **Install JellyMaker** and press Enter.
 
 ## 3. Answer three questions
 
@@ -50,11 +50,11 @@ On your normal computer:
 
 The rest runs by itself. When it says the installation is complete, remove the USB stick and press **Continue**.
 
-The PC restarts and installs JellyUpload, which often takes 5 to 15 minutes. If it says **It did not work** once at the beginning, just wait; it tries again by itself. It is done when the screen says **JellyUpload is ready** and shows its address. You can now disconnect the screen and keyboard, and leave the machine turned on.
+The PC restarts and installs JellyMaker, which often takes 5 to 15 minutes. If it says **It did not work** once at the beginning, just wait; it tries again by itself. It is done when the screen says **JellyMaker is ready** and shows its address. You can now disconnect the screen and keyboard, and leave the machine turned on.
 
 ## 4. Set it up
 
-Open the address in a browser on your normal computer or phone, for example `http://192.168.1.50`. `http://jellyupload.local` works on most devices too. Write `http`, not `https`.
+Open the address in a browser on your normal computer or phone, for example `http://192.168.1.50`. `http://jellymaker.local` works on most devices too, or `http://jellyupload.local` if the machine was installed before the program changed its name. Write `http`, not `https`.
 
 **Choose a password right away.** The first person to open the page sets it. Then open each of these under **Settings**, and press **Save changes** when you are done. What is missing is marked:
 
@@ -62,18 +62,18 @@ Open the address in a browser on your normal computer or phone, for example `htt
    - *On another machine or a NAS:* choose **Server over SFTP** and enter the same address, username and password as in FileZilla or another SFTP program. The port is usually 22. You can use a private SSH key instead of the password, under **Advanced**.
    - Press **Test connection**.
 2. **Libraries:** the folders your Jellyfin libraries use. Press **Browse** to pick each one. Press **Add library** if you have more, such as kids' movies or anime. Finish with **Test folders**.
-3. **Titles:** the key that lets JellyUpload look up titles and posters. It is free:
+3. **Titles:** the key that lets JellyMaker look up titles and posters. It is free:
    - [Create a user at TMDB](https://www.themoviedb.org/signup) and log in.
    - Open [Settings, API](https://www.themoviedb.org/settings/api) and ask for a key for personal use.
-   - Copy the **API key** into JellyUpload and press **Test TMDB**.
+   - Copy the **API key** into JellyMaker and press **Test TMDB**.
    - Below it you choose how folders and episode files are named. What is chosen from the start works well with Jellyfin.
 4. **DVD:** connect the drive to the upload machine. It appears in the list after a few seconds.
    - Follow the link next to **MakeMKV key**, and copy the key into the field.
    - Press **Test drive**.
    - Put your audio and subtitle languages in the order you prefer.
-5. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the libraries that got something new, when everything has been sent, and lets **Library** show which films a browser can play as they are.
+5. **Jellyfin** (optional): lets JellyMaker ask Jellyfin to scan the libraries that got something new, when everything has been sent, and lets **Library** show which films a browser can play as they are.
    - In Jellyfin, open **Dashboard**, **API Keys** and create a key. Enter it with the address, for example `http://192.168.1.20:8096`, and press **Test Jellyfin**.
-   - JellyUpload makes the preview images for Jellyfin's timeline. To use them, turn on trickplay, **Save trickplay images next to media** and **Extract trickplay images during the library scan** for each library in Jellyfin. Without the last one they first show up after Jellyfin's nightly trickplay task.
+   - JellyMaker makes the preview images for Jellyfin's timeline. To use them, turn on trickplay, **Save trickplay images next to media** and **Extract trickplay images during the library scan** for each library in Jellyfin. Without the last one they first show up after Jellyfin's nightly trickplay task.
 
 ## 5. Rip your first DVD
 
@@ -111,14 +111,14 @@ You only need this for troubleshooting. SSH lets you type commands on the upload
 3. The first time, it asks whether you want to continue connecting. Type `yes` and press Enter.
 4. Type your password for the upload machine and press Enter. Again, nothing is shown while you type.
 
-When the line starts with something like `jelly@jellyupload:~$`, you are connected. Everything you type now happens on the upload machine.
+When the line starts with something like `jelly@jellymaker:~$`, you are connected. Everything you type now happens on the upload machine.
 
 ## Copy protected discs
 
 Optional. MakeMKV takes care of copy protected movies by itself, but two things need more:
 
-- **The picture of the disc menu.** Without it, JellyUpload only shows where the buttons are and which title each one plays, which is often enough.
-- **Titles that MakeMKV skips.** JellyUpload reads those by itself, and cannot open protected ones without help.
+- **The picture of the disc menu.** Without it, JellyMaker only shows where the buttons are and which title each one plays, which is often enough.
+- **Titles that MakeMKV skips.** JellyMaker reads those by itself, and cannot open protected ones without help.
 
 If you need it, [connect with SSH](#connect-with-ssh) and run this once:
 
@@ -132,9 +132,9 @@ Some discs may still not open, for example when the region of the drive does not
 
 ## Later
 
-JellyUpload starts by itself whenever the machine is turned on.
+JellyMaker starts by itself whenever the machine is turned on.
 
-**Update:** open **Settings**, **System** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**. It cannot update during a rip, or while a film is being made playable. Press pause next to the ring first if more are waiting.
+**Update:** open **Settings**, **System** and press **Update now**. It updates both JellyMaker and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**. It cannot update during a rip, or while a film is being made playable. Press pause next to the ring first if more are waiting.
 
 If the page does not open, [connect with SSH](#connect-with-ssh) and run this instead:
 
@@ -157,7 +157,7 @@ Answer the questions like this. If a question is not listed here, keep the sugge
 | Question | Answer |
 | --- | --- |
 | Language, location, keyboard | Your own. The names below are from the English version |
-| Hostname | `jellyupload` |
+| Hostname | `jellymaker` |
 | Domain name | Leave it empty |
 | **Root password** | **Leave both fields empty** and continue. Your own user can then install programs |
 | Full name | Anything |
@@ -174,7 +174,7 @@ Answer the questions like this. If a question is not listed here, keep the sugge
 | **Software selection** | Tick only **SSH server** and **standard system utilities**. Untick the desktop and everything else |
 | Install the GRUB boot loader | **Yes**, on the disk inside the PC |
 
-When it says the installation is complete, remove the USB stick and press **Continue**. The PC restarts and ends at a black screen with the text `jellyupload login:`. That is how it should look.
+When it says the installation is complete, remove the USB stick and press **Continue**. The PC restarts and ends at a black screen with the text `jellymaker login:`. That is how it should look.
 
 ### Find the address
 
@@ -189,7 +189,7 @@ When it says the installation is complete, remove the USB stick and press **Cont
 
 You no longer need its screen and keyboard. Leave the machine turned on.
 
-### Install JellyUpload
+### Install JellyMaker
 
 1. [Connect with SSH](#connect-with-ssh).
 2. Copy this line, paste it into the terminal and press Enter. In Windows you paste with a right-click or Ctrl + Shift + V, on a Mac with Cmd + V.
@@ -201,7 +201,7 @@ You no longer need its screen and keyboard. Leave the machine turned on.
 3. Type your password if it asks for it.
 4. Wait. It installs everything, including [PP-OCR](https://github.com/PaddlePaddle/PaddleOCR) and [Tesseract](https://github.com/tesseract-ocr/tesseract), which read subtitles, and [MakeMKV](https://www.makemkv.com) for DVDs, and accepts the MakeMKV license for you. It often takes 5 to 15 minutes, depending on the PC and your connection.
 
-It ends with **JellyUpload is running** and an address. You can then type `exit` and close the terminal.
+It ends with **JellyMaker is running** and an address. You can then type `exit` and close the terminal.
 
 Continue with [Set it up](#4-set-it-up).
 

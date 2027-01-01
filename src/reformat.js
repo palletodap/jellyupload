@@ -766,7 +766,7 @@ export class Reformat {
     }
     const left = wanted.filter((s) => !TEXT.has(s.codec) && !pictures.includes(s));
     if (left.some((s) => mine.includes(s.lang))) job.missed = true;
-    if (left.length) job.notes.push(!models.length ? 'The subtitles are pictures, and the program that reads them is not installed. Update JellyUpload under Settings, System' : `Subtitles that could not be made into text: ${left.map((s) => s.lang ?? 'unknown language').join(', ')}`);
+    if (left.length) job.notes.push(!models.length ? 'The subtitles are pictures, and the program that reads them is not installed. Update JellyMaker under Settings, System' : `Subtitles that could not be made into text: ${left.map((s) => s.lang ?? 'unknown language').join(', ')}`);
     return done;
   }
 

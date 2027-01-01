@@ -1,6 +1,6 @@
 {
-  "name": "JellyUpload",
-  "short_name": "JellyUpload",
+  "name": "JellyMaker",
+  "short_name": "JellyMaker",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

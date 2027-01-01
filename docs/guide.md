@@ -1,6 +1,6 @@
 # User guide
 
-What JellyUpload can do, one thing at a time. Not installed yet? Start with the [installation guide](install.md).
+What JellyMaker can do, one thing at a time. Not installed yet? Start with the [installation guide](install.md).
 
 **Contents:** [Finding your way](#finding-your-way) · [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Hands-free](#hands-free) · [A bigger disk](#a-bigger-disk) · [Sending](#sending) · [Names and folders](#names-and-folders) · [Make it play everywhere](#make-it-play-everywhere-beta) · [Subtitles as text](#subtitles-as-text) · [Timeline images](#timeline-images) · [On your phone](#on-your-phone) · [The machine](#the-machine)
 
@@ -69,7 +69,7 @@ flowchart TD
 - **The title is checked once.** By hand you do it before the rip, and with hands-free after it, just before it is sent. A title that has been ripped is made playable meanwhile, so nothing waits for you but the sending.
 - **Everything fits** means that the title is certain, the length is right, audio and subtitles follow your languages, there were no errors, and the movie is not on the server. See [Hands-free](#hands-free).
 - **One film is fetched ahead**, so that the next one is ready when the machine is. Nothing is fetched when the library is on the same machine.
-- **One or two are converted at a time**, depending on what is fastest on your machine. Each of two is slower than one alone, but together they get more done. The speed and the time left go by the latest minute and a half. **Done at** is for everything in the list: it counts fetching, converting and sending, and that one file is moved at a time. It is told when JellyUpload knows how fast your machine and network are, and gets better along the way.
+- **One or two are converted at a time**, depending on what is fastest on your machine. Each of two is slower than one alone, but together they get more done. The speed and the time left go by the latest minute and a half. **Done at** is for everything in the list: it counts fetching, converting and sending, and that one file is moved at a time. It is told when JellyMaker knows how fast your machine and network are, and gets better along the way.
 - **Only one file is moved at a time.** Discs and films from the library take turns, both when they are fetched and when they are sent.
 
 **When Jellyfin is asked to scan**, if it is set up under **Settings, Jellyfin**
@@ -121,9 +121,9 @@ Insert a disc. When it has been read, it appears on **Home**. Press **Check and 
 - **More choices** has the audio and subtitles to keep, and the file type, when you use My preferences. They follow your settings, so most of the time you do not need it.
 - **Already on the server?** Movies and episodes you already have are marked before the rip. Episodes are recognized by season and episode number, whatever the files are called. Press **Skip them** to leave them out, or rip them anyway.
 - **Edit while it rips.** Title, season and episode can be changed until the title is sent.
-- **Speed and time left.** Each title shows the read speed, and the drive shows when the whole disc is done, so you know when to insert the next one. It takes into account that a drive is not equally fast all over the disc, and adjusts a little at a time to how fast it reads. It also learns how long the drive takes to get from one title to the next. JellyUpload remembers this for each drive, so the time gets better with every disc and is there from the start. Only the first disc in a new drive needs some seconds to be measured. Drives are slowest near the middle of the disc, which is the start and, on discs with two layers, also the end. Scratches slow them down too.
-- **The wrong title?** Some discs hide the movie among many titles, or behind a code or a quiz in the menu. A code only guards the menu, so the movie can be ripped without it. JellyUpload chooses the longest title; if that is not the right one, turn off **Hands-free**, insert the disc again, press **Show disc menu**, tick the title there, and untick the wrong one. The length is shown next to it. Titles under 10 minutes are behind **Show short titles** in the list. Titles have the numbers of the disc, as in other players.
-- **MakeMKV skipped a title?** Some discs are made so that a movie looks broken or empty. JellyUpload finds long titles that MakeMKV leaves out, puts them in the list, and reads them by itself, with all audio, subtitles and chapters and without loss of quality. They are never chosen for you, also not by **Hands-free**. If there are several, take the one the disc menu plays, since the others are often decoys with parts missing or in the wrong order, and watch a little of it before you send it. If the disc is copy protected, this needs [something extra](install.md#copy-protected-discs). **Disc details** shows what the disc and MakeMKV say about every title, with a button to copy it when you ask for help. It is also at the bottom of the disc menu.
+- **Speed and time left.** Each title shows the read speed, and the drive shows when the whole disc is done, so you know when to insert the next one. It takes into account that a drive is not equally fast all over the disc, and adjusts a little at a time to how fast it reads. It also learns how long the drive takes to get from one title to the next. JellyMaker remembers this for each drive, so the time gets better with every disc and is there from the start. Only the first disc in a new drive needs some seconds to be measured. Drives are slowest near the middle of the disc, which is the start and, on discs with two layers, also the end. Scratches slow them down too.
+- **The wrong title?** Some discs hide the movie among many titles, or behind a code or a quiz in the menu. A code only guards the menu, so the movie can be ripped without it. JellyMaker chooses the longest title; if that is not the right one, turn off **Hands-free**, insert the disc again, press **Show disc menu**, tick the title there, and untick the wrong one. The length is shown next to it. Titles under 10 minutes are behind **Show short titles** in the list. Titles have the numbers of the disc, as in other players.
+- **MakeMKV skipped a title?** Some discs are made so that a movie looks broken or empty. JellyMaker finds long titles that MakeMKV leaves out, puts them in the list, and reads them by itself, with all audio, subtitles and chapters and without loss of quality. They are never chosen for you, also not by **Hands-free**. If there are several, take the one the disc menu plays, since the others are often decoys with parts missing or in the wrong order, and watch a little of it before you send it. If the disc is copy protected, this needs [something extra](install.md#copy-protected-discs). **Disc details** shows what the disc and MakeMKV say about every title, with a button to copy it when you ask for help. It is also at the bottom of the disc menu.
 - **Two movies on one disc?** Rip them one at a time, so that each gets its own title. Turn off **Hands-free**, tick the first one, press **Rip and send** when it has the right title. Then press **Read again** on the drive, or insert the disc again, and tick the other.
 - **The first title takes a while to start**, because the disc has to be opened. The next ones normally follow right after. If there is a large title you did not choose in between, the disc is opened again instead.
 - **Scratched discs.** You get a warning if the drive had trouble reading a title, so you can watch it before you send it.
@@ -132,7 +132,7 @@ Insert a disc. When it has been read, it appears on **Home**. Press **Check and 
 
 ## TV shows
 
-A disc does not say which episodes it holds. On the first disc of a season, JellyUpload starts with episode 1. On the others, enter the first episode and press **Number all**. There are three ways to check that it is right:
+A disc does not say which episodes it holds. On the first disc of a season, JellyMaker starts with episode 1. On the others, enter the first episode and press **Number all**. There are three ways to check that it is right:
 
 1. **Show disc menu** shows the menu of the disc, with every button marked with the title it plays. A short advert before the title is skipped. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. If the names fade in late, let the menu play for a moment. **Show titles** hides the marks if they cover something.
 2. **The lengths fit the episodes** is shown when they all match TMDB. You get a warning at the title that is much shorter or longer than its episode.
@@ -166,7 +166,7 @@ Under **Settings, Workflow** you put your languages in order. The first one that
 
 Tired of being asked? Press **Do it this way from now on**, or choose it at **How a disc is saved** under **Settings, Workflow**. Hands-free cannot ask, so it uses My preferences unless you have chosen As on the disc.
 
-**A language has many names,** and JellyUpload knows them. Danish is found as `da`, `dan`, `da-DK`, *Danish*, *Dansk*, the Swedish *Danska* and the Finnish *Tanska*, and the same goes for the other languages. If a track has no language, or says English, its name is used: a track called *Danska* is Danish. A track nobody can tell the language of is kept.
+**A language has many names,** and JellyMaker knows them. Danish is found as `da`, `dan`, `da-DK`, *Danish*, *Dansk*, the Swedish *Danska* and the Finnish *Tanska*, and the same goes for the other languages. If a track has no language, or says English, its name is used: a track called *Danska* is Danish. A track nobody can tell the language of is kept.
 
 Before each rip you can also untick what you do not want from that disc, such as a commentary. It is under **More choices**.
 
@@ -204,15 +204,15 @@ For the days when you just want to feed the drives and look through it all later
 
 ## A bigger disk
 
-Rips are kept on the JellyUpload machine until they have been sent. If its own disk is small, plug in another one, such as a USB SSD, even if it is only for a while.
+Rips are kept on the JellyMaker machine until they have been sent. If its own disk is small, plug in another one, such as a USB SSD, even if it is only for a while.
 
 1. Plug it in, and go to **Settings, Storage**.
-2. Choose the disk. Model, format and USB or built-in are shown, so you can tell two of the same size apart. From then on, new rips and files go in a folder called `JellyUpload` on it. Nothing else on the disk is touched.
+2. Choose the disk. Model, format and USB or built-in are shown, so you can tell two of the same size apart. From then on, new rips and files go in a folder called `JellyUpload` on it, which is what JellyMaker was called before. Nothing else on the disk is touched.
 3. Press **Disconnect** before you unplug it.
 
 - **The format** should be exFAT, NTFS (Windows) or ext4 (Linux). FAT32 does not work, as it cannot hold files over 4 GB.
 - **Format** clears a disk and makes it exFAT. New disks and those with FAT32 need it; for others it is only if you want to start over. It **erases everything** on the disk. You see what is on it first, type `ERASE`, and press **Format as exFAT**. Press **Disconnect** first if the disk is in use, and send or remove the files that wait on it. The disk Debian runs from can never be chosen.
-- **Show files** lists what JellyUpload keeps on a disk, and why: waiting for you, waiting to be sent, or a copy that is kept for a while. If something was left behind, for example by a rip that was interrupted, you can delete it there. An empty disk still shows a little used space, which it needs itself.
+- **Show files** lists what JellyMaker keeps on a disk, and why: waiting for you, waiting to be sent, or a copy that is kept for a while. If something was left behind, for example by a rip that was interrupted, you can delete it there. An empty disk still shows a little used space, which it needs itself.
 - **Files stay on the disk they are on.** You can change disk at any time. If you unplug one with files on it, they wait, and go on when it is back.
 - **If the chosen disk is missing**, nothing is ripped until it is back or you choose another. It is found again by itself, also after a restart.
 
@@ -225,9 +225,9 @@ Rips are kept on the JellyUpload machine until they have been sent. If its own d
 - A file only appears in your library when it is complete. Until then it is in a `.jellyupload` folder next to your movies and shows.
 - If the connection drops, it continues where it left off.
 - If a file with the same name exists, you are asked before it is replaced.
-- Jellyfin can be asked to scan afterwards. Set it up under **Settings, Jellyfin**. It happens when everything has been sent, and only the libraries that got something new are scanned. If a disc is still being ripped with **Send when ripped**, or more copies are on their way, JellyUpload waits for them, but not for more than an hour. **Test Jellyfin** tells which library in Jellyfin belongs to each of yours. When one cannot be found, all are scanned.
-- If Jellyfin does not answer, it is asked again until it does, also after a restart. After the scan, JellyUpload looks whether each video has turned up, and shows **In Jellyfin** next to it. You can also see when Jellyfin was asked, and press **Ask now** if you do not want to wait for the rest. That can take a while in a big library. If a video has not turned up after half an hour, you are told on **Home**.
-- Finished files are deleted from the JellyUpload machine right away. Under **Settings, Storage** you can keep them longer.
+- Jellyfin can be asked to scan afterwards. Set it up under **Settings, Jellyfin**. It happens when everything has been sent, and only the libraries that got something new are scanned. If a disc is still being ripped with **Send when ripped**, or more copies are on their way, JellyMaker waits for them, but not for more than an hour. **Test Jellyfin** tells which library in Jellyfin belongs to each of yours. When one cannot be found, all are scanned.
+- If Jellyfin does not answer, it is asked again until it does, also after a restart. After the scan, JellyMaker looks whether each video has turned up, and shows **In Jellyfin** next to it. You can also see when Jellyfin was asked, and press **Ask now** if you do not want to wait for the rest. That can take a while in a big library. If a video has not turned up after half an hour, you are told on **Home**.
+- Finished files are deleted from the JellyMaker machine right away. Under **Settings, Storage** you can keep them longer.
 
 ## Names and folders
 
@@ -242,7 +242,7 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 ## Make it play everywhere (beta)
 
-Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Library** you can let the JellyUpload machine do it once instead. It makes a copy as an MP4 file, which plays everywhere.
+Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, which are small pictures. Jellyfin then has to convert the film every time somebody watches it in a browser, which is hard work for a small server. Under **Library** you can let the JellyMaker machine do it once instead. It makes a copy as an MP4 file, which plays everywhere.
 
 > **Made for DVDs.** This is developed for films from DVDs, and tested with them. Files of the types MKV, MP4, M4V, AVI, MOV, TS, M2TS, MPG, MPEG, WMV and WEBM can be chosen, but films from Blu-ray and in 4K have not been tested. The subtitles on a Blu-ray are pictures of another kind (PGS), and do not come along. The colours of films in HDR may look pale. Keep the original of such films, and look at the copy before you use it.
 
@@ -267,8 +267,8 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 - **Without Jellyfin**, the list goes by the type of the file: MP4 and WEBM play directly, others need converting. This also happens when Jellyfin does not answer, or when its folders cannot be matched with yours. A line above the list tells you why.
 - **New films** show up when Jellyfin has scanned the library.
 - **Blu-ray and 4K** can be chosen, but you are warned before it starts.
-- **The list is kept for a while**, as it takes some seconds to look through a big library over the network. Press the round arrow above the list if you have changed something outside JellyUpload.
-- **Several things at once.** While one is converted, the next is fetched from the server and the one before it is sent, so the machine does not wait for the network. Only one file is moved at a time. Two are converted at once when the machine has at least 6 processor threads and 8 GB of memory, and only if it helps: the first time, JellyUpload holds each of them back for a minute in turn, and measures what they do alone and together. If two do not get at least 10% more done, it converts one at a time from then on. Open the line with those that are waiting on **Home** to see what it found.
+- **The list is kept for a while**, as it takes some seconds to look through a big library over the network. Press the round arrow above the list if you have changed something outside JellyMaker.
+- **Several things at once.** While one is converted, the next is fetched from the server and the one before it is sent, so the machine does not wait for the network. Only one file is moved at a time. Two are converted at once when the machine has at least 6 processor threads and 8 GB of memory, and only if it helps: the first time, JellyMaker holds each of them back for a minute in turn, and measures what they do alone and together. If two do not get at least 10% more done, it converts one at a time from then on. Open the line with those that are waiting on **Home** to see what it found.
 - **You can close the page**, add more, and rip discs meanwhile, but everything goes a little slower.
 
 When the copies are not put in place by themselves, they wait on **Home**. Press **Look**, **See the copy** and **Watch it here**. This plays the copy itself, just as a browser gets it from Jellyfin. Then put it in the library, or delete the copy.
@@ -286,7 +286,7 @@ If you kept both, you can press **Details** and **Replace the original** later, 
 
 **Originals that were replaced** are listed under **Library**. Press **See them** to put one back, which deletes the copy, or to delete them all for good when you are happy with the copies. An original is not deleted if its copy is not there any more.
 
-- Jellyfin has to scan the library before it shows the change. JellyUpload asks it to, when it is set up under **Settings, Jellyfin**.
+- Jellyfin has to scan the library before it shows the change. JellyMaker asks it to, when it is set up under **Settings, Jellyfin**.
 - Jellyfin remembers what you have watched when it knows the TMDB or TVDB number of the title. Without a number, the copy is shown as not watched.
 - Do not use **Delete** in Jellyfin to remove an original that has a copy next to it. For a movie it deletes the whole folder, with the copy in it.
 
@@ -319,7 +319,7 @@ Every picture is read two or more times in different ways, slanted letters are m
 
 **Ask for help.** **Save as picture** puts those that were hard to read, and those you have corrected, in one picture. **Save all as pictures** does the same with every subtitle in the language you are looking at, on a few pictures. Your browser may ask if several files can be downloaded.
 
-**Read them again.** When an update makes JellyUpload better at reading, **Read all again** appears under **Library**, and **Read subtitles again** next to each copy under **Finished** on **Home**. Try one first if you like. You can also do it at any time under **Details**.
+**Read them again.** When an update makes JellyMaker better at reading, **Read all again** appears under **Library**, and **Read subtitles again** next to each copy under **Finished** on **Home**. Try one first if you like. You can also do it at any time under **Details**.
 
 - The subtitles are taken from the original, which must still be there. It takes a few minutes for an episode, and the video is not converted again.
 - Only the small files with text are replaced in your library. What you have corrected is kept.
@@ -342,7 +342,7 @@ You can get new DVDs this way from the start. Choose **My preferences** before y
 
 ## Timeline images
 
-JellyUpload makes the small preview images for Jellyfin's timeline (trickplay). To use them, turn on these three for each library in Jellyfin:
+JellyMaker makes the small preview images for Jellyfin's timeline (trickplay). To use them, turn on these three for each library in Jellyfin:
 
 - Trickplay
 - *Save trickplay images next to media*

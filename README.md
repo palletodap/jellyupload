@@ -1,8 +1,10 @@
-# JellyUpload
+<p align="center"><img src="public/icon.svg" alt="" width="112"></p>
 
-**From a shelf of DVDs to a tidy [Jellyfin](https://jellyfin.org) library.**
+# JellyMaker: DVD ripper for Jellyfin
 
-Put an old PC in a corner, plug in a DVD drive, and run it all from your browser or phone. Insert a disc, check the title, press **Rip and send**. JellyUpload finds the right names, makes the folders and sends everything to your server. Video files you already have can be added the same way.
+**Turns your shelf of DVDs into a [Jellyfin](https://jellyfin.org) library.** Insert a disc, and it is ripped, named, converted and uploaded.
+
+Put an old PC in a corner, plug in a DVD drive, and run it all from your browser or phone. Insert a disc, check the title, press **Rip and send**. JellyMaker finds the right names, makes the folders and sends everything to your server. Video files you already have can be added the same way.
 
 [**Install it**](#install) · [Features](#features) · [Installation guide](docs/install.md) · [User guide](docs/guide.md)
 
@@ -14,7 +16,7 @@ Put an old PC in a corner, plug in a DVD drive, and run it all from your browser
 2. **Check the suggestion.** Title, year and episodes are looked up for you.
 3. **Press Rip and send.** When the disc pops out, insert the next one. The rest carries on in the background.
 
-Jellyfin only finds posters and episodes when files are named the way it expects. JellyUpload does that part:
+Jellyfin only finds posters and episodes when files are named the way it expects. JellyMaker does that part:
 
 | You have | Jellyfin gets |
 | --- | --- |
@@ -37,7 +39,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 
 **Get the episodes right**
 - **See the disc's own menu**, with each button marked with the title it plays.
-- **Finds hidden movies.** Some discs are made so that a movie is skipped. JellyUpload can read it anyway.
+- **Finds hidden movies.** Some discs are made so that a movie is skipped. JellyMaker can read it anyway.
 - **Watch what you ripped** in the browser, next to what TMDB says about the episode.
 - **Get a warning** when the length does not match the episode you picked.
 
@@ -114,20 +116,22 @@ npm test
 
 ## Ideas are welcome
 
-I made JellyUpload for my own needs: a shelf of DVDs, and a Jellyfin server to put them on. It is therefore made for DVDs and tested with them. I have no Blu-ray films to test with.
+I made JellyMaker for my own needs: a shelf of DVDs, and a Jellyfin server to put them on. It is therefore made for DVDs and tested with them. I have no Blu-ray films to test with.
 
 Suggestions are very welcome. If you miss something, or something does not work with your discs, [open an issue](https://github.com/palletodap/jellyupload/issues) and tell about it.
 
 ## Credits
 
-JellyUpload stands on the work of others:
+JellyMaker stands on the work of others:
 
 - [MakeMKV](https://www.makemkv.com) reads the DVDs.
 - [TMDB](https://www.themoviedb.org) provides titles, episodes and posters, and owns its logo. This product uses the TMDB API but is not endorsed or certified by TMDB.
 - [PP-OCR](https://github.com/PaddlePaddle/PaddleOCR) and [Tesseract](https://github.com/tesseract-ocr/tesseract) read the subtitles.
 - [FFmpeg](https://ffmpeg.org) converts the videos, makes the timeline images and lets you watch videos in the browser.
 - [MKVToolNix](https://mkvtoolnix.download) sorts audio and subtitles.
-- [Jellyfin](https://jellyfin.org) is what it is all for. JellyUpload is not affiliated with the Jellyfin project.
+- [Jellyfin](https://jellyfin.org) is what it is all for. JellyMaker is not affiliated with the Jellyfin project.
+
+JellyMaker was called JellyUpload until January 2027, and the service and folders on the machine still are.
 
 ## License
 

@@ -76,7 +76,7 @@ function showAuth(setup) {
   const input = h('input', { type: 'password', id: 'password', required: true, 'aria-label': 'Password', placeholder: setup ? 'At least 8 characters' : 'Password', minLength: setup ? 8 : 1, autocomplete: setup ? 'new-password' : 'current-password' });
   $('auth').replaceChildren(h('div', { className: 'panel login' },
     h('img', { src: '/icon.svg', alt: '', width: 56, height: 56 }),
-    h('h2', {}, setup ? 'Welcome to JellyUpload' : 'JellyUpload'),
+    h('h2', {}, setup ? 'Welcome to JellyMaker' : 'JellyMaker'),
     setup && h('p', { className: 'soft' }, 'Choose a password for this site.'),
     h('form', { onsubmit: async (e) => {
       e.preventDefault();
@@ -165,7 +165,7 @@ async function pump() {
         if (e.name === 'NotFoundError' || e.name === 'NotReadableError' || ++fails > 8 && !e.status) {
           try { await job.file.slice(0, 1).arrayBuffer(); } catch { notice(`${job.file.name} can no longer be read. Add it again.`); break; }
         }
-        tell('Lost connection to JellyUpload. Retrying ...');
+        tell('Lost connection to JellyMaker. Retrying ...');
         await sleep(Math.min(15000, 500 * 2 ** Math.min(fails, 5)));
         try { job.offset = (await api('GET', `items/${job.id}`)).received; } catch (err) { if (err.status === 404) break; }
       }
@@ -742,7 +742,7 @@ function renderCard(group, force) {
         folder && h('p', { className: 'soft', title: dirs.join('\n') }, `Saved in ${folder}`),
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
         group.hidden?.length > 0 && items.some((i) => i.rip === 'pending' && i.hidden) && h('div', { className: 'pill' },
-          `MakeMKV skipped ${group.hidden.length === 1 ? 'a long title' : `${group.hidden.length} long titles`}. JellyUpload can read ${group.hidden.length === 1 ? 'it' : 'them'} by itself${group.locked ? ', but this disc is copy protected' : ': tick the one you want'}. `,
+          `MakeMKV skipped ${group.hidden.length === 1 ? 'a long title' : `${group.hidden.length} long titles`}. JellyMaker can read ${group.hidden.length === 1 ? 'it' : 'them'} by itself${group.locked ? ', but this disc is copy protected' : ': tick the one you want'}. `,
           group.locked ? h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'What to do') : h('button', { type: 'button', className: 'link inline', onclick: () => openDetails(group.id) }, 'Disc details')),
         group.onlyMissing && items.some((i) => i.rip === 'pending') && h('p', { className: 'pill' }, 'Only what was missing last time is shown. Press Read again on the drive to see every title'),
         group.unchecked && h('p', { className: 'pill' }, 'The server could not be checked for titles it already has. Trying again'),
@@ -1401,11 +1401,11 @@ async function poll() {
     failing ??= Date.now();
     if (!state?.power.off && Date.now() - failing < PATIENCE) return;
     offline = true;
-    notice(state?.power.off ? OFF : 'No connection to JellyUpload. Retrying ...', { sticky: true });
+    notice(state?.power.off ? OFF : 'No connection to JellyMaker. Retrying ...', { sticky: true });
     return;
   } finally { asking--; }
   build ??= state.build;
-  // JellyUpload has been updated. On a home screen there is no button for loading the page again.
+  // JellyMaker has been updated. On a home screen there is no button for loading the page again.
   if (state.build !== build && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select') && !document.querySelector('.save:not([hidden])') && !local.length) { location.reload(); return; }
   render();
 }
@@ -1463,7 +1463,7 @@ function drivePicker(value, changed) {
       ...drives.map((d) => row(d.id, d.name, d.error ?? [d.usb ? 'USB' : 'Built-in', d.disc === null ? 'No disc' : `Disc: ${d.disc || 'no name'}`].join(' · '), d.error ? 'bad' : 'good')),
       missing && row(input.value, 'Chosen drive', 'Not connected', 'warn'),
       !drives.length && !missing && h('div', { className: 'drive' }, h('span', { className: 'badge', icon: 'disc' }),
-        h('span', { className: 'grow' }, h('span', { className: 'name' }, 'No DVD drive found'), h('span', { className: 'soft' }, 'Connect it to a USB port on the machine JellyUpload runs on. It appears here by itself.'))),
+        h('span', { className: 'grow' }, h('span', { className: 'name' }, 'No DVD drive found'), h('span', { className: 'soft' }, 'Connect it to a USB port on the machine JellyMaker runs on. It appears here by itself.'))),
     ].filter(Boolean));
     if (focused) [...box.querySelectorAll('input')].find((i) => i.value === focused)?.focus();
   }
@@ -1499,7 +1499,7 @@ function diskPicker() {
     openDialog('Format this disk as exFAT?',
       h('div', { className: 'victim' }, h('span', { className: 'big red', icon: 'warn' }), h('div', {}, h('p', { className: 'name' }, [seen.name, seen.model, bytes(seen.size)].filter(Boolean).join(' · ')), h('p', { className: 'bad' }, 'Everything on it is deleted and cannot be brought back.'))),
       files.length ? h('div', {}, h('p', {}, h('strong', {}, `On the disk now${seen.used ? ` (${bytes(seen.used)})` : ''}:`)), h('ul', { className: 'contents' }, files.slice(0, 12).map((f) => h('li', {}, icon('folder'), h('span', {}, f)))), files.length > 12 && h('p', { className: 'soft' }, `and ${files.length > 199 ? 'many' : files.length - 12} more`)) : null,
-      seen.unknown && h('p', { className: 'warn' }, 'There is something on the disk that JellyUpload cannot read. Look at it on another computer first if you are not sure.'),
+      seen.unknown && h('p', { className: 'warn' }, 'There is something on the disk that JellyMaker cannot read. Look at it on another computer first if you are not sure.'),
       !files.length && !seen.unknown && h('p', { className: 'soft' }, 'No files were found on it.'),
       h('p', { className: 'soft' }, 'Windows and Mac can also read exFAT. New files are kept on the disk from then on.'),
       h('form', { onsubmit: (e) => { e.preventDefault(); if (go.disabled) return; closeDialog(); run(`Formatting ${title}. Do not unplug it ...`, `disks/${disk}/format`, 'The disk is formatted and in use', { print: seen.print, confirm: 'ERASE' }); } },
@@ -1507,7 +1507,7 @@ function diskPicker() {
         h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), go)));
     word.focus();
   }
-  // What JellyUpload keeps on a disk, and why it is still there.
+  // What JellyMaker keeps on a disk, and why it is still there.
   async function showFiles(id, title) {
     let seen;
     try { seen = await api('GET', `disks/${id || 'own'}/contents`); } catch (e) { notice(e.message); return; }
@@ -1517,7 +1517,7 @@ function diskPicker() {
       reformat: 'Being made, or waiting for you', texts: 'Kept until you clear the list of what is done, so that you can correct them',
       review: 'Waits for you on Home', queued: 'Waiting to be sent', ripping: 'Being ripped now',
       copy: f.deleteAt ? (f.deleteAt <= Date.now() ? 'Sent. The copy is deleted in a moment' : `Sent. The copy is deleted ${date(f.deleteAt)}`) : 'Sent. The copy is kept until you remove it',
-      left: `Not used by JellyUpload any more${f.changed ? `. From ${date(f.changed)}` : ''}`,
+      left: `Not used by JellyMaker any more${f.changed ? `. From ${date(f.changed)}` : ''}`,
     })[f.kind];
     const name = (f) => f.name ?? (f.kind === 'ripping' || f.rip ? (f.kind === 'left' ? 'A rip that was interrupted' : 'Rip in progress') : `Left over file ${f.id.slice(0, 8)}`);
     const clean = async (e) => {
@@ -1529,8 +1529,8 @@ function diskPicker() {
     };
     openDialog(`Files on ${id ? title : "this machine's own disk"}`,
       seen.files.length ? h('ul', { className: 'kept' }, seen.files.map((f) => h('li', {}, h('div', { className: 'ends' }, h('strong', {}, name(f)), h('span', {}, bytes(f.size))), h('p', { className: f.kind === 'left' ? 'warn' : 'soft' }, why(f)))))
-        : h('p', {}, 'JellyUpload has no files here.'),
-      id && seen.other > 0 && h('p', { className: 'soft' }, seen.other < 1e9 ? `The disk itself uses ${bytes(seen.other)} to keep track of its files. That is normal.` : `${bytes(seen.other)} is used by other things on the disk, outside JellyUpload's folder.`),
+        : h('p', {}, 'JellyMaker has no files here.'),
+      id && seen.other > 0 && h('p', { className: 'soft' }, seen.other < 1e9 ? `The disk itself uses ${bytes(seen.other)} to keep track of its files. That is normal.` : `${bytes(seen.other)} is used by other things on the disk, outside JellyMaker's folder.`),
       h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Close'),
         left.length > 0 && h('button', { type: 'button', className: 'danger', onclick: clean }, `Delete unused (${bytes(left.reduce((sum, f) => sum + f.size, 0))})`)));
   }
@@ -1627,7 +1627,7 @@ async function renderUpdate(box, { check, watch } = {}) {
   try { u = await api('GET', `update${check ? '?check' : ''}`); } catch (e) {
     if (!watch || e.status === 401) { box.replaceChildren(h('p', { className: 'bad' }, e.message)); return; }
     watch.away = true;
-    box.replaceChildren(h('p', {}, watch.restart ? 'The machine is restarting ...' : 'JellyUpload is restarting ...'), h('progress', { 'aria-label': 'Working' }));
+    box.replaceChildren(h('p', {}, watch.restart ? 'The machine is restarting ...' : 'JellyMaker is restarting ...'), h('progress', { 'aria-label': 'Working' }));
     return again({ watch });
   }
   if (u.running) {
@@ -1641,8 +1641,8 @@ async function renderUpdate(box, { check, watch } = {}) {
     if (!confirm(question)) return;
     try { await api('POST', what); renderUpdate(box, { watch: { restart: what === 'restart' } }); } catch (e) { notice(e.message); }
   };
-  const failed = { failed: 'The last update did not succeed. Try again in a little while.', partial: 'JellyUpload was updated, but Debian was not. Try again in a little while.' }[u.result];
-  const status = u.error ?? (u.changes === null ? 'The installed version is unknown.' : u.changes.length ? 'A new version of JellyUpload is ready.' : 'JellyUpload is up to date.');
+  const failed = { failed: 'The last update did not succeed. Try again in a little while.', partial: 'JellyMaker was updated, but Debian was not. Try again in a little while.' }[u.result];
+  const status = u.error ?? (u.changes === null ? 'The installed version is unknown.' : u.changes.length ? 'A new version of JellyMaker is ready.' : 'JellyMaker is up to date.');
   box.replaceChildren(...[
     h('div', { className: 'panel box' }, h('p', { className: 'name' }, status),
       u.changes?.length > 0 && h('ul', { className: 'news' }, u.changes.slice(0, 12).map((c) => h('li', {}, c))),
@@ -1651,7 +1651,7 @@ async function renderUpdate(box, { check, watch } = {}) {
     failed && u.log.length > 0 && h('details', {}, h('summary', {}, 'Details'), h('pre', {}, u.log.join('\n'))),
     u.restart && h('p', { className: 'warn' }, 'Restart the machine to finish updating Debian.'),
     u.supported ? h('div', { className: 'buttons' },
-      h('button', { type: 'button', className: u.restart && !u.changes?.length ? '' : 'primary', onclick: () => start('update', 'Update JellyUpload and Debian now? What is being sent pauses, and goes on afterwards.') }, 'Update now'),
+      h('button', { type: 'button', className: u.restart && !u.changes?.length ? '' : 'primary', onclick: () => start('update', 'Update JellyMaker and Debian now? What is being sent pauses, and goes on afterwards.') }, 'Update now'),
       h('button', { type: 'button', className: u.restart && !u.changes?.length ? 'primary' : '', onclick: () => start('restart', 'Restart the machine now? What is being sent goes on afterwards.') }, 'Restart machine'),
       h('button', { type: 'button', className: 'link', onclick: () => renderUpdate(box, { check: true }) }, 'Check again'))
       : h('div', {}, h('p', {}, 'Run this once on the machine. After that, you can update from here.'), h('pre', {}, INSTALL)),
@@ -1725,7 +1725,7 @@ async function showSettings() {
   pane('flow', 'Workflow', 'What happens when you do not choose anything else. You can always change it for one disc or one film, also while it is being worked on.',
     h('h3', {}, 'Discs'), h('p', { className: 'soft' }, 'As on the disc saves everything in an MKV file, and changes nothing. My preferences are what you choose below. Hands-free cannot ask, so it uses My preferences.'),
     group(row('How a disc is saved', choice('discWay', { ask: 'Ask before each rip', mine: 'My preferences', disc: 'As on the disc' }))),
-    h('h3', {}, 'My preferences'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent: choose Plays everywhere. The first of your languages that is on the disc becomes the default.'),
+    h('h3', {}, 'My preferences'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyMaker can do it once, before the film is sent: choose Plays everywhere. The first of your languages that is on the disc becomes the default.'),
     group(row('File type', choice('ripFormat', FORMATS)), row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
       row('Other languages', choice('otherLangs', { keep: 'Keep, after yours', drop: 'Remove, except the original language' })),
       row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })), row('Subtitles are hard to read', choice('hardSubs', { send: 'Send it, and tell me', ask: 'Wait for me' }))),
@@ -1736,7 +1736,7 @@ async function showSettings() {
   pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when everything has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
-  pane('copies', 'Storage', 'Where rips and files are kept until they have been sent. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyUpload.',
+  pane('copies', 'Storage', 'Where rips and files are kept until they have been sent. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyMaker.',
     diskPicker(), h('p', { className: 'soft' }, 'Files stay on the disk they are on, so you can change disk at any time. Press Disconnect before you unplug or format one.'),
     h('h3', {}, 'After they have been sent'), h('p', { className: 'soft' }, 'How long a file is kept here after it has been sent. This also applies to copies already here.'),
     group(row('Delete the copy', choice('keepDays', { 0: 'Immediately', 1: 'After 1 day', 3: 'After 3 days', 7: 'After 7 days', 14: 'After 14 days', 30: 'After 30 days', forever: 'Never' })))),
@@ -1744,7 +1744,7 @@ async function showSettings() {
   const passwords = h('form', { onsubmit: async (e) => {
     e.preventDefault();
     try { await api('POST', 'password', Object.fromEntries(new FormData(e.target))); e.target.reset(); notice('Password changed'); } catch (err) { notice(err.message); }
-  } }, pane('password', 'Password', 'The one you use to log in to JellyUpload.',
+  } }, pane('password', 'Password', 'The one you use to log in to JellyMaker.',
     group(row('Current', h('input', { type: 'password', id: 'pw-current', name: 'current', required: true, autocomplete: 'current-password' })),
       row('New', h('input', { type: 'password', id: 'pw-new', name: 'password', required: true, minLength: 8, placeholder: 'At least 8 characters', autocomplete: 'new-password' }))),
     h('div', { className: 'end' }, h('button', { className: 'primary' }, 'Change password'))));
@@ -1760,9 +1760,9 @@ async function showSettings() {
   const updates = h('div', { id: 'update' });
   const machine = h('div', { id: 'system' });
   const systemPane = pane('system', 'System', 'Disk space, information about this machine, updates and power.', machine,
-    h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyUpload and the updates for Debian. Your settings and lists are kept.'), updates,
+    h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyMaker and the updates for Debian. Your settings and lists are kept.'), updates,
     h('h3', {}, 'Power'), h('p', { className: 'soft' }, 'When the machine is off, press its power button to use it again. Everything in your lists is kept.'),
-    group(h('div', { className: 'setting' }, h('label', { htmlFor: 'idle-off' }, 'Turn off when idle', h('p', { className: 'soft' }, 'Only when nothing is being ripped, sent or made playable, and nobody is using JellyUpload.')), idle)),
+    group(h('div', { className: 'setting' }, h('label', { htmlFor: 'idle-off' }, 'Turn off when idle', h('p', { className: 'soft' }, 'Only when nothing is being ripped, sent or made playable, and nobody is using JellyMaker.')), idle)),
     h('div', { className: 'buttons' }, h('button', { type: 'button', onclick: turnOff }, 'Shut down')),
     h('h3', {}, 'Credits'),
     h('p', { className: 'credit soft' }, h('img', { src: 'tmdb.svg', alt: 'TMDB' }), 'Titles, episodes and posters come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'),
@@ -1815,7 +1815,7 @@ function renderLibrary() {
   if (betterLook !== String(old)) {
     betterLook = String(old);
     $('better').hidden = !old;
-    $('better').replaceChildren(h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, 'Better subtitles'), h('p', { className: 'soft' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of your films was' : `${old} of your films were`} made playable. Only the subtitles are made again, and what you have corrected is kept. To try one first, find it under Finished on Home.`)),
+    $('better').replaceChildren(h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, 'Better subtitles'), h('p', { className: 'soft' }, `JellyMaker has become better at reading subtitles since ${old === 1 ? 'one of your films was' : `${old} of your films were`} made playable. Only the subtitles are made again, and what you have corrected is kept. To try one first, find it under Finished on Home.`)),
       h('button', { type: 'button', onclick: () => act(async () => { await api('POST', 'reformat/reread', {}); show('home'); }) }, old === 1 ? 'Read it again' : 'Read all again')));
   }
   // What is in the list, or has a copy by now, cannot be chosen.
@@ -2363,7 +2363,7 @@ $('pause').onclick = $('pause-rest').onclick = () => act(() => api('POST', 'refo
 $('clear-done').onclick = clearDone;
 $('how-library').onclick = () => openDialog('How it works',
   h('p', {}, 'A browser cannot play the video on a DVD, and not its subtitles either, which are small pictures. Your server then has to convert the film every time somebody watches it there.'),
-  h('p', {}, 'JellyUpload does it once instead. It makes an MP4 file with the subtitles as text, and puts it in your library. '),
+  h('p', {}, 'JellyMaker does it once instead. It makes an MP4 file with the subtitles as text, and puts it in your library. '),
   h('ul', { className: 'marks' }, [['plays', 'A browser can play it as it is.'], ['quick', 'Only the sound or the kind of file is changed. The picture is copied, so it is fast.'], ['convert', 'The picture has to be made again. All DVDs need it.']].map(([id, text]) => h('li', {}, h('strong', { className: STATES[id][1] }, STATES[id][0]), ` ${text}`))),
   h('p', { className: 'soft' }, 'Jellyfin tells what is inside each file. Browsers are different, so this goes by what Chrome, Edge and Safari can all do.'),
   h('p', {}, 'The original is never deleted by itself. The new file takes its place, and the original is moved out of the way, until you delete it or put it back. You can also keep both.'),
