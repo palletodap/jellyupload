@@ -585,7 +585,7 @@ function copyText(item) {
 }
 const hardOf = (item) => item.copy?.subs.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) ?? 0;
 const compareButton = (item) => item.copy?.compare?.length > 0 && item.dest && h('button', { type: 'button', className: 'link', onclick: () => compareCopy({ id: item.id, name: base(item.dest), compare: item.copy.compare }) }, 'Compare with the disc');
-const checkButton = (item) => hardOf(item) > 0 && item.dest && item.status !== 'sending' && h('button', { type: 'button', className: 'link', onclick: () => correctText({ id: item.id, status: item.status === 'done' ? 'sent' : 'ready' }) }, `Check ${hardOf(item)} ${hardOf(item) === 1 ? 'subtitle' : 'subtitles'}`);
+const checkButton = (item) => hardOf(item) > 0 && item.dest && item.status !== 'sending' && h('button', { type: 'button', className: 'link', onclick: () => correctText({ id: item.id, name: base(item.dest), status: item.status === 'done' ? 'sent' : 'ready' }) }, `Check ${hardOf(item)} ${hardOf(item) === 1 ? 'subtitle' : 'subtitles'}`);
 function libraryRow(group) {
   const options = state.libraries.filter((l) => l.type === group.type);
   if (options.length < 2) return null;
@@ -1592,23 +1592,66 @@ function compareCopy({ id, name, compare }) {
   openDialog(name, box);
   tell(); open(0); draw();
 }
+// One picture with all of them, to send to someone who can see what goes wrong: from the disc, what was read, and the correction.
+async function drawAll(name, rows) {
+  const MOST = 80;
+  const [WIDE, PAD, TEXT] = [1200, 24, 20];
+  const font = `${TEXT}px Inter, sans-serif`;
+  const shown = rows.slice(0, MOST);
+  await Promise.all(shown.map(({ img }) => { img.loading = 'eager'; return img.decode().catch(() => {}); }));
+  const half = (WIDE - PAD * 3) / 2;
+  const parts = shown.map((r) => {
+    const scale = Math.min(1, half / (r.img.naturalWidth || 1));
+    const read = r.read.split('\n');
+    const now = r.field.value === r.read ? [] : r.field.value.trim() ? r.field.value.split('\n') : ['(left out)'];
+    const [w, high] = [r.img.naturalWidth * scale, r.img.naturalHeight * scale];
+    return { ...r, lines: read, now, w, high, size: Math.max(high, (read.length + now.length) * TEXT * 1.4) + TEXT * 1.4 + PAD };
+  });
+  const canvas = h('canvas', { width: WIDE, height: Math.ceil(PAD * 2 + TEXT * 3 + parts.reduce((sum, p) => sum + p.size, 0)) });
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
+  c.textBaseline = 'top';
+  const write = (text, x, y, color, style = font) => { c.font = style; c.fillStyle = color; c.fillText(text, x, y, x > WIDE / 2 ? half : WIDE - PAD * 2); };
+  write(name, PAD, PAD, '#111', `600 ${font}`);
+  write(`${rows.length} hard to read${rows.length > MOST ? `, the first ${MOST} are here` : ''}. Left: the disc. Right: what was read, and corrections in green.`, PAD, PAD + TEXT * 1.4, '#555');
+  let y = PAD + TEXT * 3.4;
+  for (const p of parts) {
+    c.fillStyle = '#ddd'; c.fillRect(PAD, y - 8, WIDE - PAD * 2, 1);
+    write(`${p.lang}, ${p.at}`, PAD, y, '#555');
+    const top = y + TEXT * 1.4;
+    if (p.w) c.drawImage(p.img, PAD, top, p.w, p.high);
+    [...p.lines.map((t) => [t, '#111']), ...p.now.map((t) => [t, '#0a7a35'])].forEach(([t, color], n) => write(t, PAD * 2 + half, top + n * TEXT * 1.4, color));
+    y += p.size;
+  }
+  return new Promise((resolve, reject) => { canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The picture could not be made'))), 'image/png'); });
+}
 // The picture from the disc above the text that was read, for each that may be wrong.
 async function correctText(job) {
   let tracks;
   try { tracks = await api('GET', `reformat/hard?job=${job.id}`); } catch (e) { notice(e.message); return; }
   const fields = [];
-  const line = (sub, { n, from, text, top }) => {
+  const line = (sub, lang, { n, from, text, top }) => {
     const field = h('textarea', { rows: 2, defaultValue: text, 'aria-label': 'Text', spellcheck: true });
-    fields.push({ sub, n, field });
-    return h('li', {}, h('p', { className: 'soft' }, `At ${clock(from / 1000)}${top ? ', at the top' : ''}`), h('img', { src: `/api/reformat/picture?sub=${sub}&n=${n}&job=${job.id}`, alt: 'The subtitle on the disc', loading: 'lazy' }), field);
+    const img = h('img', { src: `/api/reformat/picture?sub=${sub}&n=${n}&job=${job.id}`, alt: 'The subtitle on the disc', loading: 'lazy' });
+    fields.push({ sub, n, field, img, read: text, lang: langName(lang), at: clock(from / 1000) });
+    return h('li', {}, h('p', { className: 'soft' }, `At ${clock(from / 1000)}${top ? ', at the top' : ''}`), img, field);
   };
   const save = h('button', { type: 'button', className: 'primary', onclick: async () => {
     save.disabled = true;
     try { await api('POST', 'reformat/hard', { id: job.id, changes: fields.map(({ sub, n, field }) => ({ sub, n, text: field.value })) }); closeDialog(); await poll(); } catch (e) { notice(e.message); save.disabled = false; }
   } }, 'Save');
+  const share = h('button', { type: 'button', title: 'One picture with all of them, to ask for help with', onclick: async () => {
+    share.disabled = true;
+    try {
+      const url = URL.createObjectURL(await drawAll(job.name, fields));
+      h('a', { href: url, download: 'subtitles.png' }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { notice(e.message); }
+    share.disabled = false;
+  } }, 'Save as picture');
   openDialog('Check subtitles', h('p', { className: 'soft' }, `These were hard to read. Compare the text with the picture from the disc, and correct it. Empty the field to leave a subtitle out.${job.status === 'sent' ? ' The files in your library are replaced.' : ''}`),
-    ...tracks.map((t) => h('section', {}, h('h3', {}, langName(t.lang)), h('ul', { className: 'hard' }, t.lines.map((l) => line(t.sub, l))))),
-    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), save));
+    ...tracks.map((t) => h('section', {}, h('h3', {}, langName(t.lang)), h('ul', { className: 'hard' }, t.lines.map((l) => line(t.sub, t.lang, l))))),
+    h('div', { className: 'buttons go' }, share, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), save));
 }
 // The originals that copies have taken the place of.
 let originalsLook = '';
