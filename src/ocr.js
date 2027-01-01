@@ -379,6 +379,12 @@ function toPng(pgm) {
   return png(Number(w), Number(h), rgba);
 }
 
+// Every picture in `base`.idx and `base`.sub as a PNG, when it is asked for. `way` is what `readSubtitles` found.
+export async function pictures(base, { way, wide }) {
+  const { palette, list } = subtitles(await fs.readFile(`${base}.idx`, 'utf8'), await fs.readFile(`${base}.sub`));
+  return (n) => (list[n] ? toPng(draw(list[n], palette, way, wide)) : null);
+}
+
 // Reads the subtitles in `base`.idx and `base`.sub. `wide` is how much wider the picture is shown than it is stored.
 // Returns what `write` does, and `list` with every subtitle: { from, to, top, text, picture }. The picture is a PNG, and only there
 // when the text may be wrong, so that the user can compare. `unsure` is how many that is.
@@ -439,5 +445,5 @@ export async function readAll({ palette, list }, lang, dir, { wide = 1, signal, 
     }
     return { from: s.from, to: s.to, top: s.top, text, picture: hard ? toPng(draw(s, palette, way, wide)) : null };
   });
-  return { ...write(all), list: all, unsure: all.filter((s) => s.picture).length };
+  return { ...write(all), list: all, unsure: all.filter((s) => s.picture).length, way };
 }

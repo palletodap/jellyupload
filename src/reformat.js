@@ -10,7 +10,7 @@ import { join, posix } from 'node:path';
 import { EXTRAS, sidecars } from './naming.js';
 import { kindOf } from './parse.js';
 import { language, languageList } from './tracks.js';
-import { readable, readSubtitles, toVtt, write } from './ocr.js';
+import { pictures, readable, readSubtitles, toVtt, write } from './ocr.js';
 import { createTarget, fetchFile, sendFile } from './target.js';
 import { readJson, writeJson } from './settings.js';
 import { HttpError } from './queue.js';
@@ -161,7 +161,7 @@ export class Reformat {
   back(job, status) { Object.assign(job, { status, phase: null, part: 0, left: null, speedNow: null }); }
   // Folders from jobs that are gone.
   sweep(folder) {
-    const keep = new Set(this.jobs.filter((j) => ['working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && (j.compare?.length || j.reread || j.subs?.some((s) => s.hard))).map((j) => `reformat-${j.id}`));
+    const keep = new Set(this.jobs.filter((j) => ['working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && (j.compare?.length || j.reread || j.subs?.some((s) => s.hard || s.pictures))).map((j) => `reformat-${j.id}`));
     try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !keep.has(n)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
   }
   save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals }); }
@@ -174,7 +174,7 @@ export class Reformat {
     return {
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
       paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, reader }) => ({ replace, seen, reread, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, reader }) => ({ replace, seen, reread, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -427,8 +427,12 @@ export class Reformat {
     const models = await readable();
     const pictures = wanted.filter((s) => s.codec === 'dvd_subtitle' && models.includes(s.lang));
     const done = [];
-    const keep = async (s, srt, { ass, list, ...more }) => {
+    const keep = async (s, srt, { ass, list, ...more }, from) => {
       if (!srt.trim()) return;
+      if (from) { // the pictures, so that the user can look at any of them
+        for (const x of ['idx', 'sub']) await fs.rename(`${from}.${x}`, join(job.folder, `sub-${done.length}.${x}`));
+        Object.assign(more, { pictures: true, wide: info.video.wide });
+      }
       if (list) { // kept until the copy is sent, so that the user can correct them
         const lines = [];
         for (const [n, { picture, ...line }] of list.entries()) {
@@ -458,8 +462,8 @@ export class Reformat {
         this.step(job, 'subtitles');
         const from = Date.now();
         for (const [n, s] of pictures.entries()) {
-          const { srt, ass, list, count, unsure, top } = await readSubtitles(base(s), s.lang, join(job.folder, 'ocr'), { wide: info.video.wide, signal, onProgress: (p) => this.progress(job, from, (n + p) / pictures.length) });
-          await keep(s, srt, { read: true, ass, list, count, unsure, top });
+          const { srt, ass, list, count, unsure, top, way } = await readSubtitles(base(s), s.lang, join(job.folder, 'ocr'), { wide: info.video.wide, signal, onProgress: (p) => this.progress(job, from, (n + p) / pictures.length) });
+          await keep(s, srt, { read: true, ass, list, count, unsure, top, way }, base(s));
         }
       } catch (e) { if (signal.aborted) throw e; job.notes.push(`The subtitles could not be read: ${e.message}`); }
       await Promise.all([fs.rm(join(job.folder, 'ocr'), { recursive: true, force: true }), ...pictures.flatMap((s) => ['idx', 'sub'].map((x) => fs.rm(`${base(s)}.${x}`, { force: true })))]);
@@ -469,9 +473,9 @@ export class Reformat {
     return done;
   }
 
-  // The subtitles of copies that were made before the program learned to read better. Only they are made again, not the video.
-  rereadAll() {
-    const old = new Set(this.state().jobs.filter((j) => j.old).map((j) => j.id));
+  // The subtitles of one copy, or of all that were made before the program learned to read better. Only they are made again, not the video.
+  reread(id) {
+    const old = new Set(id ? [this.find(id, ['ready', 'sent'])].filter((j) => !j.item && !j.reread && j.subs.some((s) => s.read)).map((j) => j.id) : this.state().jobs.filter((j) => j.old).map((j) => j.id));
     if (!old.size) throw new HttpError(409, 'There is nothing to read again');
     for (const job of this.jobs) if (old.has(job.id)) Object.assign(job, { reread: 'waiting', error: null, misses: 0 });
     this.go();
@@ -525,11 +529,12 @@ export class Reformat {
   async keepCorrections(job, work) {
     for (const [n, s] of work.subs.entries()) {
       const old = job.subs[n];
-      if (!old?.checked || old.lang !== s.lang) continue;
+      if (!old || old.lang !== s.lang) continue;
+      const mine = (l) => l.edited || (old.checked && l.hard);
       const before = readJson(join(job.folder, `sub-${n}.json`), []);
       const lines = readJson(join(work.folder, `sub-${n}.json`), []);
-      if (!before.length || before.length !== lines.length) continue;
-      for (const [k, b] of before.entries()) if (b.hard) Object.assign(lines[k], { text: b.text, hard: false });
+      if (!before.some(mine) || before.length !== lines.length) continue;
+      for (const [k, b] of before.entries()) if (mine(b)) Object.assign(lines[k], { text: b.text, hard: false, edited: true });
       writeJson(join(work.folder, `sub-${n}.json`), lines);
       await this.writeText(work.folder, s, lines);
       s.hard = s.unsure = lines.filter((l) => l.hard).length;
@@ -553,7 +558,8 @@ export class Reformat {
     if (job.folder !== folder) await fs.rm(job.folder, { recursive: true, force: true });
     job.folder = folder;
     job.subs = work.subs;
-    if (job.status === 'sent' && !job.compare?.length && !job.subs.some((s) => s.hard)) await fs.rm(folder, { recursive: true, force: true });
+    this.open = null;
+    if (job.status === 'sent' && !job.compare?.length && !job.subs.some((s) => s.hard || s.pictures)) await fs.rm(folder, { recursive: true, force: true });
   }
   // Puts files with text next to a copy that was sent, and removes those that do not belong to it any more. Only ever its own.
   async replaceText(job, files, folder, touched = files) {
@@ -588,12 +594,28 @@ export class Reformat {
     if (!job.subs[n]) throw new HttpError(404, 'Not found');
     return toVtt(await fs.readFile(join(job.folder, job.subs[n].file), 'utf8'));
   }
-  // The subtitles that may be wrong, for the user to look at, and what the user made of them. Also after the copy was sent.
-  hard(id) {
+  // The subtitles for the user to look at, and what the user made of them. Also after the copy was sent. Without the pictures from the
+  // disc, only those that may be wrong.
+  texts(id) {
     const { subs, folder } = this.find(id, ['ready', 'sent']);
-    return subs.flatMap((s, sub) => (s.hard ? [{ sub, lang: s.lang, lines: readJson(join(folder, `sub-${sub}.json`), []).flatMap(({ hard, ...line }, n) => (hard ? [{ n, ...line }] : [])) }] : []));
+    return subs.flatMap((s, sub) => {
+      const lines = readJson(join(folder, `sub-${sub}.json`), []).flatMap((line, n) => (s.pictures || line.hard ? [{ n, ...line, hard: Boolean(line.hard && s.hard) }] : []));
+      return lines.length ? [{ sub, lang: s.lang, all: Boolean(s.pictures), lines }] : [];
+    });
   }
-  picture(id, sub, n) { return join(this.find(id, ['ready', 'sent']).folder, `hard-${Math.trunc(sub) || 0}-${Math.trunc(n) || 0}.png`); }
+  async picture(id, sub, n) {
+    const job = this.find(id, ['ready', 'sent']);
+    const s = job.subs[sub];
+    if (!s || !Number.isSafeInteger(n)) throw new HttpError(404, 'Not found');
+    const known = await fs.readFile(join(job.folder, `hard-${sub}-${n}.png`)).catch(() => null);
+    if (known || !s.pictures) return known;
+    // The browser asks for many from the same file, so the last one stays open.
+    const key = `${job.folder} ${sub} ${job.reader}`;
+    clearTimeout(this.forget);
+    this.forget = setTimeout(() => { this.open = null; }, 300000).unref();
+    if (this.open?.key !== key) this.open = { key, draw: pictures(join(job.folder, `sub-${sub}`), s) };
+    return (await this.open.draw)(n);
+  }
   async correct(id, changes) {
     const job = this.find(id, ['ready', 'sent']);
     const { subs, folder } = job;
@@ -604,13 +626,16 @@ export class Reformat {
       const mine = changes.filter((c) => c?.sub === sub);
       const file = join(folder, `sub-${sub}.json`);
       const lines = readJson(file, []);
-      if (!s.hard || !mine.length || !lines.length) continue;
+      if (!mine.length || !lines.length) continue;
       // An empty line would end the subtitle in the file.
-      for (const { n, text } of mine) if (lines[n]?.hard) lines[n].text = String(text ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n').slice(0, 500);
+      for (const { n, text } of mine) if (lines[n]?.hard || (lines[n] && s.pictures)) {
+        const now = String(text ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n').slice(0, 500);
+        if (now !== lines[n].text) Object.assign(lines[n], { text: now, edited: true });
+      }
       writeJson(file, lines);
       await this.writeText(folder, s, lines);
       touched.push(s.file, s.placed);
-      s.checked = true;
+      if (s.hard && lines.every((l, n) => !l.hard || mine.some((c) => c.n === n))) s.checked = true;
     }
     if (job.status === 'sent' && touched.length) {
       const after = this.files(job).slice(1);
@@ -666,7 +691,7 @@ export class Reformat {
       });
       Object.assign(job, { status: 'sent', phase: null, sent: files.map((f) => f.to) });
       // The subtitles that may be wrong can still be corrected, and the pictures compared.
-      await fs.rm(job.compare?.length || job.subs.some((s) => s.hard) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
+      await fs.rm(job.compare?.length || job.subs.some((s) => s.hard || s.pictures) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
       this.queue.changed(job.root, { id: job.id, path: job.sent[0] });
       this.retryAt = 0; // there is more space now
     } catch (e) {

@@ -150,7 +150,12 @@ test('a copy for browsers', { skip: missing }, async () => {
   assert.equal(at(0), 'failed');
   const { id, folder, subs } = reformat.jobs[1];
   assert.match(await reformat.track(id, 0), /Hvad laver du her så sent på aftenen\?[\s\S]*Er du sulten\?\n- Nej tak, jeg har lige spist\./);
-  assert.deepEqual(reformat.hard(id), []); // nothing was hard to read
+  // Nothing was hard to read, but all can be seen, each with its picture from the disc.
+  const [seen] = reformat.texts(id);
+  assert.deepEqual([seen.lang, seen.all, seen.lines.some((l) => l.hard)], ['da', true, false]);
+  assert.match(seen.lines[0].text, /Hvad laver du her/);
+  assert.equal((await reformat.picture(id, 0, 0)).subarray(1, 4).toString(), 'PNG');
+  assert.equal(await reformat.picture(id, 0, 999), null);
   // The clip to compare with shows the same frame of both all the time. A frame off gives less than 30.
   assert.deepEqual(reformat.jobs[1].compare, [0]);
   const { stderr } = spawnSync('ffmpeg', ['-hide_banner', '-i', reformat.clip(id, 0), '-lavfi', 'split[a][b];[a]crop=iw/2:ih:0:0[l];[b]crop=iw/2:ih:iw/2:0[r];[l][r]psnr', '-f', 'null', '-'], { encoding: 'utf8' });
@@ -158,9 +163,9 @@ test('a copy for browsers', { skip: missing }, async () => {
   const lines = [{ from: 0, to: 900, top: true, text: 'Hvod?', hard: true }, { from: 1000, to: 1900, text: 'Ja', hard: false }];
   writeFileSync(join(folder, 'sub-0.json'), JSON.stringify(lines));
   subs[0].hard = 1;
-  assert.deepEqual(reformat.hard(id)[0].lines, [{ n: 0, from: 0, to: 900, top: true, text: 'Hvod?' }]);
-  await reformat.correct(id, [{ sub: 0, n: 0, text: ' Hvad?\n\nNej. ' }, { sub: 0, n: 1, text: 'not hard' }, { sub: 7, n: 0, text: 'x' }]);
-  assert.match(await reformat.track(id, 0), /line:5%\nHvad\?\nNej\.\n\n2\n.*\nJa\n/);
+  assert.deepEqual(reformat.texts(id)[0].lines.map((l) => [l.n, l.text, l.hard]), [[0, 'Hvod?', true], [1, 'Ja', false]]);
+  await reformat.correct(id, [{ sub: 0, n: 0, text: ' Hvad?\n\nNej. ' }, { sub: 0, n: 1, text: 'Jo' }, { sub: 7, n: 0, text: 'x' }]);
+  assert.match(await reformat.track(id, 0), /line:5%\nHvad\?\nNej\.\n\n2\n.*\nJo\n/);
   assert.deepEqual([subs[0].placed, subs[0].checked], ['sub-0.ass', true]);
   const copy = await probe(reformat.video(id));
   assert.deepEqual([copy.video.codec, copy.video.width, copy.audio.map((a) => [a.codec, a.lang])], ['h264', 1024, [['aac', 'da']]]);
@@ -186,8 +191,8 @@ test('a copy for browsers', { skip: missing }, async () => {
   const sent = reformat.jobs[1];
   const video = readFileSync(join(film, 'Heat (1995) - Browser.mp4'));
   const text = () => readFileSync(join(film, 'Heat (1995) - Browser.da.srt'), 'utf8');
-  assert.throws(() => reformat.rereadAll(), /nothing/);
-  const again1 = async () => { sent.reader = 1; reformat.rereadAll(); await until(() => !sent.reread); };
+  assert.throws(() => reformat.reread(), /nothing/);
+  const again1 = async () => { sent.reader = 1; reformat.reread(); await until(() => !sent.reread); };
   await again1();
   assert.equal(sent.error, null);
   assert.match(text(), /Hvad laver du her så sent på aftenen\?/);
@@ -258,7 +263,7 @@ test('a copy for browsers', { skip: missing }, async () => {
   const swapped = again.jobs[0];
   writeFileSync(join(film, 'Heat (1995).da.srt'), 'old');
   swapped.reader = 1;
-  again.rereadAll();
+  again.reread(swapped.id);
   for (let n = 0; swapped.reread; n++) { assert.ok(n < 600, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
   assert.equal(swapped.error, null);
   assert.match(readFileSync(join(film, 'Heat (1995).da.srt'), 'utf8'), /Er du sulten/);

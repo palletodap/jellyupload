@@ -195,7 +195,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         if (id === 'restore') return reformat.restore(body.id);
         if (id === 'delete-originals') return reformat.deleteOriginals(body.ids);
         if (id === 'retry') return reformat.retry(body.id);
-        if (id === 'reread') return reformat.rereadAll();
+        if (id === 'reread') return reformat.reread(body.id);
         if (id === 'hard') return reformat.correct(body.id, body.changes);
         break;
       }
@@ -205,8 +205,14 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         if (id === 'details') return reformat.details(job);
         if (id === 'video') return sendVideo(reformat.video(job), req, res);
         if (id === 'compare') return sendVideo(reformat.clip(job, Number(n)), req, res);
-        if (id === 'hard') return reformat.hard(job);
-        if (id === 'picture') return sendJpeg(reformat.picture(job, Number(sub), Number(n)), res, 'image/png');
+        if (id === 'texts') return reformat.texts(job);
+        if (id === 'picture') {
+          const image = await reformat.picture(job, Number(sub), Number(n));
+          if (!image) throw new HttpError(404, 'Not found');
+          res.setHeader('content-type', 'image/png');
+          res.end(image);
+          return res;
+        }
         if (id !== 'subtitles') break;
         const text = await reformat.track(job, Math.trunc(Number(n)) || 0);
         res.setHeader('content-type', 'text/vtt; charset=utf-8');
