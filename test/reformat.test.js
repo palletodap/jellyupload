@@ -6,11 +6,12 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { Queue, matchLibraries, scanLibraries } from '../src/queue.js';
 import { pickCrf, plan, probe, Reformat } from '../src/reformat.js';
 import { Settings } from '../src/settings.js';
 import { align } from '../src/compare.js';
-import { agree, apart, parseIdx, readable, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
+import { agree, apart, english, parseIdx, readable, readAll, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
 import { fetchFile } from '../src/target.js';
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } };
@@ -72,6 +73,21 @@ test('fetching a file in pieces that come late and short', async () => {
 test('frames that belong together are found', () => {
   const frames = Array.from({ length: 20 }, (_, n) => Buffer.alloc(8, n * 10));
   assert.deepEqual([align(frames, frames), align(frames, frames.slice(1)), align(frames.slice(2), frames)], [[0, 0], [1, 0], [0, 2]]);
+});
+
+test('slanted letters are read right', { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const films = JSON.parse(gunzipSync(readFileSync(new URL('slanted.json.gz', import.meta.url))));
+  const palette = [[0, 0, 0], [240, 240, 240], [130, 130, 130], [16, 16, 16]];
+  try {
+    for (const [lang, film] of Object.entries(films)) {
+      const list = film.map((s, n) => ({ from: n * 3000, to: n * 3000 + 2000, top: false, picture: { x: 0, y: 400, width: s.w, height: s.h, pixels: Buffer.from([...s.p].map(Number)) }, look: { colors: [0, 1, 2, 3], solid: [0, 15, 15, 15] } }));
+      const read = await readAll({ palette, list }, lang, join(dir, lang), { wide: 1.42 });
+      assert.deepEqual(read.list.map((s) => s.text), film.map((s) => s.t));
+      assert.equal(read.unsure, 0);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.equal(english("i know, and l'll go. Iam here"), "I know, and I'll go. I am here");
 });
 
 test('a film with a lot of grain is compressed more', { skip: missing }, async () => {

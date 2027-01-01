@@ -66,6 +66,8 @@ main() {
   tar xzf "$work/app.tar.gz" -C "$work/app" --strip-components=1
   gzip -dc "$work/app.tar.gz" 2>/dev/null | head -c 1024 | grep -aoE 'comment=[0-9a-f]{40}' | cut -d= -f2 > "$work/app/VERSION" || true
   (cd "$work/app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent)
+  # The program that reads subtitles comes with files for other systems too, which take a lot of space.
+  rm -rf "$work"/app/node_modules/onnxruntime-node/bin/napi-v*/{darwin,win32}
   id jellyupload >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin jellyupload
   usermod -aG cdrom jellyupload
   chmod 755 "$work/app"

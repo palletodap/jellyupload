@@ -1,26 +1,48 @@
-// Subtitles on a DVD are small pictures. Here they are read with Tesseract and become text, which browsers can show.
+// Subtitles on a DVD are small pictures. Here they are read and become text, which browsers can show. PP-OCR reads all of them twice, Tesseract
+// helps with those that were not read the same, and in the end the letters of the whole film are compared.
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { learn, letters, part } from './glyphs.js';
 import { decode, describe, packets, png } from './subpicture.js';
 
 const MODELS = { da: 'dan', en: 'eng', no: 'nor', sv: 'swe', fi: 'fin', is: 'isl', de: 'deu', fr: 'fra', es: 'spa', it: 'ita', nl: 'nld' };
 const UNSURE = 40; // how sure Tesseract must be of a text that was read the same way twice, from 0 to 100
 // Letters that are wide on the disc are read better when they are made narrower. How much is different from disc to disc.
-const WIDTHS = [1, 0.78, 0.62, 0.48];
+const WIDTHS = [0.78, 0.48];
+const pause = () => new Promise((resolve) => { setImmediate(resolve); }); // so that the page answers while a film is read
 const score = (r) => r.sure + r.least; // one bad word matters, also in a long line
 // The same subtitle, read in two to four widths. Mistakes are seldom the same, so what is read twice is right. Otherwise the user must look.
 const alike = (a, b) => a.replace(/(\.\.\.) /g, '$1') === b.replace(/(\.\.\.) /g, '$1'); // the space there is hard to see
-export function agree(reads) {
+const bare = (word) => word.toLowerCase().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+// `known` holds the words that were read well elsewhere in the film.
+export function agree(reads, known = new Set()) {
   const best = [...reads].sort((a, b) => score(b) - score(a));
   const twice = best.find((r, n) => r.text && best.some((o, m) => m !== n && alike(o.text, r.text)));
+  if (twice) return { text: twice.text, hard: twice.sure < UNSURE };
   const lines = best.map((r) => r.text.split('\n'));
-  if (!twice && lines[0].length > 1 && lines.every((l) => l.length === lines[0].length)) { // each line may have been read twice
-    const same = lines[0].map((_, i) => lines.find((l, n) => lines.some((o, m) => m !== n && alike(o[i], l[i])))?.[i]);
-    if (same.every(Boolean)) return { text: same.join('\n'), hard: best[0].sure < UNSURE };
-  }
-  return twice ? { text: twice.text, hard: twice.sure < UNSURE } : { text: best[0].text, hard: true };
+  if (!best[0].text || lines.some((l) => l.length !== lines[0].length)) return { text: best[0].text, hard: true };
+  // Each line may have been read twice, or each word in it.
+  let sure = best[0].sure >= UNSURE;
+  const text = lines[0].map((_, i) => {
+    const same = lines.find((l, n) => lines.some((o, m) => m !== n && alike(o[i], l[i])))?.[i];
+    if (same) return same;
+    const split = lines.map((l) => l[i].split(' '));
+    const sizes = split.map((w) => split.filter((o) => o.length === w.length).length);
+    const group = split.filter((w) => w.length === split[sizes.indexOf(Math.max(...sizes))].length);
+    return group[0].map((_, k) => {
+      const votes = new Map();
+      for (const w of group) votes.set(w[k], (votes.get(w[k]) ?? 0) + 1);
+      const [first, second] = [...votes].sort((a, b) => b[1] - a[1]);
+      if (first[1] > 1 && first[1] > (second?.[1] ?? 0)) return first[0];
+      const real = [...votes.keys()].filter((w) => bare(w).length > 2 && known.has(bare(w)));
+      if (real.length === 1) return real[0];
+      if (votes.size > 1 || group.length < 2) sure = false;
+      return first[0];
+    }).join(' ');
+  }).join('\n');
+  return { text, hard: !sure };
 }
 const SCALE = 2; // larger letters gave more mistakes, not fewer
 const EDGE = 24;
@@ -76,23 +98,114 @@ export function subtitles(idx, sub) {
   return { palette, list: list.flatMap(apart).map((s) => ({ ...s, top: s.picture.y + s.picture.height / 2 < height * 0.4 })) };
 }
 
-// Black text on white. `way` tells what is text: 'light' for what is bright on the screen, or the number of one of the four colors.
-export function draw({ picture, look }, palette, way, wide = 1) {
-  const { width, height, pixels } = picture;
+// Tesseract knows upright letters best: a slanted I becomes ! or /, and l becomes f. So slanted words are made upright first.
+// A line of text is from `top` to `bottom`. Dots and rings above the letters belong to the line below them.
+function bands(ink, width, height) {
+  const found = [];
+  for (let y = 0, on = false; y < height; y++) {
+    const inked = ink.subarray(y * width, (y + 1) * width).some((v) => v > 0.5);
+    if (inked && !on) found.push({ top: y, bottom: y });
+    if (inked) found.at(-1).bottom = y;
+    on = inked;
+  }
+  const tall = Math.max(0, ...found.map((b) => b.bottom - b.top + 1));
+  const out = [];
+  let above = null;
+  for (const b of found) {
+    if (b.bottom - b.top + 1 < tall * 0.35) { above ??= b.top; continue; }
+    out.push({ top: above ?? b.top, bottom: b.bottom });
+    above = null;
+  }
+  return out;
+}
+// Upright letters have clear edges when everything in a column is added up. This tells how clear, after moving the top of the letters `lean` to the left.
+function edges(ink, width, { top, bottom }, from, to, lean) {
+  const middle = (top + bottom) / 2;
+  const room = Math.ceil(Math.abs(lean) * (bottom - top)) + 2;
+  const sums = new Float64Array(to - from + 1 + room * 2);
+  for (let y = top; y <= bottom; y++) {
+    const move = room - lean * (middle - y);
+    const whole = Math.floor(move);
+    const part = move - whole;
+    for (let x = from; x <= to; x++) {
+      const v = ink[y * width + x];
+      if (!v) continue;
+      sums[x - from + whole] += v * (1 - part);
+      sums[x - from + whole + 1] += v * part;
+    }
+  }
+  let sum = 0;
+  for (let n = 1; n < sums.length; n++) sum += (sums[n] - sums[n - 1]) ** 2;
+  return sum;
+}
+const CLEAR = 1.25;
+const inkOf = ({ picture, look }, palette, way) => {
   const ink = [0, 1, 2, 3].map((i) => {
     if (!look.solid[i]) return 0;
     if (way !== 'light') return i === way ? 1 : 0;
     const [r, g, b] = palette[look.colors[i]];
     return (0.3 * r + 0.59 * g + 0.11 * b) / 255 * (look.solid[i] / 15);
   });
+  return Float32Array.from(picture.pixels, (p) => ink[p]);
+};
+// How much the slanted letters lean in these subtitles, or 0 when there are none. It is the same all through a film.
+export function leaning(list, palette, way) {
+  const found = [];
+  for (const s of list) {
+    const { width, height } = s.picture;
+    const ink = inkOf(s, palette, way);
+    for (const band of bands(ink, width, height)) {
+      const upright = edges(ink, width, band, 0, width - 1, 0) * CLEAR;
+      let best = [upright, 0];
+      for (let lean = 0.1; lean < 0.42; lean += 0.02) { const clear = edges(ink, width, band, 0, width - 1, lean); if (clear > best[0]) best = [clear, lean]; }
+      if (best[1]) found.push(best[1]);
+    }
+  }
+  return found.length > 1 ? found.sort((a, b) => a - b)[found.length >> 1] : 0;
+}
+// Which words lean: for every line, its parts from left to right.
+function slanted(ink, width, height, lean) {
+  return bands(ink, width, height).map((band) => {
+    const tall = band.bottom - band.top + 1;
+    const line = edges(ink, width, band, 0, width - 1, lean) / edges(ink, width, band, 0, width - 1, 0);
+    const parts = [];
+    for (let x = 0, last = -Infinity; x < width; x++) {
+      let inked = false;
+      for (let y = band.top; y <= band.bottom && !inked; y++) inked = ink[y * width + x] > 0.5;
+      if (!inked) continue;
+      if (x - last > Math.max(4, tall * 0.2)) parts.push({ from: x, to: x });
+      parts.at(-1).to = last = x;
+    }
+    for (const [n, p] of parts.entries()) {
+      const word = edges(ink, width, band, p.from, p.to, lean) / edges(ink, width, band, p.from, p.to, 0);
+      p.lean = word > CLEAR || (word > 1 / CLEAR && line > 1) ? lean : 0;
+      p.end = parts[n + 1] ? (p.to + parts[n + 1].from) / 2 : Infinity;
+    }
+    return { ...band, middle: (band.top + band.bottom) / 2, parts };
+  });
+}
+
+// Black text on white. `way` tells what is text: 'light' for what is bright on the screen, or the number of one of the four colors.
+export function draw({ picture, look }, palette, way, wide = 1, lean = 0) {
+  const { width, height } = picture;
+  const ink = inkOf({ picture, look }, palette, way);
+  const lines = lean ? slanted(ink, width, height, lean) : [];
   const [w, h] = [Math.round(width * SCALE * wide) + EDGE * 2, height * SCALE + EDGE * 2];
   const out = Buffer.alloc(w * h, 255);
-  const at = (x, y) => (x < 0 || y < 0 || x >= width || y >= height ? 0 : ink[pixels[y * width + x]]);
+  const at = (x, y) => (x < 0 || y < 0 || x >= width || y >= height ? 0 : ink[y * width + x]);
   for (let y = EDGE; y < h - EDGE; y++) {
     const sy = (y - EDGE + 0.5) / SCALE - 0.5;
     const [y0, fy] = [Math.floor(sy), sy - Math.floor(sy)];
+    const line = lines.find((l) => sy > l.top - 1 && sy < l.bottom + 1);
+    let n = 0;
     for (let x = EDGE; x < w - EDGE; x++) {
-      const sx = (x - EDGE + 0.5) / (SCALE * wide) - 0.5;
+      let sx = (x - EDGE + 0.5) / (SCALE * wide) - 0.5;
+      if (line) {
+        while (sx > line.parts[n].end) n++;
+        const part = line.parts[n];
+        sx += part.lean * (line.middle - sy);
+        if (part.lean && (sx < part.from - 1 || sx > part.to + 1)) continue; // this belongs to the next word
+      }
       const [x0, fx] = [Math.floor(sx), sx - Math.floor(sx)];
       const v = (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
       out[y * w + x] = 255 - Math.round(v * 255);
@@ -102,12 +215,18 @@ export function draw({ picture, look }, palette, way, wide = 1) {
 }
 
 // What Tesseract often gets wrong in subtitles. Only what is safe in every language.
-export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'").replace(/…\.*/g, '...')
+export const tidy = (line) => line.replace(/[|¦]/g, 'I').replace(/(?<=^(?:- ?)?)[!{}/](?= \p{L})/u, 'I').replace(/[—–]/g, '-').replace(/[“”„]/g, '"').replace(/[‘’`´]/g, "'").replace(/…\.*/g, '...')
   .replace(/(?<![\p{L}])II(?=l)/gu, 'Il').replace(/(?<=\p{Ll})I(?=\p{Ll}|\b)/gu, 'l').replace(/(?<![\p{L}\p{N}'])l(?=[\s,.!?]|$)/gu, 'I').replace(/^- ?(?=\S)/, '- ')
   // An apostrophe between two letters, I've and I'm, and three dots at the start.
   .replace(/(?<=[\p{L}[])"(?=\p{L})/gu, "'").replace(/(?<![\p{L}\p{N}])[lI1[]?'(?=(?:ve|m)(?!\p{L}))/gu, "I'").replace(/(?<![\p{L}\p{N}])[l1[]'(?=(?:ll|d)(?!\p{L}))/gu, "I'").replace(/^(- )?\.\.-?(?=\p{L})/u, '$1...')
   // Some letters only differ in size: ...SO we, and so We came.
-  .replace(/(?<=^(?:- )?\.\.\. ?)[COSUVWXZ]{2}(?= (?:\p{Ll}|We ))/u, (w) => w.toLowerCase()).replace(/(?<=\p{Ll} )We(?= \p{Ll})/gu, 'we').replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+  .replace(/(?<=^(?:- )?\.\.\. ?)[COSUVWXZ]{2}(?= (?:\p{Ll}|We ))/u, (w) => w.toLowerCase()).replace(/(?<=\p{Ll} )We(?= \p{Ll})/gu, 'we')
+  // I and l look the same in many fonts. No word starts with l and a consonant, and hardly any with Ii.
+  .replace(/(?<!\p{L})l(?=[bcdfghjkmnpqrstvwxz])/gu, 'I').replace(/(?<!\p{L})I(?=i\p{Ll})/gu, 'l')
+  .replace(/\s+([,.!?])(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+
+// I is a word of its own in English, and i is not.
+export const english = (line) => line.replace(/(?<!\p{L})Iam(?!\p{L})/gu, 'I am').replace(/(?<![^\s"([-])[/!|{l1Ii]'[l/I|i!]{2}(?![^\s,.?])/gu, "I'll").replace(/(?<![^\s"([-])i(?=$|[\s,?!]|'(?:m|ll|d|ve)(?!\p{L}))/gu, 'I');
 
 // The curve of a question mark is often seen as a quotation mark or > too. Without a partner it does not belong there.
 export function unquote(text) {
@@ -116,8 +235,53 @@ export function unquote(text) {
   return (out.match(/"/g) ?? []).length % 2 ? out.replace(/([?!])"/, '$1') : out;
 }
 
+const nordic = (line) => line.replace(/(?<!\p{L})AE(?=\p{L})/gu, 'Æ');
+const clean = (lines, model) => unquote(lines.map(tidy).map((line) => (model === 'dan' || model === 'nor' ? nordic(line) : line)).map((line) => (model === 'eng' ? english(line) : line)).filter(Boolean).join('\n'));
+const together = (lines, model) => {
+  const some = lines.filter((l) => l.text);
+  const size = some.reduce((sum, l) => sum + l.text.length, 0);
+  return { text: clean(some.map((l) => l.text), model), sure: size ? some.reduce((sum, l) => sum + l.sure * l.text.length, 0) / size : 0, least: size ? Math.min(...some.map((l) => l.least)) : 0 };
+};
+const rowsOf = (s, { top, bottom }) => ({ ...s, picture: { ...s.picture, height: bottom - top + 1, pixels: s.picture.pixels.subarray(top * s.picture.width, (bottom + 1) * s.picture.width) } });
+// Lines of text, one in each picture, read by the program in reader.js.
+const EXTRA = { da: 'æøåÆØÅéÉáóöäüÖÄÜ', no: 'æøåÆØÅéèêòóôÉöäüÖÄÜ', sv: 'åäöÅÄÖéÉüàæøÆØ', fi: 'åäöÅÄÖéšž', is: 'áðéíóúýþæöÁÐÉÍÓÚÝÞÆÖ', de: 'äöüÄÖÜßé', fr: 'àâæçéèêëîïôœùûüÿÀÂÆÇÉÈÊËÎÏÔŒÙÛÜ«»', es: 'áéíóúüñÁÉÍÓÚÜÑ¿¡ç', it: 'àèéìíîòóùúÀÈÉÌÒÙ', nl: 'äëïöüéèêáíóúçÉ' };
+async function readLines(pictures, lang, dir, signal, onDone) {
+  const PART = 500;
+  const out = [];
+  for (let n = 0; n < pictures.length; n += PART) {
+    signal?.throwIfAborted();
+    const file = join(dir, 'lines');
+    const all = [];
+    for (const make of pictures.slice(n, n + PART)) {
+      const { w, h, pixels } = trim(make());
+      const head = Buffer.alloc(8);
+      head.writeUInt32LE(w);
+      head.writeUInt32LE(h, 4);
+      all.push(head, pixels);
+      if (all.length % 40 === 0) await pause();
+    }
+    await fs.writeFile(file, Buffer.concat(all));
+    out.push(...JSON.parse(await run(process.execPath, [new URL('reader.js', import.meta.url).pathname, file, EXTRA[lang] ?? ''], signal)));
+    await fs.rm(file, { force: true });
+    onDone(out.length / pictures.length);
+  }
+  return out;
+}
+// A line with only a little white around it.
+function trim(pgm) {
+  const [, w, h] = /^P5\n(\d+) (\d+)\n255\n/.exec(pgm.subarray(0, 40).toString('latin1')).map(Number);
+  const grey = pgm.subarray(pgm.length - w * h);
+  let [left, right] = [w, 0];
+  for (let n = 0; n < grey.length; n++) if (grey[n] < 128) { left = Math.min(left, n % w); right = Math.max(right, n % w); }
+  if (left > right) [left, right] = [0, w - 1];
+  [left, right] = [Math.max(0, left - 12), Math.min(w - 1, right + 12)];
+  const top = EDGE - 8;
+  const size = { w: right - left + 1, h: h - top * 2 };
+  return { ...size, pixels: Buffer.concat(Array.from({ length: size.h }, (_, y) => grey.subarray((y + top) * w + left, (y + top) * w + right + 1))) };
+}
+
 // Reads the words from Tesseract's table: one page for each picture. Returns [{ text, sure }].
-function fromTable(table, count) {
+function fromTable(table, count, model) {
   const pages = Array.from({ length: count }, () => ({ lines: new Map(), sum: 0, letters: 0, least: 100 }));
   for (const row of table.split('\n')) {
     const f = row.split('\t');
@@ -130,7 +294,7 @@ function fromTable(table, count) {
     page.letters += f[11].trim().length;
     if (/[\p{L}\p{N}]/u.test(f[11])) page.least = Math.min(page.least, Number(f[10]));
   }
-  return pages.map((p) => ({ text: unquote([...p.lines.values()].map((words) => tidy(words.join(' '))).filter(Boolean).join('\n')), sure: p.letters ? p.sum / p.letters : 0, least: p.letters ? p.least : 0 }));
+  return pages.map((p) => ({ text: unquote([...p.lines.values()].map((words) => tidy(words.join(' '))).map((line) => (model === 'eng' ? english(line) : line)).filter(Boolean).join('\n')), sure: p.letters ? p.sum / p.letters : 0, least: p.letters ? p.least : 0 }));
 }
 // How many lines of text there are in a picture. Dots and rings above the letters are not lines.
 export function rows(pgm) {
@@ -162,7 +326,7 @@ async function readPictures(pictures, model, dir, signal, onDone = () => {}) {
         const list = join(dir, `list-${n}.txt`);
         await fs.writeFile(list, `${mine.map(file).join('\n')}\n`);
         const table = await run('tesseract', [list, 'stdout', '-l', model, '--psm', way, '--dpi', '200', 'tsv'], signal);
-        fromTable(table, mine.length).forEach((r, i) => { out[mine[i]] = r; });
+        fromTable(table, mine.length, model).forEach((r, i) => { out[mine[i]] = r; });
         await Promise.all([list, ...mine.map(file)].map((f) => fs.rm(f, { force: true })));
       }
       done += end - n;
@@ -214,7 +378,9 @@ function toPng(pgm) {
 // Returns what `write` does, and `list` with every subtitle: { from, to, top, text, picture }. The picture is a PNG, and only there
 // when the text may be wrong, so that the user can compare. `unsure` is how many that is.
 export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgress = () => {} } = {}) {
-  const { palette, list } = subtitles(await fs.readFile(`${base}.idx`, 'utf8'), await fs.readFile(`${base}.sub`));
+  return readAll(subtitles(await fs.readFile(`${base}.idx`, 'utf8'), await fs.readFile(`${base}.sub`)), lang, dir, { wide, signal, onProgress });
+}
+export async function readAll({ palette, list }, lang, dir, { wide = 1, signal, onProgress = () => {} } = {}) {
   if (!list.length) return { ...write([]), list: [], unsure: 0 };
   await fs.mkdir(dir, { recursive: true });
   // The letters are nearly always the bright part, but not on every disc. A few of the fullest ones tell.
@@ -227,19 +393,45 @@ export async function readSubtitles(base, lang, dir, { wide = 1, signal, onProgr
     if (sure > best + (w === 'light' ? 0 : 5)) { best = sure; way = w; }
     if (best > 85) break;
   }
-  const reader = (widths, items, progress) => readPictures(items.flatMap((s) => widths.map((x) => () => draw(s, palette, way, wide * x))), MODELS[lang], dir, signal, progress);
-  const tried = await reader(WIDTHS, sample);
-  const total = WIDTHS.map((_, w) => tried.reduce((sum, r, n) => sum + (n % WIDTHS.length === w && r.text ? score(r) : 0), 0));
-  const [first, second, ...others] = [...WIDTHS.keys()].sort((a, b) => total[b] - total[a]).map((w) => WIDTHS[w]);
-  const twice = await reader([first, second], list, (p) => onProgress(p * 0.9));
-  const reads = list.map((_, n) => [twice[n * 2], twice[n * 2 + 1]]);
-  for (const width of others) {
-    const differ = [...reads.keys()].filter((n) => agree(reads[n]).hard);
-    (await reader([width], differ.map((n) => list[n]))).forEach((r, k) => reads[differ[k]].push(r));
+  const some = Math.ceil(list.length / 200); // a part of the film tells how much it leans
+  const lean = leaning(list.filter((_, n) => n % some === 0), palette, way);
+  const found = [];
+  for (const s of list) {
+    const { width, height } = s.picture;
+    const ink = inkOf(s, palette, way);
+    found.push({ ink, width, height, lines: bands(ink, width, height) });
+    if (found.length % 50 === 0) await pause();
   }
+  const talls = found.flatMap((f) => f.lines.map((b) => b.bottom - b.top + 1)).sort((a, b) => a - b);
+  const usual = talls[talls.length >> 1];
+  for (const f of found) f.lines = part(f.ink, f.width, f.lines, usual);
+  // Every line is read as it is and made upright, in two widths. Those that are not read the same are read by Tesseract too.
+  const ways = [[0.78, lean], [1, 0]];
+  const pictures = ways.flatMap(([width, upright]) => list.flatMap((s, n) => found[n].lines.map((l) => () => draw(rowsOf(s, l), palette, way, wide * width, upright))));
+  const lines = await readLines(pictures, lang, dir, signal, (p) => onProgress(p * 0.8)).catch((e) => {
+    if (signal?.aborted) throw e;
+    console.log(`The subtitles are read by Tesseract alone: ${e.message.split('\n').slice(0, 3).join(' ')}`);
+    return null;
+  });
+  let at = 0;
+  const reads = list.map(() => []);
+  if (lines) for (const _ of ways) for (const [n, f] of found.entries()) reads[n].push(together(lines.slice(at, at += f.lines.length), MODELS[lang]));
+  const widths = lines ? WIDTHS : [1, ...WIDTHS, 0.62];
+  const differ = [...reads.keys()].filter((n) => !reads[n].length || agree(reads[n]).hard);
+  const more = await readPictures(differ.flatMap((n) => widths.map((x) => () => draw(list[n], palette, way, wide * x, lean))), MODELS[lang], dir, signal, (p) => onProgress(0.8 + p * 0.2));
+  more.forEach((r, k) => reads[differ[Math.floor(k / widths.length)]].push(r));
   onProgress(1);
+  const known = new Set(reads.map((r) => agree(r)).filter((r) => !r.hard).flatMap((r) => r.text.split(/\s+/).map(bare)));
+  const cut = [];
+  for (const f of found) { cut.push(letters(f.ink, f.width, f.height, f.lines, lean, usual)); if (cut.length % 50 === 0) await pause(); }
+  const letter = learn(cut, reads);
   const all = list.map((s, n) => {
-    const { text, hard } = agree(reads[n]);
+    let { text, hard } = agree(reads[n], known);
+    const better = letter(n, text);
+    if (better) {
+      text = clean(better.text.split('\n'), MODELS[lang]);
+      if (better.sure) hard = false;
+    }
     return { from: s.from, to: s.to, top: s.top, text, picture: hard ? toPng(draw(s, palette, way, wide)) : null };
   });
   return { ...write(all), list: all, unsure: all.filter((s) => s.picture).length };

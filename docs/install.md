@@ -198,7 +198,7 @@ You no longer need its screen and keyboard. Leave the machine turned on.
    ```
 
 3. Type your password if it asks for it.
-4. Wait. It installs everything, including [Tesseract](https://github.com/tesseract-ocr/tesseract), which reads subtitles, and [MakeMKV](https://www.makemkv.com) for DVDs, and accepts the MakeMKV license for you. It often takes 5 to 15 minutes, depending on the PC and your connection.
+4. Wait. It installs everything, including [PP-OCR](https://github.com/PaddlePaddle/PaddleOCR) and [Tesseract](https://github.com/tesseract-ocr/tesseract), which read subtitles, and [MakeMKV](https://www.makemkv.com) for DVDs, and accepts the MakeMKV license for you. It often takes 5 to 15 minutes, depending on the PC and your connection.
 
 It ends with **JellyUpload is running** and an address. You can then type `exit` and close the terminal.
 

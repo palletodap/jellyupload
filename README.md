@@ -109,6 +109,7 @@ JellyUpload stands on the work of others:
 
 - [MakeMKV](https://www.makemkv.com) reads the DVDs.
 - [TMDB](https://www.themoviedb.org) provides titles, episodes and posters, and owns its logo. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- [PP-OCR](https://github.com/PaddlePaddle/PaddleOCR) and [Tesseract](https://github.com/tesseract-ocr/tesseract) read the subtitles.
 - [FFmpeg](https://ffmpeg.org) makes the timeline images and lets you watch videos in the browser.
 - [MKVToolNix](https://mkvtoolnix.download) sorts audio and subtitles.
 - [Jellyfin](https://jellyfin.org) is what it is all for. JellyUpload is not affiliated with the Jellyfin project.
