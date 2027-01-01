@@ -19,7 +19,7 @@ The ready-made USB stick installs both Debian and JellyMaker and asks only three
 
 On your normal computer:
 
-1. Download `jellymaker-usb.iso` from the newest release under [Releases](https://github.com/palletodap/jellyupload/releases). It is about 760 MB.
+1. Download `jellymaker-usb.iso` from the newest release under [Releases](https://github.com/palletodap/jellymaker/releases). It is about 760 MB.
 2. Download and open [balenaEtcher](https://etcher.balena.io).
 3. Choose **Flash from file** and pick the file.
 4. Choose **Select target** and pick your USB stick. Check that it really is the stick.
@@ -123,7 +123,7 @@ Optional. MakeMKV takes care of copy protected movies by itself, but two things 
 If you need it, [connect with SSH](#connect-with-ssh) and run this once:
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/dvdcss.sh | sudo bash
+wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/dvdcss.sh | sudo bash
 ```
 
 It adds libdvdcss from VideoLAN, the makers of VLC. Getting around copy protection is restricted in some countries, so check the rules where you live. Press **Read again** at the drive afterwards. It is kept, and renewed when needed, when you update. To remove it, type `sudo rm /usr/local/bin/jellyupload-dvdcss`.
@@ -139,7 +139,7 @@ JellyMaker starts by itself whenever the machine is turned on.
 If the page does not open, [connect with SSH](#connect-with-ssh) and run this instead:
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
+wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh | sudo bash
 ```
 
 **Turn the machine off** properly: open **Settings**, **System** and press **Shut down**. With **Turn off when idle** it does so by itself when it has not been used for the time you choose, but never during a rip, or while something is being sent or made playable. Press the power button on the machine to turn it on again.
@@ -195,7 +195,7 @@ You no longer need its screen and keyboard. Leave the machine turned on.
 2. Copy this line, paste it into the terminal and press Enter. In Windows you paste with a right-click or Ctrl + Shift + V, on a Mac with Cmd + V.
 
    ```bash
-   wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
+   wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh | sudo bash
    ```
 
 3. Type your password if it asks for it.
@@ -222,4 +222,4 @@ Continue with [Set it up](#4-set-it-up).
 | The server's SSH key has changed | Normal if the server was reinstalled. Otherwise find out why first. Turn on **Forget the server key** under **Settings, Connection, Advanced**, and save |
 | The drive keeps saying *Reading* | Press **Eject** or open the tray. Wipe the disc from the middle outwards, put it back, or try it in another drive |
 | The DVD drive is not found | Try another USB port directly on the machine, not through a hub without its own power supply |
-| Something else | Run `sudo journalctl -u jellyupload -n 50`, and [open an issue](https://github.com/palletodap/jellyupload/issues) with what it says. Remove private details first |
+| Something else | Run `sudo journalctl -u jellyupload -n 50`, and [open an issue](https://github.com/palletodap/jellymaker/issues) with what it says. Remove private details first |

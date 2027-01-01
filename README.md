@@ -81,7 +81,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 **Already running [Debian 13](https://www.debian.org/download)?** Paste this line:
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
+wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh | sudo bash
 ```
 
 It also installs [MakeMKV](https://www.makemkv.com), which reads the DVDs, and accepts its license for you. Use `sudo MAKEMKV=no bash` at the end to leave it out.
@@ -97,7 +97,7 @@ It also installs [MakeMKV](https://www.makemkv.com), which reads the DVDs, and a
 
 - [Installation guide](docs/install.md): from an empty PC to your first DVD, and help with problems
 - [User guide](docs/guide.md): every feature explained, and good things to know
-- [Report a problem or suggest something](https://github.com/palletodap/jellyupload/issues)
+- [Report a problem or suggest something](https://github.com/palletodap/jellymaker/issues)
 
 <details>
 <summary><b>For developers</b></summary>
@@ -118,7 +118,7 @@ npm test
 
 I made JellyMaker for my own needs: a shelf of DVDs, and a Jellyfin server to put them on. It is therefore made for DVDs and tested with them. I have no Blu-ray films to test with.
 
-Suggestions are very welcome. If you miss something, or something does not work with your discs, [open an issue](https://github.com/palletodap/jellyupload/issues) and tell about it.
+Suggestions are very welcome. If you miss something, or something does not work with your discs, [open an issue](https://github.com/palletodap/jellymaker/issues) and tell about it.
 
 ## Credits
 

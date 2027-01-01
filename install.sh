@@ -1,11 +1,11 @@
 #!/bin/bash
 # Installs or updates JellyMaker on Debian 13. Run the same line again to update.
 # It was called JellyUpload before. The service, its user and its folders keep that name, so that nothing has to be moved.
-#   wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
+#   wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh | sudo bash
 # MakeMKV is downloaded from makemkv.com and its license is accepted. Set MAKEMKV=no to skip it.
 set -euo pipefail
 
-SOURCE="${JELLYUPLOAD_SOURCE:-https://github.com/palletodap/jellyupload/archive/HEAD.tar.gz}"
+SOURCE="${JELLYUPLOAD_SOURCE:-https://github.com/palletodap/jellymaker/archive/HEAD.tar.gz}"
 APP=/opt/jellyupload
 DATA=/var/lib/jellyupload
 export MAKEMKV_VERSION=2.1.0
@@ -130,9 +130,7 @@ main() {
   echo '0/4 Updating Debian'
   { apt-get -o DPkg::Lock::Timeout=300 update -qq &&
     apt-get -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade -y -qq; } || debian=failed
-  # The project is called jellymaker, or still jellyupload.
-  if { curl -fsSL --retry 3 -o /run/jellyupload-install.sh https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh ||
-    curl -fsSL --retry 3 -o /run/jellyupload-install.sh https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh; } &&
+  if curl -fsSL --retry 3 -o /run/jellyupload-install.sh "https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh" &&
     bash /run/jellyupload-install.sh; then
     if [ "$debian" = ok ]; then echo "done $(date +%s)"; else echo "partial $(date +%s)"; fi > "$results/status"
   fi

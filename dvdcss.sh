@@ -1,6 +1,6 @@
 #!/bin/bash
 # Optional: lets JellyMaker show copy protected disc menus, and read copy protected titles that MakeMKV skips. Run it once on the JellyMaker machine:
-#   wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/dvdcss.sh | sudo bash
+#   wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/dvdcss.sh | sudo bash
 # It downloads libdvdcss from VideoLAN, the makers of VLC, and builds a small program that reads through it.
 # Getting around copy protection is restricted in some countries. Check the rules where you live.
 # To remove it again: sudo rm /usr/local/bin/jellyupload-dvdcss

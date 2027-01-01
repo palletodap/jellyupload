@@ -430,7 +430,7 @@ async function openMenu(groupId) {
       screen && h('div', { className: 'menu-tools' }, video && menuTimeline(video),
         h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: marks, onchange: (e) => { marks = e.target.checked; picture.classList.toggle('plain', !marks); } }), 'Show titles')),
       !screen && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`,
-        menu.protected && !menu.tried && [' ', h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'How to show it')]),
+        menu.protected && !menu.tried && [' ', h('a', { href: 'https://github.com/palletodap/jellymaker/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'How to show it')]),
       here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => titleRow(t, () => draw(n)))),
     ].filter(Boolean));
   };
@@ -743,7 +743,7 @@ function renderCard(group, force) {
         !group.searching && !group.certain && h('p', { className: 'pill' }, m ? 'Check that the title is right' : 'Title not found'),
         group.hidden?.length > 0 && items.some((i) => i.rip === 'pending' && i.hidden) && h('div', { className: 'pill' },
           `MakeMKV skipped ${group.hidden.length === 1 ? 'a long title' : `${group.hidden.length} long titles`}. JellyMaker can read ${group.hidden.length === 1 ? 'it' : 'them'} by itself${group.locked ? ', but this disc is copy protected' : ': tick the one you want'}. `,
-          group.locked ? h('a', { href: 'https://github.com/palletodap/jellyupload/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'What to do') : h('button', { type: 'button', className: 'link inline', onclick: () => openDetails(group.id) }, 'Disc details')),
+          group.locked ? h('a', { href: 'https://github.com/palletodap/jellymaker/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'What to do') : h('button', { type: 'button', className: 'link inline', onclick: () => openDetails(group.id) }, 'Disc details')),
         group.onlyMissing && items.some((i) => i.rip === 'pending') && h('p', { className: 'pill' }, 'Only what was missing last time is shown. Press Read again on the drive to see every title'),
         group.unchecked && h('p', { className: 'pill' }, 'The server could not be checked for titles it already has. Trying again'),
         group.existing && group.type === 'movie' && !items.some((i) => i.there) && h('p', { className: 'pill' }, 'This movie already has a folder on the server'),
@@ -1582,7 +1582,7 @@ function libraryList(saved, changed, browse) {
     el: h('div', { className: 'panel group' }, list, h('div', { className: 'setting' }, h('div', {}, h('button', { type: 'button', onclick: () => { add().label.focus(); changed(); } }, 'Add library')))),
   };
 }
-const INSTALL = 'wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash';
+const INSTALL = 'wget -qO- https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh | sudo bash';
 let updateTimer;
 let updating = false; // the program goes away for a moment, and that is no problem
 // `watch` is set while an update or a restart is under way; the app goes away for a moment and comes back.

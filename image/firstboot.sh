@@ -1,10 +1,10 @@
 #!/bin/bash
 # Installs JellyMaker the first time the machine starts, and then shows its address on the screen.
-URL=https://raw.githubusercontent.com/palletodap/%s/HEAD/install.sh # the project is called jellymaker, or still jellyupload
+URL=https://raw.githubusercontent.com/palletodap/jellymaker/HEAD/install.sh
 dmesg -n 1 # keep kernel messages off the screen
 clear
 echo 'Installing JellyMaker. This often takes 5 to 15 minutes.'
-until { wget -qO /run/jellyupload-install.sh "${URL/\%s/jellyupload}" || wget -qO /run/jellyupload-install.sh "${URL/\%s/jellymaker}"; } && bash /run/jellyupload-install.sh; do
+until wget -qO /run/jellyupload-install.sh "$URL" && bash /run/jellyupload-install.sh; do
   echo
   echo 'It did not work. Check that the network cable is connected. Trying again in 30 seconds.'
   sleep 30

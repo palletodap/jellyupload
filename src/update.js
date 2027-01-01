@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import { release } from 'node:os';
 import { join } from 'node:path';
 
-const REPO = 'https://api.github.com/repos/palletodap/jellyupload';
+const REPO = 'https://api.github.com/repos/palletodap/jellymaker';
 const text = (file) => fs.readFile(file, 'utf8').then((s) => s.trim(), () => '');
 
 export class Updater {
