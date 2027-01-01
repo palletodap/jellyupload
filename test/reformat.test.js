@@ -13,6 +13,7 @@ import { Settings } from '../src/settings.js';
 import { align } from '../src/compare.js';
 import { agree, apart, english, fromSrt, sameText, parseIdx, readable, readAll, rows, tidy, toAss, toSrt, toVtt, unquote } from '../src/ocr.js';
 import { createTarget, fetchFile } from '../src/target.js';
+import { applyTracks } from '../src/tracks.js';
 
 const has = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } };
 const missing = !(has('ffmpeg', ['-version']) && has('mkvmerge', ['--version']) && (await readable()).includes('da')) && 'ffmpeg, mkvmerge or tesseract with Danish is not installed';
@@ -606,5 +607,18 @@ test('only the libraries with something new are scanned', async () => {
   assert.equal(await look(), 'no');
   await queue.close();
   server.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('everything can be kept just as it is on the disc', { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+  const [film, output] = [join(dir, 'film.mkv'), join(dir, 'sorted.mkv')];
+  const sound = ['-f', 'lavfi', '-i', 'sine=d=1'];
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=25:d=1', ...sound, ...sound, '-map', '0', '-map', '1', '-map', '2', '-c:a', 'ac3', '-metadata:s:a:0', 'language=ger', '-metadata:s:a:1', 'language=dan', film]);
+  const rules = { audioLangs: ['da'], subLangs: ['da'], subsOn: 'auto', original: null };
+  const exact = await applyTracks(film, output, { ...rules, others: 'exact' });
+  assert.deepEqual([exact.untouched, exact.audio.map((t) => [t.lang, t.on]), existsSync(output)], [true, [['de', true], ['da', false]], false]);
+  const kept = await applyTracks(film, output, { ...rules, others: 'keep' });
+  assert.deepEqual([kept.untouched, kept.audio.map((t) => [t.lang, t.on]), existsSync(output)], [undefined, [['da', true], ['de', false]], true]);
   rmSync(dir, { recursive: true });
 });

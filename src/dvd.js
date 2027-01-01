@@ -628,7 +628,7 @@ class Drive {
   async maySend(items, group) {
     if (!mayUpload(this.settings.values)) return;
     await this.queue.refresh(group);
-    const waits = whyWait(group, this.queue.itemsOf(group, 'review'), this.settings.values);
+    const waits = whyWait(group, this.queue.itemsOf(group, 'review'), { ...this.settings.values, exact: this.queue.wayOf(group) === 'disc' });
     Object.assign(group, waits.length ? { waits } : { auto: true });
     this.queue.save();
   }
@@ -844,8 +844,9 @@ class Drive {
     item.phase = 'tracks';
     const output = join(dir, 'sorted.mkv');
     try {
-      item.tracks = await applyTracks(file, output, { ...this.queue.trackRules(this.queue.groups.get(item.group)), disc: item.discTracks }, signal);
-      return output;
+      const { untouched, ...tracks } = await applyTracks(file, output, { ...this.queue.trackRules(this.queue.groups.get(item.group)), disc: item.discTracks }, signal);
+      item.tracks = tracks;
+      return untouched ? file : output;
     } catch (e) {
       if (e.name === 'AbortError') throw e;
       item.trackNote = `Audio and subtitles were not sorted: ${e.message}`;

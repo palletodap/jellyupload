@@ -590,7 +590,18 @@ function trackRows(group, items) {
     }), type === 'subtitles' && list.length > 1 && h('button', { type: 'button', className: 'link', id: `subs-${group.id}`, onclick: () => save(Object.fromEntries(list.map((t) => [t.key, !on]))) }, on ? 'None' : 'All'));
   });
 }
-const FORMATS = { original: 'As on the disc (MKV)', mp4: 'Plays everywhere (MP4)' };
+// How a disc is saved. The user is asked, unless it is chosen in the settings.
+function wayRow(group, items) {
+  if (!group.disc || !items.some((i) => i.rip === 'pending')) return null;
+  const { rules, way: usual, format } = state.auto;
+  const list = (codes) => codes.split(',').filter(Boolean).map(langName).join(', ') || 'all';
+  const mine = `${(items[0].format ?? format) === 'original' ? 'MKV' : 'Plays everywhere'}. Audio: ${list(rules.audioLangs)}. Subtitles: ${list(rules.subLangs)}. Other languages are ${rules.otherLangs === 'keep' ? 'kept' : 'removed'}`;
+  const save = (way) => act(() => api('PATCH', `groups/${group.id}`, { way }));
+  const exact = 'An MKV file with everything in it, and nothing is changed';
+  return h('div', { className: 'numbering way' }, either('How to save it', [['disc', 'As on the disc', exact], ['mine', 'My preferences', mine]], group.way, save, group.way === 'disc' ? exact : group.way === 'mine' ? mine : 'Choose one before you rip'),
+    usual === 'ask' && group.way && h('button', { type: 'button', className: 'link', onclick: () => act(async () => { await api('PUT', 'settings', { discWay: group.way }); notice('Saved. You can change it under Settings, Workflow'); }) }, 'Do it this way from now on'));
+}
+const FORMATS = { original: 'MKV, not converted', mp4: 'Plays everywhere (MP4)' };
 function formatRow(group, items) {
   const open = items.filter((i) => i.rip && !i.copy && !i.copying && !i.copyFailed);
   if (!group.disc || !open.length) return null;
@@ -635,7 +646,7 @@ function footer(group, items) {
   const ripping = ripsNow(items);
   const blocked = !group.match || !state.ready;
   if (pending) {
-    const off = driveOf(group)?.status !== 'ready' || !items.some((i) => i.selected);
+    const off = !group.way || driveOf(group)?.status !== 'ready' || !items.some((i) => i.selected);
     const rip = (auto) => () => act(async () => { await api('POST', `groups/${group.id}/rip`, { auto }); closeSheet(); show('home'); });
     return h('div', { className: 'card-foot' }, h('button', { type: 'button', className: 'link', onclick: closeSheet }, 'Not now'),
       h('button', { type: 'button', id: `rip-only-${group.id}`, title: 'You send it yourself afterwards', disabled: off, onclick: rip(false) }, 'Only rip'),
@@ -697,7 +708,7 @@ function summary(group, items) {
 }
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size, i.format, i.copying?.phase, i.copyWait, i.copyFailed, i.copy]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const signature = JSON.stringify([group, state.auto.way, state.auto.rules, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size, i.format, i.copying?.phase, i.copyWait, i.copyFailed, i.copy]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = card?.id === group.id ? card : null;
   if (!old) return;
   if (old.el && !force) {
@@ -741,7 +752,8 @@ function renderCard(group, force) {
     h('ul', {}, shown.map((i) => fileRow(group, i, shown.length === 1))),
     shortTitles(group, items),
     lengthsFit(group, items) && h('p', { className: 'more good' }, icon('check'), 'The lengths fit the episodes'),
-    moreChoices(group, items),
+    wayRow(group, items),
+    (group.way !== 'disc' || !items.some((i) => i.rip === 'pending')) && moreChoices(group, items),
     footer(group, items));
   placeCard(group, el, signature);
 }
@@ -1111,7 +1123,7 @@ function groupChoices(group, yours, formats) {
   const careful = group.careful ?? state.auto.careful;
   const now = yours ? 'wait' : careful && formats.length ? 'check' : 'send';
   return [either('When it is ready', formats.some((i) => (i.format ?? 'original') !== 'original') ? WHEN : WHEN.filter(([id]) => id !== 'check'), now, (value) => save(WHENS[value]), { ...WHEN_HINTS, send: 'Each title is sent as soon as it can be', wait: 'You check it, and send it yourself' }[now]),
-    formats.length > 0 && either('File type', [['original', 'As on the disc'], ['mp4', 'Plays everywhere']], (formats[0].format ?? 'original') === 'original' ? 'original' : 'mp4', (format) => save({ format }), 'For the titles that have not been made yet')].filter(Boolean);
+    formats.length > 0 && either('File type', [['original', 'MKV'], ['mp4', 'Plays everywhere']], (formats[0].format ?? 'original') === 'original' ? 'original' : 'mp4', (format) => save({ format }), 'For the titles that have not been made yet')].filter(Boolean);
 }
 // A disc, or files that were added together.
 function groupWork(group) {
@@ -1296,7 +1308,7 @@ function openAuto() {
     h('ul', { className: 'cases' },
       h('li', {}, h('span', { className: 'big red', icon: 'scratched' }), h('div', {}, h('strong', {}, 'Cannot read the disc?'), h('p', { className: 'soft' }, 'It tries again. Then the disc comes out, and you see it in a list. Clean it and insert it again.'))),
       h('li', {}, h('span', { className: 'big green', icon: 'check' }), h('div', {}, h('strong', {}, 'Already have it?'), h('p', { className: 'soft' }, 'The disc is skipped.')))),
-    h('section', { className: 'choices' }, h('div', { className: 'heading' }, h('h3', {}, 'Your languages'), h('button', { type: 'button', className: 'link', onclick: () => { closeDialog(); openSettings('dvd'); } }, 'Change')),
+    h('section', { className: 'choices' }, h('div', { className: 'heading' }, h('h3', {}, 'Your languages'), h('button', { type: 'button', className: 'link', onclick: () => { closeDialog(); openSettings('flow'); } }, 'Change')),
       rule('sound', 'Audio', langs(rules.audioLangs)), rule('text', 'Subtitles', langs(rules.subLangs)),
       rule(rules.otherLangs === 'keep' ? 'check' : 'trash', 'Other languages', rules.otherLangs === 'keep' ? 'Kept' : 'Removed'),
       rule('play', 'Subtitles turned on', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }[rules.subsOn])),
@@ -1697,17 +1709,18 @@ async function showSettings() {
     h('div', { className: 'panel group' }, drivePicker(v.dvdDrive, changed)),
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-makemkvKey' }, 'MakeMKV key', h('p', { className: 'soft' }, 'Get the free beta key on the ', h('a', { href: 'https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053', target: '_blank', rel: 'noreferrer' }, 'MakeMKV forum'), '. It changes now and then.')), secret('makemkvKey'))),
     tester('dvd', 'Test drive'),
-    h('h3', {}, 'Languages'), h('p', { className: 'soft' }, 'The first language in the list that is on the disc becomes the default.'),
-    group(row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
-      row('Other languages', choice('otherLangs', { keep: 'Keep', drop: 'Remove, except the original language' })),
-      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })))),
+    h('p', { className: 'soft' }, 'Your languages, and how discs are saved, are under Workflow.')),
   pane('flow', 'Workflow', 'What happens when you do not choose anything else. You can always change it for one disc or one film, also while it is being worked on.',
-    h('h3', {}, 'Discs'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent. You press Rip and send or Only rip for each disc, or turn on hands-free under Discs and files.'),
-    group(row('File type', choice('ripFormat', FORMATS)), row('Subtitles are hard to read', choice('hardSubs', { send: 'Send it, and tell me', ask: 'Wait for me' }))),
+    h('h3', {}, 'Discs'), h('p', { className: 'soft' }, 'As on the disc saves everything in an MKV file, and changes nothing. My preferences are what you choose below. Hands-free cannot ask, so it uses My preferences.'),
+    group(row('How a disc is saved', choice('discWay', { ask: 'Ask before each rip', mine: 'My preferences', disc: 'As on the disc' }))),
+    h('h3', {}, 'My preferences'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent: choose Plays everywhere. The first of your languages that is on the disc becomes the default.'),
+    group(row('File type', choice('ripFormat', FORMATS)), row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
+      row('Other languages', choice('otherLangs', { keep: 'Keep, after yours', drop: 'Remove, except the original language' })),
+      row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' })), row('Subtitles are hard to read', choice('hardSubs', { send: 'Send it, and tell me', ask: 'Wait for me' }))),
     h('h3', {}, 'Films from your library'), h('p', { className: 'soft' }, 'For what you make playable under Library.'),
     group(row('When it is ready', choice('whenReady', { many: 'Send it, if I chose several', always: 'Send it', check: 'Send it, if all is well', ask: 'Wait for me' })), row('The original', choice('original', { one: 'Replace it', both: 'Keep it too' })),
       row('Audio', choice('keepAudio', { all: 'All', mine: 'My languages, and the original' })), row('Subtitles', choice('keepSubs', { mine: 'My languages', all: 'All' }))),
-    h('p', { className: 'soft' }, 'If all is well: it waits for you when many of its subtitles were hard to read, or some of yours are missing. ', `Your languages are ${[...new Set([v.audioLangs, v.subLangs].flatMap((l) => l.split(',').filter(Boolean)))].map(bothNames).join(', ') || 'not chosen yet'}. You choose them under DVD.`)),
+    h('p', { className: 'soft' }, 'If all is well: it waits for you when many of its subtitles were hard to read, or some of yours are missing. ', `Your languages are ${[...new Set([v.audioLangs, v.subLangs].flatMap((l) => l.split(',').filter(Boolean)))].map(bothNames).join(', ') || 'not chosen yet'}. You choose them above, under My preferences.`)),
   pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when everything has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
@@ -1749,8 +1762,8 @@ async function showSettings() {
     ['connection', 'upload', 'Connection', v.storage === 'local' ? 'This machine' : v.host ? `${v.host}, over SFTP` : not('Not set up yet')],
     ['libraries', 'folder', 'Libraries', have.length ? have.map((l) => l.name || l.path).join(', ') : not('None yet')],
     ['titles', 'tag', 'Titles', v.saved.tmdbKey ? `${langName(LOCALES[v.language])}, from TMDB` : not('The TMDB key is missing')],
-    ['dvd', 'disc', 'DVD', `Audio: ${langs(v.audioLangs)}. Subtitles: ${langs(v.subLangs)}`],
-    ['flow', 'bolt', 'Workflow', `Discs: ${v.ripFormat === 'original' ? 'as they are' : 'play everywhere'}. Library: ${{ many: 'several are sent by themselves', always: 'sent by itself', check: 'sent if all is well', ask: 'waits for you' }[v.whenReady]}, ${v.original === 'one' ? 'and replaces the original' : 'next to the original'}`],
+    ['dvd', 'disc', 'DVD', 'Drives and the MakeMKV key'],
+    ['flow', 'bolt', 'Workflow', `Discs: ${{ ask: 'you are asked', mine: v.ripFormat === 'original' ? 'your preferences, as MKV' : 'your preferences, play everywhere', disc: 'as they are' }[v.discWay]}. Audio: ${langs(v.audioLangs)}. Subtitles: ${langs(v.subLangs)}. Library: ${{ many: 'several are sent by themselves', always: 'sent by itself', check: 'sent if all is well', ask: 'waits for you' }[v.whenReady]}, ${v.original === 'one' ? 'and replaces the original' : 'next to the original'}`],
     ['jellyfin', 'film', 'Jellyfin', v.jellyfinUrl && v.saved.jellyfinKey ? `Is asked to scan at ${v.jellyfinUrl}` : 'Not connected. Optional'],
     ['copies', 'server', 'Storage', state.space ? state.space.away ? not(`${state.space.name} is not connected`) : `${bytes(state.space.free)} free${state.space.name ? ` on ${state.space.name}` : ' on this machine'}` : 'Where files are kept until they have been sent'],
     ['system', 'system', 'System', 'Updates, restart, turning off, and how the machine is doing'],
@@ -2142,6 +2155,24 @@ async function openOriginals() {
     h('ul', { className: 'originals' }, list.map((o) => h('li', {}, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, o.name), h('p', { className: 'soft' }, bytes(o.size))), h('button', { type: 'button', onclick: (e) => run(e, () => api('POST', 'reformat/restore', { id: o.id })) }, 'Put back')))),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Close'), remove));
 }
+// The same subtitles twice, next to films that are in the library already.
+async function simplifyTexts(e) {
+  const button = e.target;
+  button.disabled = true;
+  button.textContent = 'Looking through your library';
+  let list;
+  try { list = await api('POST', 'reformat/twins', {}); } catch (error) { notice(error.message); return; } finally { button.disabled = false; button.textContent = 'Look for them'; }
+  const close = h('button', { type: 'button', onclick: closeDialog }, 'Close');
+  if (!list.length) { openDialog('Simplify subtitles', h('p', {}, 'No film has the same subtitles twice as files in your library.'), h('p', { className: 'soft' }, 'Those inside an MKV file are not looked at. They are simplified when you make the film playable.'), h('div', { className: 'buttons go' }, close)); return; }
+  const remove = h('button', { type: 'button', className: 'primary', onclick: async () => {
+    remove.disabled = true;
+    try { const { removed } = await api('POST', 'reformat/simplify', { paths: list.map((t) => t.path) }); closeDialog(); notice(`${plural(removed, 'file')} removed`); await poll(); } catch (error) { notice(error.message); remove.disabled = false; }
+  } }, `Remove ${plural(list.length, 'file')}`);
+  openDialog('Simplify subtitles', h('p', {}, 'These say the same as another file in the same language. One of each stays, so there is only one to choose in Jellyfin.'),
+    h('ul', { className: 'originals' }, list.slice(0, 300).map((t) => h('li', {}, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, t.name), h('p', { className: 'soft' }, `${langName(t.lang)}: removes ${base(t.path).slice(t.name.length)}, keeps ${t.keep.slice(t.name.length)}`))))),
+    list.length > 300 && h('p', { className: 'soft' }, `and ${list.length - 300} more`), h('p', { className: 'soft hint' }, 'The files are deleted for good. Subtitles that differ are never touched, such as those for the hard of hearing.'), h('div', { className: 'buttons go' }, close, remove));
+}
+$('simplify').onclick = simplifyTexts;
 // What is ticked, in all libraries: path -> the file.
 const ticked = new Map();
 let pickTurn = 0;

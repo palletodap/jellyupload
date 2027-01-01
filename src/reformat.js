@@ -8,7 +8,7 @@ import * as fs from 'node:fs/promises';
 import { existsSync, rmSync, readdirSync } from 'node:fs';
 import { availableParallelism, cpus, totalmem } from 'node:os';
 import { join, posix } from 'node:path';
-import { EXTRAS, sidecars } from './naming.js';
+import { EXTRAS, sidecars, textFile } from './naming.js';
 import { kindOf } from './parse.js';
 import { doubtful, language, languageList } from './tracks.js';
 import { fromSrt, pictures, readable, readSubtitles, sameText, toVtt, write } from './ocr.js';
@@ -43,6 +43,15 @@ const run = (command, args, signal, ok = 0) => new Promise((resolve, reject) => 
   });
 });
 
+async function readText(target, path, size) {
+  const buf = Buffer.alloc(size);
+  const file = await target.openToRead(path);
+  try {
+    let at = 0;
+    while (at < size) { const n = await file.read(buf.subarray(at, at + 32000), at); if (!n) break; at += n; }
+    return buf.toString('utf8', 0, at);
+  } finally { await file.close(); }
+}
 const LANGUAGE = new Intl.DisplayNames(['en'], { type: 'language' });
 
 // How many seconds of film are made in a second, over the latest minute and a half. Nothing until there is enough to go by.
@@ -874,6 +883,7 @@ export class Reformat {
   texts(id) {
     const { subs, folder } = this.find(id, ['ready', 'sent']);
     return subs.flatMap((s, sub) => {
+      if (s.gone) return [];
       const lines = readJson(join(folder, `sub-${sub}.json`), []).flatMap((line, n) => (s.pictures || line.hard ? [{ n, ...line, hard: Boolean(line.hard && s.hard) }] : []));
       return lines.length ? [{ sub, lang: s.lang, all: Boolean(s.pictures), lines }] : [];
     });
@@ -1067,6 +1077,79 @@ export class Reformat {
     this.go();
   }
   // For good, and only those the user has seen. Not when the copy is gone.
+  // Subtitles next to the films that are the same as another one in the same language. Nothing is changed.
+  async twins() {
+    const found = [];
+    await this.withTarget(async (target) => {
+      const todo = this.libraries().map((l) => ({ path: l.path, depth: 0 }));
+      let busy = 0;
+      const work = async () => {
+        while (todo.length || busy) {
+          const next = todo.shift();
+          if (!next) { await new Promise((resolve) => { setTimeout(resolve, 5); }); continue; }
+          busy++;
+          try {
+            const { dirs, files } = await target.look(next.path);
+            found.push(...await this.twinsIn(target, next.path, files));
+            if (next.depth < 4) for (const n of dirs) if (!n.startsWith('.') && !n.endsWith('.trickplay')) todo.push({ path: posix.join(next.path, n), depth: next.depth + 1 });
+          } finally { busy--; }
+        }
+      };
+      await Promise.all(Array.from({ length: 6 }, work));
+    });
+    return found.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+  }
+  async twinsIn(target, dir, files) {
+    const sets = new Map();
+    for (const f of files) {
+      const t = textFile(f.name);
+      if (!t || f.size > 2e6) continue;
+      const key = `${t.video}/${language(t.lang)}`;
+      if (!sets.has(key)) sets.set(key, []);
+      sets.get(key).push({ ...f, ...t, lang: language(t.lang) });
+    }
+    const twins = [];
+    for (const set of sets.values()) {
+      if (set.length < 2) continue;
+      // The one that is on from the start stays, and otherwise the one with the plainest name.
+      set.sort((a, b) => b.more.includes('default') - a.more.includes('default') || a.more.length - b.more.length || a.name.localeCompare(b.name));
+      const kept = [];
+      for (const f of set) {
+        const lines = fromSrt(await readText(target, posix.join(dir, f.name), f.size));
+        const same = kept.find((k) => sameText(k.lines, lines));
+        if (!same) { kept.push({ ...f, lines }); continue; }
+        // Placed is the same once more, with each text where it was on the disc.
+        const placed = (x) => `${x.video}.Placed.${x.name.slice(x.video.length + 1, -4).replace('.default', '')}.ass`;
+        const there = (x) => files.some((o) => o.name === placed(x));
+        twins.push({ path: posix.join(dir, f.name), name: f.video, lang: f.lang, keep: same.name, remove: [f.name, ...(placed(f) !== placed(same) && there(f) && there(same) ? [placed(f)] : [])].map((n) => posix.join(dir, n)) });
+      }
+    }
+    return twins;
+  }
+  // Deletes those the user has seen in the list, if they are still the same as the one that stays.
+  async simplify(paths) {
+    const wanted = new Set((Array.isArray(paths) ? paths : []).slice(0, 5000).map((p) => this.allowed(p).path));
+    if (!wanted.size) throw new HttpError(400, 'There is nothing to remove');
+    const gone = new Set();
+    try {
+      await this.withTarget(async (target) => {
+        for (const dir of new Set([...wanted].map((p) => posix.dirname(p)))) {
+          const { files } = await target.look(dir);
+          for (const t of await this.twinsIn(target, dir, files)) if (wanted.has(t.path)) for (const p of t.remove) { await target.remove(p); gone.add(p); }
+        }
+      });
+    } finally {
+      // Those in the list of what is done must not come back when a text is corrected.
+      const lists = [...this.jobs.filter((j) => j.status === 'sent').map((j) => [j.subs, this.files(j).slice(1)]), ...[...this.queue.items.values()].filter((i) => i.status === 'done' && i.copy).map((i) => [i.copy.subs, this.queue.textsOf(i)])];
+      for (const [subs, files] of lists) for (const f of files) if (gone.has(f.to)) for (const s of subs) if (s.file === f.from) Object.assign(s, { gone: true, checked: true });
+      for (const j of this.jobs) if (j.sent) j.sent = j.sent.filter((p) => !gone.has(p));
+      for (const o of this.originals) o.files = o.files.filter((p) => !gone.has(p));
+      for (const root of new Set([...gone].map((p) => this.allowed(p).library.path))) this.queue.changed(root);
+      this.save();
+      if (gone.size) this.queue.save();
+    }
+    return { removed: [...wanted].filter((p) => gone.has(p)).length };
+  }
   async deleteOriginals(ids) {
     const mine = this.originals.filter((o) => Array.isArray(ids) && ids.includes(o.id));
     const kept = [];

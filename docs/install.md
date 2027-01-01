@@ -82,7 +82,7 @@ Start with a movie; it is easier than a TV show.
 1. Insert the disc. After a little while it appears on **Home**. The drive goes quiet when everything has been read, and starts again when you rip.
 2. Press **Check and rip**, and check the title. If it is wrong, press **Wrong title?** and search.
 3. If something on the disc is already on your server, it says so. Press **Skip it** to leave it out, or rip it anyway.
-4. Audio and subtitles follow your languages under **Settings, DVD**. To change them for this disc, press **More choices**.
+4. Choose **As on the disc** to save everything unchanged, or **My preferences** to follow your languages and file type under **Settings, Workflow**. To change them for this disc, press **More choices**.
 5. Press **Rip and send**. Choose **Only rip** if you want to look at it before it is sent.
 6. **Home** shows how far it is and the time left, and the ring in the bar shows how far everything is. The disc is ejected when it has been ripped. Insert the next one; the rest continues in the background. With more drives you can start the next disc right away.
 

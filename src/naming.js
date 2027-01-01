@@ -56,12 +56,18 @@ export function episodeFile(m, item, episodeTitle) {
   return `${label(m)} S${pad(item.season)}E${range}${name}${suffix(item)}`;
 }
 // The subtitles that were made into text for a video: { from: the file here, to: where it goes }. `base` is the path without the ending.
+// Files with text next to a video, by the video and the language. What comes after the language does not tell them apart here.
+export function textFile(name) {
+  const found = /^(.+)\.([a-z]{2,3}(?:-[a-z]{2,4})?)((?:\.(?:default|forced|sdh|cc|hi|\d{1,2}))*)\.srt$/i.exec(name);
+  return found && { video: found[1], lang: found[2].toLowerCase(), more: found[3].toLowerCase() };
+}
 export function sidecars(base, subs) {
   const seen = new Map();
   return subs.flatMap((s) => {
     const name = `.${s.lang ?? 'und'}${s.on ? '.default' : ''}${s.forced ? '.forced' : ''}`;
     seen.set(name, (seen.get(name) ?? 0) + 1);
     const end = `${name}${seen.get(name) > 1 ? `.${seen.get(name)}` : ''}`;
+    if (s.gone) return []; // the same as another one, and taken away by the user
     return [{ from: s.file, to: `${base}${end}.srt` }, ...(s.placed ? [{ from: s.placed, to: `${base}.Placed${end.replace('.default', '')}.ass` }] : [])];
   });
 }

@@ -218,7 +218,9 @@ export class Queue {
   }
 
   // --- Copies for browsers instead of what is on the disc ---
-  formatOf(group) { return group.format ? (group.format === 'original' ? 'original' : 'mp4') : this.itemsOf(group).some((i) => i.rip === 'pending') ? this.settings.values.ripFormat : 'original'; }
+  // How a disc is saved: 'mine' follows the settings, 'disc' changes nothing, and null means that the user has not been asked yet.
+  wayOf(group) { const { discWay } = this.settings.values; return group?.way ?? (discWay === 'ask' ? null : discWay); }
+  formatOf(group) { if (!group.format && this.wayOf(group) === 'disc') return 'original'; return group.format ? (group.format === 'original' ? 'original' : 'mp4') : this.itemsOf(group).some((i) => i.rip === 'pending') ? this.settings.values.ripFormat : 'original'; }
   // Gives the files the right ending. What has been converted, or is being, stays as it is.
   applyFormat(group) {
     if (!group.disc) return;
@@ -366,6 +368,7 @@ export class Queue {
   // Which audio and subtitles to keep: what is ticked for the disc, and otherwise the settings.
   trackRules(group) {
     const v = this.settings.values;
+    if (this.wayOf(group) === 'disc') return { audioLangs: [], subLangs: [], others: 'exact', subsOn: v.subsOn, original: null };
     return { audioLangs: languageList(v.audioLangs), subLangs: languageList(v.subLangs), others: v.otherLangs, subsOn: v.subsOn, original: group?.match?.originalLang ?? null, picked: group?.picked };
   }
   // The tracks on the chosen titles, and whether they will be kept.
@@ -411,7 +414,7 @@ export class Queue {
     const { disk, free } = await this.room();
     if (free - RESERVE < items.reduce((sum, i) => sum + i.size, 0) + Math.max(...items.map((i) => i.size))) throw new HttpError(507, 'Not enough space to rip the disc. Deleting local copies may help');
     for (const i of pending) if (i.selected) Object.assign(i, { rip: 'waiting', disk }); else this.items.delete(i.id);
-    Object.assign(group, { format, auto: Boolean(auto), self: Boolean(self), waits: null });
+    Object.assign(group, { way: this.wayOf(group) ?? 'mine', format, auto: Boolean(auto), self: Boolean(self), waits: null });
     this.applyFormat(group);
     this.save();
     return items;
@@ -458,6 +461,10 @@ export class Queue {
       else if (!this.careful(group) || !this.itemsOf(group, 'review').some((i) => i.held)) group.waits = null;
       else group.auto = false;
     }
+    if (['mine', 'disc'].includes(input.way)) {
+      if (this.itemsOf(group).some((i) => i.rip && i.rip !== 'pending')) throw new HttpError(409, 'The disc is being ripped already');
+      Object.assign(group, { way: input.way, format: null, picked: {} });
+    } else if (('tracks' in input || 'format' in input) && !this.wayOf(group)) group.way = 'mine';
     if (FORMATS.includes(input.format)) {
       group.format = input.format;
       const format = this.formatOf(group);
@@ -977,7 +984,7 @@ export class Queue {
     return {
       server: this.server,
       discs: this.discs.state(), space: this.space ?? null, ready: this.settings.ready, libraries: this.settings.libraries().map(({ id, name, type }) => ({ id, name, type })), tmdb: Boolean(this.settings.values.tmdbKey), scan: this.scanStatus || this.needScan ? { ...this.scanStatus, waits: this.needScan && Boolean(this.settings.values.jellyfinUrl && this.settings.values.jellyfinKey), check: this.checkTrouble ?? null } : null, drawing: this.drawing?.item.id ?? null, speed: this.speed?.value() ?? null,
-      groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, details, ...g }) => (g.disc ? { ...g, tracks: this.trackChoices({ ...g, picked }) } : g)),
+      groups: [...this.groups.values()].map(({ turn, key, nextAuto, nextCheck, picked, details, ...g }) => (g.disc ? { ...g, way: this.wayOf(g), tracks: this.trackChoices({ ...g, picked }) } : g)),
       items: [...this.items.values()].map(({ part, cells, ...i }) => (this.away(i) ? { ...i, away: true } : i)).map((i) => (i.local ? { ...i, deleteAt: this.deleteAt(i) }
         : i.rip && !i.tracks ? { ...i, discTracks: planTracks(i.discTracks, this.trackRules(this.groups.get(i.group))) } : i)),
     };

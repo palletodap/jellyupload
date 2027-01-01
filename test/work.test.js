@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -231,6 +231,37 @@ test('a language is known by its codes, and by what others call it', () => {
   assert.deepEqual([language('swe', 'Dansk'), language('eng', 'Commentary in Danish'), language('eng', 'Dansk/Norsk'), language('eng', 'Stereo')], ['sv', 'en', 'en', 'en']);
 });
 
+test('the same subtitles twice are removed from the library', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-twins-'));
+  const film = join(dir, 'movies', 'Heat (1995)');
+  mkdirSync(film, { recursive: true });
+  const srt = (word) => Array.from({ length: 30 }, (_, n) => `${n + 1}\n00:00:${String(n + 10)},000 --> 00:00:${String(n + 10)},900\n${word} ${n}\n`).join('\n');
+  const put = (name, text) => writeFileSync(join(film, `Heat (1995)${name}`), text);
+  const all = { '.mp4': 'x', '.da.srt': srt('Hej med dig'), '.da.2.srt': srt('Hej med dig'), '.da.3.srt': srt('Om musikken'), '.Placed.da.ass': 'p', '.Placed.da.2.ass': 'p', '.en.srt': srt('Hello you'), '.eng.default.srt': srt('Hello you'), '.sv.srt': srt('Hej med dig') };
+  for (const [name, text] of Object.entries(all)) put(name, text);
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
+  const changed = [];
+  const queue = { stage: join(dir, 'stage'), nextCopy: () => null, items: new Map(), changed: (root) => changed.push(root), save() {} };
+  const reformat = new Reformat({ dataDir: dir, settings, queue });
+  reformat.pump = () => {};
+  const path = join(film, 'Heat (1995).mkv');
+  const job = { id: 'a', path, name: 'Heat (1995).mkv', root: join(dir, 'movies'), replace: true, status: 'sent', notes: [], subs: [0, 1, 2].map((n) => ({ file: `sub-${n}.srt`, placed: null, lang: 'da', hard: 1 })) };
+  job.sent = reformat.files(job).map((f) => f.to);
+  reformat.jobs.push(job);
+  const list = await reformat.twins();
+  assert.deepEqual(list.map((t) => [t.path.slice(film.length + 12), t.keep.slice(11), t.remove.length]), [['.da.2.srt', '.da.srt', 2], ['.en.srt', '.eng.default.srt', 1]]);
+  // One that was changed after the list was shown stays.
+  put('.en.srt', srt('Something else'));
+  assert.deepEqual(await reformat.simplify(list.map((t) => t.path)), { removed: 1 });
+  assert.deepEqual(readdirSync(film).map((n) => n.slice(11)).sort(), ['.Placed.da.ass', '.da.3.srt', '.da.srt', '.en.srt', '.eng.default.srt', '.mp4', '.sv.srt']);
+  assert.deepEqual([changed.length, job.subs.map((s) => Boolean(s.gone))], [1, [false, true, false]]);
+  assert.deepEqual(reformat.files(job).map((f) => f.to), job.sent); // the third keeps its name
+  await assert.rejects(reformat.simplify(['/etc/passwd']), /libraries/);
+  await reformat.close();
+  rmSync(dir, { recursive: true });
+});
+
 test('a few lines that were hard to read do not stop a film', () => {
   const film = (hard, count, more) => doubtful({ subs: [{ hard, count, ...more }] });
   assert.deepEqual([film(5, 100), film(6, 100), film(20, 1000), film(21, 1000), film(90, 1000, { checked: true })], [false, true, false, true, false]);
@@ -295,6 +326,45 @@ test('a title from a disc waits when its subtitles were hard to read', async () 
   await queue.editGroup(own.id, { careful: false });
   await queue.copyDone(last, bad());
   assert.equal(last.status, 'queued');
+  await queue.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('a disc is saved as it is, or as the user prefers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-way-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', ripFormat: 'mp4', audioLangs: 'da', subLangs: 'da', otherLangs: 'drop', libraries: [{ type: 'movie', name: 'Movies', path: join(dir, 'movies') }] }));
+  const queue = new Queue({ dataDir: dir, settings, tmdbBase: 'http://127.0.0.1:1' });
+  queue.kick = () => {};
+  const tracks = { audio: [{ lang: 'de', channels: 2 }, { lang: 'da', channels: 6 }, { lang: 'fr', channels: 2 }], subs: [{ lang: 'sv' }, { lang: 'da' }] };
+  const disc = (title) => {
+    const group = queue.addDisc({ title, season: null, disc: null, label: title, type: 'movie', titles: [{ index: 0, label: 1, seconds: 5400, bytes: 1000, tracks }] });
+    const [item] = queue.itemsOf(group);
+    item.selected = true;
+    return [group, item];
+  };
+  const kept = (group) => queue.trackChoices(group).filter((t) => t.on).map((t) => t.lang).join();
+  const way = (group) => queue.state().groups.find((g) => g.id === group.id).way;
+  const [group, item] = disc('One');
+  assert.deepEqual([way(group), queue.formatOf(group), kept(group)], [null, 'mp4', 'da,da']);
+  await queue.editGroup(group.id, { way: 'disc' });
+  assert.deepEqual([way(group), queue.formatOf(group), item.format, kept(group)], ['disc', 'original', 'original', 'de,da,fr,sv,da']);
+  await queue.editGroup(group.id, { way: 'mine' });
+  assert.deepEqual([way(group), item.format, kept(group)], ['mine', 'mp4', 'da,da']);
+  // Choosing something under More choices means the user's own way.
+  const [other] = disc('Two');
+  await queue.editGroup(other.id, { format: 'original' });
+  assert.deepEqual([way(other), queue.formatOf(other), kept(other)], ['mine', 'original', 'da,da']);
+  // Chosen once and for all. A disc that is being ripped keeps what it began with.
+  settings.update(settings.merge({ discWay: 'disc' }));
+  const [third, its] = disc('Three');
+  assert.equal(way(third), 'disc');
+  await queue.startRip(third.id, { auto: false });
+  settings.update(settings.merge({ discWay: 'nonsense' }));
+  assert.deepEqual([settings.values.discWay, way(third), its.format], ['ask', 'disc', 'original']);
+  await assert.rejects(queue.editGroup(third.id, { way: 'mine' }), /being ripped/);
+  await queue.editGroup(third.id, { format: 'mp4' });
+  assert.deepEqual([queue.formatOf(third), queue.trackRules(third).others], ['mp4', 'exact']);
   await queue.close();
   rmSync(dir, { recursive: true });
 });

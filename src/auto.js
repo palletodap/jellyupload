@@ -27,7 +27,8 @@ export function whyWait(group, items, v) {
   if (!item.tracks) return [...why, 'Audio and subtitles were not sorted'];
   const { audio, subs } = item.tracks;
   const [audioLangs, subLangs] = [v.audioLangs, v.subLangs].map((l) => l.split(',').filter(Boolean));
-  const sound = audio.find((t) => t.on);
+  // When nothing is changed, the one that is on from the start may be another than the user's.
+  const sound = (v.exact && audio.find((t) => audioLangs.includes(t.lang))) || audio.find((t) => t.on);
   if ([...audio, ...subs].some((t) => !t.lang)) why.push('The language of a track is unknown');
   if (!sound || !(audioLangs.includes(sound.lang) || sound.lang === group.match?.originalLang)) why.push('No audio in your languages');
   if (v.subsOn !== 'never' && subLangs.length && sound?.lang !== subLangs[0] && !subs.some((t) => subLangs.includes(t.lang) && !t.forced && !t.commentary)) why.push('No subtitles in your languages');

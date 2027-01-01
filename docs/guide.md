@@ -40,7 +40,7 @@ Everything follows one of these paths. On **Home** you see which step each film 
 flowchart TD
   A1[Insert a disc] --> A2[The disc is read, and the title is looked up] --> A3{Hands-free?}
   subgraph manual [By hand]
-    M1[You check the title and episodes] --> M2[You press Rip and send, or Only rip] --> M3[Ripping]
+    M1[You check the title and episodes] --> M0{As on the disc, or My preferences?} --> M2[You press Rip and send, or Only rip] --> M3[Ripping]
   end
   subgraph auto [Hands-free]
     H1{Do you have it already?} -- Yes --> H2[The disc is skipped and comes out]
@@ -117,7 +117,8 @@ Insert a disc. When it has been read, it appears on **Home**. Press **Check and 
 ![A disc with its episodes, ready to rip](disc.png)
 
 - **Rip and send** sends each title as soon as it is ripped, while the rest of the disc goes on. **Only rip** lets you look at the titles first, and send them yourself. You can change your mind during the rip: press **Open**, and turn **Send when ripped** on or off.
-- **More choices** has the audio and subtitles to keep, and the file type. They follow your settings, so most of the time you do not need it.
+- **How to save it:** choose **As on the disc** or **My preferences**. [What they mean](#audio-and-subtitles).
+- **More choices** has the audio and subtitles to keep, and the file type, when you use My preferences. They follow your settings, so most of the time you do not need it.
 - **Already on the server?** Movies and episodes you already have are marked before the rip. Episodes are recognized by season and episode number, whatever the files are called. Press **Skip them** to leave them out, or rip them anyway.
 - **Edit while it rips.** Title, season and episode can be changed until the title is sent.
 - **Speed and time left.** Each title shows the read speed, and the drive shows when the whole disc is done, so you know when to insert the next one. It takes into account that a drive is not equally fast all over the disc, and adjusts a little at a time to how fast it reads. It also learns how long the drive takes to get from one title to the next. JellyUpload remembers this for each drive, so the time gets better with every disc and is there from the start. Only the first disc in a new drive needs some seconds to be measured. Drives are slowest near the middle of the disc, which is the start and, on discs with two layers, also the end. Scratches slow them down too.
@@ -156,13 +157,20 @@ Nothing extra is ticked for you. Titles under 10 minutes are behind **Show short
 
 ## Audio and subtitles
 
-Under **Settings, DVD** you put your languages in order. The first one that is on the disc becomes the default, and you choose whether other languages are kept or removed. **Turn on subtitles** decides if they are shown from the start: when the audio is in another language, always, or never.
+Under **Settings, Workflow** you put your languages in order. The first one that is on the disc becomes the default, and you choose whether other languages are kept or removed. **Turn on subtitles** decides if they are shown from the start: when the audio is in another language, always, or never.
+
+**How a disc is saved.** Before each rip you choose between two ways:
+
+- **As on the disc** saves everything in an MKV file and changes nothing: every language, in the same order, and not converted.
+- **My preferences** does what you have chosen under **Settings, Workflow, My preferences**: the file type, your languages, and what happens with the others. **More choices** changes it for this disc only.
+
+Tired of being asked? Press **Do it this way from now on**, or choose it at **How a disc is saved** under **Settings, Workflow**. Hands-free cannot ask, so it uses My preferences unless you have chosen As on the disc.
 
 **A language has many names,** and JellyUpload knows them. Danish is found as `da`, `dan`, `da-DK`, *Danish*, *Dansk*, the Swedish *Danska* and the Finnish *Tanska*, and the same goes for the other languages. If a track has no language, or says English, its name is used: a track called *Danska* is Danish. A track nobody can tell the language of is kept.
 
 Before each rip you can also untick what you do not want from that disc, such as a commentary. It is under **More choices**.
 
-![Drives and languages under Settings](dvd-settings.png)
+![Your languages and how discs are saved, under Settings](dvd-settings.png)
 
 ## Several drives
 
@@ -172,7 +180,7 @@ Connect two or three cheap USB drives, and each rips on its own while you change
 - **Home** has a line for each disc, with the time left, how far each step is, and the speed.
 - Connect the drives directly to the machine, or through a hub with its own power supply.
 - Expect up to 9 GB of disk space for each disc until it has been sent.
-- To use only one of them, pick it under **Settings, DVD**.
+- To use only one of them, pick it under **Settings, Workflow**.
 
 If a disc fails in one drive, try it in the other. Drives differ in what they can read.
 
@@ -241,7 +249,7 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 1. Go to **Library**, and tick what you want. The list starts with what can be improved, and **All** shows the rest too. Press the arrow next to a show to see its seasons and episodes. You can tick the whole show, a season, or single episodes, and only those that need it are taken.
 2. Press **Make playable**. What is [usual for you](#the-way-from-start-to-finish) is chosen already. Change it for all of them, or for one at a time, and press **Start**.
 
-   **Audio** and **Subtitles** decide which languages come along. **My languages** are those under **Settings, DVD**: they are shown when you choose it, or hold the mouse over it. The language the film was made in is always kept as audio. It is looked up on TMDB, and if it is not found there, all audio is kept.
+   **Audio** and **Subtitles** decide which languages come along. **My languages** are those under **Settings, Workflow**: they are shown when you choose it, or hold the mouse over it. The language the film was made in is always kept as audio. It is looked up on TMDB, and if it is not found there, all audio is kept.
 
    ![The window where you choose what happens with each film](flow.png)
 
@@ -293,11 +301,13 @@ Good to know:
 
 ### Subtitles as text
 
-The subtitles on a DVD are small pictures. They are read on your own machine, and saved as text next to the film. You get the languages you have chosen under **Settings, DVD**, or all of them when none of those are on the disc. For films from your library you can also choose **All**.
+The subtitles on a DVD are small pictures. They are read on your own machine, and saved as text next to the film. You get the languages you have chosen under **Settings, Workflow**, or all of them when none of those are on the disc. For films from your library you can also choose **All**.
 
 **Languages it can read:** Danish, Dutch, English, Finnish, French, German, Icelandic, Italian, Norwegian, Spanish and Swedish. Subtitles in other languages do not come along in the copy, and you are told. They are still in the original.
 
-**The same subtitles twice.** Many discs have the same text twice, for two shapes of the picture. Only the one that was easiest to read is kept, so Jellyfin shows *Danish* and not also a second one, and **Details** tells that one was left out. Subtitles that are not the same are all kept, such as those for the hard of hearing, for a commentary, or only for signs. This is done when a film is made playable, not for titles that are sent as they are on the disc. For copies you have already, use **Read subtitles again**.
+**The same subtitles twice.** Many discs have the same text twice, for two shapes of the picture. Only the one that was easiest to read is kept, so Jellyfin shows *Danish* and not also a second one, and **Details** tells that one was left out. Subtitles that are not the same are all kept, such as those for the hard of hearing, for a commentary, or only for signs. This is done when a film is made playable, not for titles that are sent as they are on the disc. For films you have already, see below.
+
+**Simplify subtitles.** Press **Look for them** at the bottom of **Library** to find the same subtitles twice next to the films that are there already. You see what is removed and what stays, and nothing happens before you press **Remove**. It looks at the `.srt` files. Those inside an MKV file are simplified when you make the film playable.
 
 Every picture is read two or more times in different ways, slanted letters are made upright first, and each letter is compared with all the others in the film. Mistakes are rare, but possible.
 
@@ -322,7 +332,7 @@ Good to know:
 
 ### From a disc, before it is sent
 
-You can get new DVDs this way from the start. Choose **Plays everywhere (MP4)** at **File type** under **More choices** before you rip, or for all discs under **Settings, Workflow**. Each title is then converted after it was ripped, and sent as *Name.mp4* with its subtitles **instead of** the MKV file, so there is only one in your library.
+You can get new DVDs this way from the start. Choose **My preferences** before you rip, with **Plays everywhere (MP4)** at **File type** under **Settings, Workflow**, or under **More choices** for one disc. Each title is then converted after it was ripped, and sent as *Name.mp4* with its subtitles **instead of** the MKV file, so there is only one in your library.
 
 - You can rip the next disc meanwhile. Titles from discs go before those from your library.
 - All audio and subtitles that you keep in the rip come along.

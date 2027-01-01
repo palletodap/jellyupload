@@ -171,7 +171,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     if (!WATCHING.includes(route)) idle.used();
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
-      case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), work: work.state(), drives: drives.state(), power: idle.state(), auto: { careful: settings.values.hardSubs === 'ask', rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
+      case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), work: work.state(), drives: drives.state(), power: idle.state(), auto: { way: settings.values.discWay, format: settings.values.ripFormat, careful: settings.values.hardSubs === 'ask', rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST scan': return queue.scanNow();
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
@@ -200,6 +200,8 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       case 'DELETE reformat/:id': return reformat.drop(id);
       case 'POST reformat/:id': {
         const body = await json(req, LONG);
+        if (id === 'twins') return reformat.twins();
+        if (id === 'simplify') return reformat.simplify(body.paths);
         if (id === 'expand') return reformat.expand(body.paths);
         if (id === 'pause') return reformat.pause(body.on);
         if (id === 'clear') return reformat.clear(body.sent ? ['sent'] : ['sent', 'failed']);

@@ -20,7 +20,7 @@ const DEFAULTS = {
   audioLangs: 'en', subLangs: 'en', otherLangs: 'keep', subsOn: 'auto', ripFormat: 'original',
   keepDays: '0', trickplay: 'on', idleOff: '0',
   disk: '', diskName: '',
-  whenReady: 'many', original: 'one', keepAudio: 'all', keepSubs: 'mine', hardSubs: 'send', // what happens with a film from the library when its copy is ready
+  whenReady: 'many', original: 'one', keepAudio: 'all', keepSubs: 'mine', hardSubs: 'send', discWay: 'ask', // what happens with a film from the library when its copy is ready
   autoRip: 'off', autoUpload: 'off', autoRules: '',
 };
 const SECRETS = ['password', 'privateKey', 'passphrase', 'tmdbKey', 'jellyfinKey', 'makemkvKey'];
@@ -68,6 +68,8 @@ export class Settings {
     if (!['always', 'check', 'ask'].includes(next.whenReady)) next.whenReady = 'many'; // by itself when several are chosen together
     if (next.original !== 'both') next.original = 'one';
     if (next.keepAudio !== 'mine') next.keepAudio = 'all';
+    if (next.otherLangs !== 'drop') next.otherLangs = 'keep';
+    if (!['mine', 'disc'].includes(next.discWay)) next.discWay = 'ask'; // how a disc is saved: as the user prefers, or as it is
     if (next.keepSubs !== 'all') next.keepSubs = 'mine';
     if (next.hardSubs !== 'ask') next.hardSubs = 'send'; // for discs
     if (!['sftp', 'local'].includes(next.storage)) next.storage = 'sftp';

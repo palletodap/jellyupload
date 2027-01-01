@@ -44,6 +44,7 @@ export function chooseTracks(tracks, { audioLangs, subLangs, others, original, s
   const sorted = (type, langs) => {
     const rank = (t) => { const i = langs.indexOf(t.lang); return i < 0 ? langs.length : i; };
     const all = tracks.filter((t) => t.type === type);
+    if (others === 'exact') { const left = all.filter((t) => chosen(t, picked) ?? true); return type === 'audio' && !left.length ? all : left; }
     // Unknown languages are always kept, as they may be the right one.
     const kept = others === 'keep' ? all : all.filter((t) => !t.lang || langs.includes(t.lang) || (type === 'audio' && t.lang === original));
     const known = kept.some((t) => t.lang);
@@ -55,6 +56,7 @@ export function chooseTracks(tracks, { audioLangs, subLangs, others, original, s
   const audio = sorted('audio', audioLangs);
   const subs = sorted('subtitles', subLangs);
   const listed = audio.find((t) => audioLangs.includes(t.lang) && !t.commentary) ?? audio.find((t) => audioLangs.includes(t.lang));
+  if (others === 'exact') { const first = (list) => list.find((t) => t.on)?.id ?? null; return { audio, subs, defaultAudio: first(audio) ?? audio[0]?.id ?? null, defaultSub: first(subs) }; }
   const sound = listed ?? audio.find((t) => t.lang && t.lang === original) ?? audio.find((t) => !t.commentary) ?? audio[0] ?? null;
   const best = subs.find((t) => subLangs.includes(t.lang) && !t.forced && !t.commentary);
   const understood = sound?.lang && sound.lang === subLangs[0];
@@ -75,7 +77,7 @@ const run = (command, args, signal) => new Promise((resolve, reject) => {
 export async function readTracks(file, signal) {
   const { tracks } = JSON.parse(await run('mkvmerge', ['-J', file], signal));
   return tracks.map(({ id, type, properties: p }) => ({
-    id, type, lang: language(p.language_ietf ?? p.language, p.track_name), channels: p.audio_channels ?? null, forced: Boolean(p.forced_track),
+    id, type, lang: language(p.language_ietf ?? p.language, p.track_name), channels: p.audio_channels ?? null, forced: Boolean(p.forced_track), on: Boolean(p.default_track),
     commentary: Boolean(p.flag_commentary) || /comment|kommentar/i.test(p.track_name ?? ''),
   }));
 }
@@ -125,6 +127,9 @@ export function planTracks(disc, rules) {
 export async function applyTracks(source, output, rules, signal) {
   const tracks = matchDisc(await readTracks(source, signal), rules.disc);
   const { audio, subs, defaultAudio, defaultSub } = chooseTracks(tracks, rules);
+  const sorted = { audio: brief(audio, defaultAudio), subs: brief(subs, defaultSub) };
+  // Nothing is left out or moved, so the file stays as it came from the disc.
+  if (rules.others === 'exact' && audio.length + subs.length === tracks.filter((t) => t.type !== 'video').length) return { ...sorted, untouched: true };
   const args = ['-o', output];
   const select = (flag, none, list) => (list.length ? args.push(flag, list.map((t) => t.id).join(',')) : args.push(none));
   select('--audio-tracks', '--no-audio', audio);
@@ -135,5 +140,5 @@ export async function applyTracks(source, output, rules, signal) {
   const order = [...tracks.filter((t) => t.type === 'video'), ...audio, ...subs];
   args.push('--track-order', order.map((t) => `0:${t.id}`).join(','), source);
   await run('mkvmerge', args, signal);
-  return { audio: brief(audio, defaultAudio), subs: brief(subs, defaultSub) };
+  return sorted;
 }
