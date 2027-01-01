@@ -6,7 +6,7 @@ Put an old PC in a corner, plug in a DVD drive, and run it all from your browser
 
 [**Install it**](#install) · [Features](#features) · [Installation guide](docs/install.md) · [User guide](docs/guide.md)
 
-<p align="center"><img src="docs/home.png" alt="The front page: what needs you, what is being worked on step by step, and a ring that shows how far everything is" width="720"></p>
+<p align="center"><img src="docs/home.png" alt="The front page: what there is for you to do, what is being worked on step by step, and a ring that shows how far everything is" width="720"></p>
 
 ## How it works
 

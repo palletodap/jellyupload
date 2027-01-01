@@ -17,7 +17,7 @@ The bar on the left has four pages. On a phone it is at the bottom.
 
 ![Home, with what needs you at the top, then what is being worked on, and what is done](home.png)
 
-- **The number next to Home** is how many things need you. Nothing else does.
+- **The number next to Home** is how many things there are for you to do. Everything else takes care of itself.
 - **The ring** at the bottom of the bar shows how far everything has come since the machine last had nothing to do, and when it is done. The time is only shown when all of it is known. Press the ring to go to **Home**.
 
 | The ring | Means |
@@ -25,12 +25,12 @@ The bar on the left has four pages. On a phone it is at the bottom.
 | Blue, with a light going round | It is working |
 | Yellow, with **!** | It waits for something, such as your server, and goes on by itself. It says what |
 | Yellow, **Paused** | Press play to go on |
-| Green | Everything is done. A number is how many things need you |
+| Green | Everything is done. A number is how many things there are for you to do |
 
-- **Pause** next to the ring pauses making films playable. Discs are still ripped, and files are still sent.
-- **Working on** shows each title step by step, such as **Rip**, **Make playable** and **Send**. Press the arrow for the details of what is being sent, and to cancel it.
-- **Done** shows the latest, with episodes of a season on one line. Press a line to see them one by one, compare, or look at the subtitles. **Clear list** only empties the list. Your files stay in your library.
-- **Not now** hides something you do not need to do, such as checking a few subtitles. You still find it under **Done**.
+- **Pause the rest** at **Working on**, or the pause sign next to the ring, pauses making films playable. What has begun is finished first, and no more are started. Films that were fetched stay where they are, also when the machine is restarted, so this is the way to update with a long list. Discs are still ripped, and files are still sent.
+- **Working on** shows each title step by step, such as **Rip**, **Make playable** and **Send**. Under each you see how fast it goes: MB/s when something is ripped, fetched or sent, and when it is converted, how many times faster than the film is played, and frames per second. Press the arrow for the details of what is being sent, and to cancel it.
+- **Finished** shows the latest, with episodes of a season on one line. Press a line to see them one by one, compare, or look at the subtitles. **Clear list** only empties the list. Your files stay in your library.
+- **Not now** hides something you do not need to do, such as checking a few subtitles. You still find it under **Finished**.
 
 ## The way from start to finish
 
@@ -69,7 +69,7 @@ flowchart TD
 - **The title is checked once.** By hand you do it before the rip, and with hands-free after it, just before it is sent. A title that has been ripped is made playable meanwhile, so nothing waits for you but the sending.
 - **Everything fits** means that the title is certain, the length is right, audio and subtitles follow your languages, there were no errors, and the movie is not on the server. See [Hands-free](#hands-free).
 - **One film is fetched ahead**, so that the next one is ready when the machine is. Nothing is fetched when the library is on the same machine.
-- **One or two are converted at a time**, depending on what is fastest on your machine. Each of two is slower than one alone, but together they get more done. The speed and the time left go by the latest minute and a half.
+- **One or two are converted at a time**, depending on what is fastest on your machine. Each of two is slower than one alone, but together they get more done. The speed and the time left go by the latest minute and a half. **Done at** is for everything in the list: it counts fetching, converting and sending, and that one file is moved at a time. It is told when JellyUpload knows how fast your machine and network are, and gets better along the way.
 - **Only one file is moved at a time.** Discs and films from the library take turns, both when they are fetched and when they are sent.
 
 **When Jellyfin is asked to scan**, if it is set up under **Settings, Jellyfin**
@@ -84,7 +84,7 @@ flowchart TD
   E -- Not within half an hour --> G[You are told on Home]
 ```
 
-Films that wait for you, or a library that is paused, do not hold the scan back. After an hour it only waits for files that are ready to be sent. **Ask now** under **Done** does it at once.
+Films that wait for you, or a library that is paused, do not hold the scan back. After an hour it only waits for files that are ready to be sent. **Ask now** under **Finished** does it at once.
 
 | You can change | Until |
 | --- | --- |
@@ -177,7 +177,7 @@ Before each rip you can also untick what you do not want from that disc, such as
 Connect two or three cheap USB drives, and each rips on its own while you change the disc in another.
 
 - Each drive has its own box. Press **Eject** to see which is which.
-- **Home** has a line for each disc, with the time left, how far each step is, and the speed.
+- **Home** has a line for each disc, with the time left, how far each step is, and the speed. When one episode is ripped while another is made playable or sent, each has its own line.
 - Connect the drives directly to the machine, or through a hub with its own power supply.
 - Expect up to 9 GB of disk space for each disc until it has been sent.
 - To use only one of them, pick it under **Settings, Workflow**.
@@ -278,7 +278,7 @@ The copy is an MP4 file with H.264 video and AAC audio. When you start, you choo
 - **Replace it.** This is what is usual. The copy gets the name of the original, so there is only one in Jellyfin. The original is not deleted, but moved to the folder `.jellyupload/originals` in the library, which Jellyfin does not look in. It still takes up space there, until you delete it under **Library**.
 - **Keep it too.** The copy is called *Name - Browser.mp4*, and is put next to the original. For movies, Jellyfin shows it under **Version**. An episode may be shown twice.
 
-If you kept both, you can press **Details** and **Replace the original** later, as long as it is under **Done**.
+If you kept both, you can press **Details** and **Replace the original** later, as long as it is under **Finished**.
 
 **See the difference.** Press **See the copy** and then **Compare**. The original and the copy lie on top of each other, and you drag a line between them. They are always at the same frame. You can also see them side by side, stop the picture, zoom in, fill the whole screen, and choose between four places in the film. The clips are made together with the copy, take up to about 40 MB, and are kept until you press **Clear list**. Titles from a disc have them too, under **Compare with the disc**.
 
@@ -319,7 +319,7 @@ Every picture is read two or more times in different ways, slanted letters are m
 
 **Ask for help.** **Save as picture** puts those that were hard to read, and those you have corrected, in one picture. **Save all as pictures** does the same with every subtitle in the language you are looking at, on a few pictures. Your browser may ask if several files can be downloaded.
 
-**Read them again.** When an update makes JellyUpload better at reading, **Read all again** appears under **Library**, and **Read subtitles again** next to each copy under **Done** on **Home**. Try one first if you like. You can also do it at any time under **Details**.
+**Read them again.** When an update makes JellyUpload better at reading, **Read all again** appears under **Library**, and **Read subtitles again** next to each copy under **Finished** on **Home**. Try one first if you like. You can also do it at any time under **Details**.
 
 - The subtitles are taken from the original, which must still be there. It takes a few minutes for an episode, and the video is not converted again.
 - Only the small files with text are replaced in your library. What you have corrected is kept.
@@ -336,7 +336,7 @@ You can get new DVDs this way from the start. Choose **My preferences** before y
 
 - You can rip the next disc meanwhile. Titles from discs go before those from your library.
 - All audio and subtitles that you keep in the rip come along.
-- Press **Check subtitles** on the title before you send it, or under **Done** afterwards, until you press **Clear list**.
+- Press **Check subtitles** on the title before you send it, or under **Finished** afterwards, until you press **Clear list**.
 - If a title cannot be converted, it is sent as it is on the disc, and you are told why.
 - With **As on the disc (MKV)**, nothing is lost. You can always make it play everywhere later under **Library**.
 
@@ -361,7 +361,7 @@ The phone must be on the same network as the machine.
 
 ## The machine
 
-- **Updates:** press **Update now** under **Settings, System**. It also updates Debian, and keeps your settings and queue. It cannot be done while a drive is ripping, or while a film is being made playable. If more are waiting, press pause next to the ring, wait until what is being worked on is done, update, and press play.
+- **Updates:** press **Update now** under **Settings, System**. It also updates Debian, and keeps your settings and queue. It cannot be done while a drive is ripping, or while a film is being made playable. If more are waiting, press **Pause the rest** on **Home**, wait until it says that you can update, and press **Go on** afterwards.
 - **Saving power:** press **Shut down**, or let the machine turn itself off when it has not been used for a while. It never does that during a rip, while something is being sent or made playable, or while someone is logged in over SSH, and the page warns five minutes before. Titles waiting for you are kept. Use the power button to turn it on again.
 - **Log out** is at the bottom of **Settings**.
 - **Passwords and keys** are stored unencrypted in `/var/lib/jellyupload/settings.json`, readable only by the service and root.

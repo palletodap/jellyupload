@@ -13,6 +13,7 @@ import { kindOf } from './parse.js';
 import { doubtful, language, languageList } from './tracks.js';
 import { fromSrt, pictures, readable, readSubtitles, sameText, toVtt, write } from './ocr.js';
 import { readLibrary } from './library.js';
+import { Speed } from './speed.js';
 import { createTarget, fetchFile, sendFile } from './target.js';
 import { readJson, writeJson } from './settings.js';
 import { HttpError } from './queue.js';
@@ -167,13 +168,14 @@ const PLAYABLE = /\.(mp4|m4v|webm)$/i;
 export class Reformat {
   constructor({ dataDir, settings, queue, atOnce = AT_ONCE, test = 45 }) {
     // What is being made, and the files that are being moved.
-    Object.assign(this, { running: new Map(), discs: new Map(), fetching: null, sending: null, line: Promise.resolve(), atOnce, test, encoders: new Map(), measuring: false, seen: new Map() });
+    Object.assign(this, { streams: new Map(), running: new Map(), discs: new Map(), fetching: null, sending: null, line: Promise.resolve(), atOnce, test, encoders: new Map(), measuring: false, seen: new Map() });
     Object.assign(this, { settings, queue, file: join(dataDir, 'reformat.json'), aborts: new Map(), trouble: null, retryAt: 0, closing: false });
     const saved = readJson(this.file, null);
     this.jobs = saved?.jobs ?? (saved?.id ? [saved] : []); // there used to be only one
     this.paused = saved?.paused ?? false;
     this.gain = saved?.gain?.machine === MACHINE ? saved.gain : null;
     if (this.gain && this.gain.times < WORTH) this.atOnce = Math.min(1, atOnce);
+    this.moved = saved?.moved ?? {}; // how fast files were fetched and sent the last time, in bytes per second
     this.originals = saved?.originals ?? []; // those that a copy took the place of, and where they are now
     for (const job of this.jobs) {
       if (job.reread) job.reread = 'waiting';
@@ -197,26 +199,38 @@ export class Reformat {
     this.timer.unref();
     this.pump();
   }
-  back(job, status) { Object.assign(job, { status, phase: null, part: 0, left: null, speedNow: null }); }
+  back(job, status) { Object.assign(job, { status, phase: null, part: 0, left: null, speedNow: null, fps: null }); }
   // Folders from jobs that are gone.
   sweep(folder) {
     const keep = new Set(this.jobs.filter((j) => ['fetched', 'working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && (j.compare?.length || j.reread || j.subs?.some((s) => s.hard || s.pictures))).map((j) => `reformat-${j.id}`));
     try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !keep.has(n)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
   }
-  save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals, gain: this.gain }); }
+  save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals, gain: this.gain, moved: this.moved }); }
   get working() { return Boolean(this.running.size || this.fetching || this.sending); }
+  // What is needed to tell when everything is done. `alone` is the seconds of work for each byte when a film has the machine to itself,
+  // and `both` how much more two at a time get done. Null is what nobody knows yet.
+  pace() {
+    const both = this.atOnce < 2 ? 1 : this.gain?.times ?? 1.3;
+    const share = (atOnce) => (atOnce === 2 ? both / 2 : 1);
+    const add = (list, of) => list.reduce((sum, j) => sum + of(j), 0);
+    let timed = this.jobs.filter((j) => j.took && j.size && !j.kept).slice(-10);
+    const grown = add(timed, (j) => j.after?.size ?? j.size) / add(timed, (j) => j.size) || 1;
+    // The first film tells it as soon as its own time is known.
+    if (!timed.length) timed = this.jobs.filter((j) => j.status === 'working' && j.phase === 'converting' && j.left > 0 && !j.quick).map((j) => ({ size: j.size, took: (Date.now() - j.started) / 1000 + j.left, atOnce: Math.min(2, this.busy) }));
+    const now = (way) => [...this.streams.values()].filter((s) => s.way === way).map((s) => s.speed.value()).find(Boolean);
+    const [get, send] = [now('get') ?? this.moved.get, now('send') ?? this.moved.send];
+    return { slots: Math.max(1, this.atOnce), both, grown, quick: QUICK, alone: add(timed, (j) => j.took * share(j.atOnce)) / add(timed, (j) => j.size) || null, get: get ?? send ?? null, send: send ?? get ?? null, local: this.local };
+  }
   // What the page asks for every second, so only the little that a line in the list needs.
   state() {
     const timed = this.jobs.filter((j) => j.took && j.size && !j.kept).slice(-10);
     const rate = timed.reduce((sum, j) => sum + j.took / (j.atOnce ?? 1), 0) / timed.reduce((sum, j) => sum + j.size, 0) || 0; // seconds for each byte
-    const need = (j) => j.size * rate * (j.quick ? QUICK : 1);
-    const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? need(j) : j.status === 'working' ? Math.max(j.left ?? 0, need(j) * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
     const { whenReady, original, keepAudio, keepSubs, audioLangs, subLangs } = this.settings.values;
     return {
       usual: { whenReady, original, keepAudio, keepSubs, audioLangs: languageList(audioLangs), subLangs: languageList(subLangs) },
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
-      gain: this.gain?.times ?? null, local: this.local, paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, before, after, subs, replace, seen, reread, first, reader, type, finished, careful, sound, text, held }) => ({ type, finished, careful, sound: sound ?? 'all', text: text ?? 'mine', held, replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, ...(status === 'working' && before && { from: before }), copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      gain: this.gain?.times ?? null, local: this.local, paused: this.paused, trouble: this.trouble, rate,
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, fps, error, auto, before, after, subs, replace, seen, reread, first, reader, type, finished, careful, sound, text, held }) => ({ type, finished, careful, sound: sound ?? 'all', text: text ?? 'mine', held, replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, fps, flow: this.flowOf(id), error, auto, ...(status === 'working' && before && { from: before }), copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -482,7 +496,7 @@ export class Reformat {
     const abort = new AbortController();
     this.aborts.set(item.id, abort);
     // What is shown while it goes on. The rest is only needed here.
-    const job = item.copying = { phase: 'reading', part: 0, left: null, speedNow: null };
+    const job = item.copying = { phase: 'reading', part: 0, left: null, speedNow: null, fps: null };
     const work = { path: source, here: true, name: item.rel, size: item.size, folder: queue.copyPath(item), notes: [], started: Date.now() };
     const both = new Proxy(work, { set(o, key, value) { o[key] = value; if (Object.hasOwn(job, key)) job[key] = value; return true; } });
     queue.save();
@@ -531,7 +545,7 @@ export class Reformat {
     try {
       await fs.mkdir(job.folder, { recursive: true });
       const from = Date.now();
-      if (!local) await this.withTarget((t) => fetchFile(t, job.path, join(job.folder, 'original'), { size, signal, onProgress: (n) => this.progress(job, from, n / size) }));
+      if (!local) await this.stream('get', job.id, size, (tell) => this.withTarget((t) => fetchFile(t, job.path, join(job.folder, 'original'), { size, signal, onProgress: (n) => { tell(n); this.progress(job, from, n / size); } })));
       signal.throwIfAborted();
       this.back(job, 'fetched');
     } catch (e) {
@@ -560,7 +574,26 @@ export class Reformat {
     job.error = e.message;
     console.log(`Convert ${job.name}: ${job.error}`);
   }
-  step(job, phase) { Object.assign(job, { phase, part: 0, speedNow: null, left: null }); }
+  step(job, phase) { Object.assign(job, { phase, part: 0, speedNow: null, fps: null, left: null }); }
+  // Runs a transfer, and keeps an eye on how fast it goes.
+  async stream(way, id, total, run) {
+    const stream = { way, total, speed: new Speed(0) };
+    const from = Date.now();
+    this.streams.set(id, stream);
+    try {
+      const result = await run((n) => stream.speed.add(n));
+      const spent = (Date.now() - from) / 1000;
+      if (spent > 0.5) this.moved[way] = Math.round(stream.speed.latest / spent);
+      return result;
+    } finally { if (this.streams.get(id) === stream) this.streams.delete(id); }
+  }
+  flowOf(id) {
+    const stream = this.streams.get(id);
+    if (!stream) return null;
+    const { total, speed } = stream;
+    const rate = speed.value();
+    return { moved: speed.latest, total, rate, left: rate ? Math.round((total - speed.latest) / rate) : null };
+  }
   progress(job, from, part, extra) {
     job.part = Math.min(1, part);
     const spent = (Date.now() - from) / 1000;
@@ -657,7 +690,9 @@ export class Reformat {
         // ffmpeg tells the speed since the start. What it is now is another thing when a second film has come or gone.
         if (this.measuring) pace.clear();
         const now = pace.add(Date.now(), done);
-        this.progress(job, from, done / info.seconds, now ? { speedNow: now, left: Math.round(Math.max(0, info.seconds - done) / now) } : { speedNow: Number.parseFloat(values.speed) || null });
+        const speedNow = now ?? (Number.parseFloat(values.speed) || null);
+        const fps = speedNow && Number(values.frame) > 0 ? Math.round(speedNow * values.frame / done) : null;
+        this.progress(job, from, done / info.seconds, now ? { fps, speedNow, left: Math.round(Math.max(0, info.seconds - done) / now) } : { fps, speedNow });
       });
       child.on('error', reject);
       child.on('close', (code) => this.encoders.delete(job) && (code === 0 ? resolve() : reject(new Error(message.trim().split('\n').at(-1) || `ffmpeg stopped with ${code}`))));
@@ -777,7 +812,7 @@ export class Reformat {
         await this.turn(() => {
           this.step(work, 'fetching');
           const from = Date.now();
-          return this.withTarget((t) => fetchFile(t, path, source, { size, signal, onProgress: (n) => this.progress(work, from, n / size) }));
+          return this.stream('get', job.id, size, (tell) => this.withTarget((t) => fetchFile(t, path, source, { size, signal, onProgress: (n) => { tell(n); this.progress(work, from, n / size); } })));
         }, signal);
         this.step(work, 'fetched');
         while (this.busy >= this.atOnce && !signal.aborted) await new Promise((resolve) => { setTimeout(resolve, 300); });
@@ -982,15 +1017,17 @@ export class Reformat {
         let before = 0;
         const parts = [];
         try {
-          for (const [n, f] of files.entries()) {
-            if (placed.has(f)) continue;
-            const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-${n}.part`);
-            await target.mkdirp(posix.dirname(part));
-            parts[n] = part;
-            await sendFile(target, join(job.folder, f.from), part, { offset: 0, exists: false, signal, onProgress: (p) => this.progress(job, from, (before + p) / total) });
-            if ((await target.size(part)) !== sizes[n]) throw new Error('The file on the server has the wrong size');
-            before += sizes[n];
-          }
+          await this.stream('send', job.id, total, async (tell) => {
+            for (const [n, f] of files.entries()) {
+              if (placed.has(f)) continue;
+              const part = posix.join(job.root, '.jellyupload', `reformat-${job.id}-${n}.part`);
+              await target.mkdirp(posix.dirname(part));
+              parts[n] = part;
+              await sendFile(target, join(job.folder, f.from), part, { offset: 0, exists: false, signal, onProgress: (p) => { tell(before + p); this.progress(job, from, (before + p) / total); } });
+              if ((await target.size(part)) !== sizes[n]) throw new Error('The file on the server has the wrong size');
+              before += sizes[n];
+            }
+          });
           await this.place(target, job, files.map((f, n) => ({ from: parts[n], to: f.to })).filter((f) => f.from), taken);
         } catch (e) { for (const p of parts.filter(Boolean)) await target.remove(p).catch(() => {}); throw e; }
       });

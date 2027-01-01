@@ -9,12 +9,12 @@ import { Pace, Reformat } from '../src/reformat.js';
 import { Queue } from '../src/queue.js';
 import { Settings } from '../src/settings.js';
 import { doubtful, language } from '../src/tracks.js';
-import { Work } from '../src/work.js';
+import { finish, Work } from '../src/work.js';
 
 test('the ring goes up all the way, also when a title is done', () => {
   const queue = { items: new Map(), receiving: new Set(), speed: null };
   const made = { rate: 0, paused: false, trouble: null, left: null };
-  const reformat = { jobs: [], state() { return { ...made, jobs: this.jobs }; } };
+  const reformat = { jobs: [], state() { return { ...made, jobs: this.jobs }; }, pace: () => ({ slots: 1, both: 1, grown: 1, quick: 0.1, alone: null, get: null, send: null, local: false }) };
   let drives = [];
   const work = new Work({ queue, reformat, drives: { state: () => drives } });
   assert.deepEqual(work.state(), { count: 0, part: 1, left: null });
@@ -367,4 +367,68 @@ test('a disc is saved as it is, or as the user prefers', async () => {
   assert.deepEqual([queue.formatOf(third), queue.trackRules(third).others], ['mp4', 'exact']);
   await queue.close();
   rmSync(dir, { recursive: true });
+});
+
+test('a transfer tells how fast it goes, and how much there is left', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellyupload-flow-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  const queue = new Queue({ dataDir: dir, settings, tmdbBase: 'http://127.0.0.1:1' });
+  const reformat = new Reformat({ dataDir: dir, settings, queue });
+  assert.equal(reformat.flowOf('a'), null);
+  await reformat.stream('get', 'a', 1000e6, async (tell) => {
+    const { speed } = reformat.streams.get('a');
+    assert.deepEqual(reformat.flowOf('a'), { moved: 0, total: 1000e6, rate: null, left: null });
+    speed.marks[0][0] -= 4000; // four seconds ago
+    tell(200e6);
+    const { moved, rate, left } = reformat.flowOf('a');
+    assert.equal(moved, 200e6);
+    assert.ok(rate > 48e6 && rate <= 50e6, String(rate));
+    assert.ok(left >= 16 && left <= 17, String(left));
+  });
+  assert.equal(reformat.flowOf('a'), null);
+  await assert.rejects(reformat.stream('get', 'b', 10, async () => { throw new Error('gone'); }), /gone/);
+  assert.equal(reformat.streams.size, 0);
+  await reformat.close();
+  await queue.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('the time left follows the whole queue', () => {
+  const one = (make, get = 0, send = 0, more = {}) => ({ at: 0, get, make, send, ...more });
+  const end = (tasks, pace) => Math.round(finish(tasks, pace));
+  assert.equal(end([]), 0);
+  assert.equal(end([one(100, 10, 10)]), 120);
+  // The next is fetched while the first is made, and sent in the end.
+  assert.equal(end([one(100, 10, 10), one(100, 10, 10)]), 220);
+  // Two at a time get 1.25 times as much done. The third has the machine to itself.
+  assert.equal(end([one(100), one(100)], { slots: 2, both: 1.25 }), 160);
+  assert.equal(end([one(100), one(100), one(100)], { slots: 2, both: 1.25 }), 260);
+  // When the network is the slow part, it decides.
+  assert.equal(end([one(1, 100, 50), one(1, 100, 50), one(1, 100, 50)]), 451);
+  // A title from a disc is not there yet.
+  assert.equal(end([one(20, 0, 5, { at: 60 }), one(10)]), 85);
+  assert.ok(Number.isNaN(finish([one(NaN)])));
+  const many = Date.now();
+  assert.ok(finish(Array.from({ length: 2000 }, () => one(300, 20, 20)), { slots: 2, both: 1.3 }) > 400000);
+  assert.ok(Date.now() - many < 500, 'it is asked for every second');
+
+  // Like three episodes from the library: two are made, and one is fetched.
+  const GB = 1e9;
+  const now = Date.now();
+  const jobs = [{ id: 'a', size: GB, status: 'working', phase: 'converting', part: 0.5, left: 200, started: now - 200000, auto: true },
+    { id: 'b', size: GB, status: 'working', phase: 'subtitles', part: 0.2, left: 30, started: now, auto: true },
+    { id: 'c', size: GB, status: 'working', phase: 'fetching', part: 0.5, auto: true }];
+  const pace = { slots: 2, both: 1, grown: 1, quick: 0.1, alone: 200 / GB, get: GB / 20, send: GB / 20, local: false };
+  const made = { paused: false, trouble: null };
+  const work = new Work({ queue: { items: new Map(), receiving: new Set(), speed: null }, drives: { state: () => [] }, reformat: { jobs, state: () => made, pace: () => pace } });
+  // 100 + 200 + 200 seconds of work for the machine, and the last one is sent afterwards.
+  assert.equal(work.state().left, 520);
+  jobs[2].auto = false;
+  assert.ok(work.state().left < 520);
+  pace.alone = null;
+  assert.equal(work.state().left, null);
+  pace.alone = 200 / GB;
+  made.paused = true;
+  assert.equal(work.state().left, null);
+  work.close();
 });

@@ -609,9 +609,15 @@ function formatRow(group, items) {
   select.value = (open[0].format ?? 'original') === 'original' ? 'original' : 'mp4';
   return h('div', { className: 'numbering library' }, h('label', {}, 'File type', select), select.value !== 'original' && h('p', { className: 'soft' }, 'Made after the rip, and sent instead of the MKV file.'));
 }
+// How far something is, how fast it goes, and how long it takes. A transfer has a flow, and a film that is being converted a speed.
+function progressText({ phase, part, left, speedNow, fps, flow }, otherwise) {
+  const rest = flow?.left ?? left;
+  return [PHASES[phase] ?? otherwise, `${Math.floor(part * 100)}%`, flow && `${bytes(flow.moved)} of ${bytes(flow.total)}`, flow && flow.rate !== null && (flow.rate ? `${bytes(flow.rate)}/s` : '0 MB/s'),
+    speedNow && `${speedNow.toFixed(1)}x the speed of the film`, fps && `${fps} frames/s`, rest !== null && rest !== undefined && `${span(rest)} left`].filter(Boolean).join(' · ');
+}
 // Where a title from a disc is with being converted, if it is going to be.
 function copyText(item) {
-  if (item.copying) return [PHASES[item.copying.phase] ?? 'Making it playable', `${Math.floor(item.copying.part * 100)}%`, item.copying.left && `${span(item.copying.left)} left`, item.copying.speedNow && `${item.copying.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
+  if (item.copying) return progressText(item.copying, 'Making it playable');
   if (item.rip === 'done' && (item.format ?? 'original') !== 'original' && !item.copy && !item.copyFailed) return item.copyWait ?? 'Waiting to be made playable';
   return null;
 }
@@ -876,6 +882,8 @@ function renderDrives() {
 const atClock = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function put(el, text) { if (el.textContent !== text) el.textContent = text; }
 const waitingJobs = () => state.reformat.jobs.filter((j) => ['waiting', 'fetched'].includes(j.status) || j.reread === 'waiting');
+// The library can be paused as long as something from it is not finished, also when nothing waits behind it.
+const canPause = () => waitingJobs().length > 0 || state.reformat.jobs.some((j) => j.status === 'working' || j.reread === 'working');
 // Why nothing moves, when something should.
 function stuck() {
   const { paused, trouble, jobs } = state.reformat;
@@ -889,10 +897,10 @@ function renderRing(needs) {
   const { paused, jobs } = state.reformat;
   const waits = stuck();
   const others = state.drives.some((d) => d.status === 'ripping') || state.items.some((i) => i.status === 'sending');
-  const halted = paused && waitingJobs().length > 0;
+  const halted = paused && canPause();
   const percent = count ? Math.min(99, Math.floor(part * 100)) : 100;
   const look = !count ? 'done' : waits ? 'waits' : halted && !others && !jobs.some(jobBusy) ? 'paused' : 'works';
-  const [title, text] = { done: needs ? ['Your turn', needs === 1 ? '1 thing needs you' : `${needs} things need you`] : ['All done', 'Insert a disc'], waits: ['Waiting', waits], paused: ['Paused', 'Press play to go on'],
+  const [title, text] = { done: needs ? ['Your turn', plural(needs, 'thing to do', 'things to do')] : ['All done', 'Insert a disc'], waits: ['Waiting', waits], paused: ['Paused', 'Press play to go on'],
     works: ['Working', halted ? 'The library is paused' : left ? `Done at ${atClock(left)}` : `${count} in progress`] }[look];
   $('ring').className = look;
   put($('ring-number'), { done: needs ? String(needs) : 'OK', waits: '!' }[look] ?? `${percent}%`);
@@ -901,9 +909,10 @@ function renderRing(needs) {
   $('ring').title = text;
   $('ring').querySelector('.part').setAttribute('stroke-dasharray', `${percent} 200`);
   $('ring').setAttribute('aria-label', `${title}. ${text}${count ? `. ${percent}%` : ''}. Go to Home`);
-  const can = halted || waitingJobs().length > 0;
   const name = paused ? 'Go on' : 'Pause';
-  $('pause').hidden = !can;
+  for (const id of ['pause', 'pause-rest']) $(id).hidden = !canPause();
+  put($('pause-rest'), paused ? 'Go on' : 'Pause the rest');
+  $('pause-rest').title = paused ? '' : 'What has begun is finished first. Then you can update or restart, and go on afterwards';
   if ($('pause').dataset.name !== name) {
     $('pause').dataset.name = name;
     $('pause').title = paused ? 'Go on making films playable' : 'Pause making films playable. What is being worked on is finished first';
@@ -1147,10 +1156,13 @@ function groupWork(group) {
   const sum = ripping ? summary(group, review) : null;
   const sending = moving.find((i) => i.status === 'sending');
   const wrong = moving.find((i) => i.error || i.away);
-  const copying = all.find((i) => i.copying);
-  const text = ripping ? sum.text : sending ? `Sending ${moving.length > 1 ? `${plural(moving.length, 'file')}, ` : ''}${bytes(moving.reduce((n, i) => n + i.size - (i.sent ?? 0), 0))} left${speedText(sending) || ''}`
-    : copying ? copyText(copying) : wrong ? (wrong.away ? 'Connect the disk it is on' : `Tries again by itself: ${wrong.error}`) : all.map(copyText).find(Boolean) ?? (receiving ? 'Receiving from your browser' : 'Waiting for its turn');
-  return workLine({ key: `work-${group.id}`, name: groupName(group), steps, text, tone: wrong && !sending && !ripping && !copying ? 'warn' : 'soft', time: sum?.time ? [sum.time, sum.done.toLowerCase()].filter(Boolean).join(', ') : '',
+  const copying = all.filter((i) => i.copying);
+  const sends = sending && `Sending ${moving.length > 1 ? `${plural(moving.length, 'file')}, ` : ''}${bytes(moving.reduce((n, i) => n + i.size - (i.sent ?? 0), 0))} left${speedText(sending) || ''}`;
+  // A disc can be ripped while its first titles are made playable and sent. Each has a line of its own.
+  const made = copying.map((i) => `${all.length > 1 && i.episode ? `Episode ${i.episode}: ` : ''}${copyText(i)}`);
+  const busy = [ripping && `${copying.length || sending ? 'Ripping · ' : ''}${sum.text}`, ...made, sends].filter(Boolean);
+  const text = busy.length ? busy.join('\n') : wrong ? (wrong.away ? 'Connect the disk it is on' : `Tries again by itself: ${wrong.error}`) : all.map(copyText).find(Boolean) ?? (receiving ? 'Receiving from your browser' : 'Waiting for its turn');
+  return workLine({ key: `work-${group.id}`, name: groupName(group), steps, text, tone: wrong && !busy.length ? 'warn' : 'soft', time: sum?.time ? [sum.time, sum.done.toLowerCase()].filter(Boolean).join(', ') : '',
     next: group.disc && open.length ? [makes && !all.every((i) => i.copy || i.copying || i.copyFailed) && 'made playable', yours ? 'waits for you' : 'sent by itself'].filter(Boolean).join(', then ') : '',
     open: review.length > 0 && (() => openSheet(group.id)), details: (moving.length > 0 || (group.disc && open.length > 0)) && (() => [group.disc && open.length > 0 && h('li', { className: 'flow' }, groupChoices(group, yours, formats)), ...moving.map(transferRow)].filter(Boolean)),
     look: [moving, state.drawing, moving.length && state.speed, yours, group.careful, formats.map((i) => i.format)] });
@@ -1220,16 +1232,16 @@ function doneRows() {
   return rows;
 }
 function renderHome(needs) {
-  put($('home-title'), !needs.length ? 'Nothing needs you' : needs.length === 1 ? '1 thing needs you' : `${needs.length} things need you`);
   const work = working();
-  put($('home-text'), work.length ? 'The rest takes care of itself.' : needs.length ? 'Nothing else is going on.' : 'Insert a disc, or choose something in your library.');
+  put($('home-title'), needs.length ? plural(needs.length, 'thing to do', 'things to do') : work.length ? 'Everything is on track' : 'All caught up');
+  put($('home-text'), work.length ? needs.length ? 'The rest takes care of itself.' : 'There is nothing you need to do.' : needs.length ? 'Nothing else is going on.' : 'Insert a disc, or choose something in your library.');
   lines($('needs'), needs.map(needLine));
   const { paused, trouble } = state.reformat;
   const { left } = state.work;
   $('working-section').hidden = !work.length;
-  const halted = paused && waitingJobs().length > 0;
+  const halted = paused && canPause();
   $('working-note').className = `grow ${trouble ? 'bad' : halted ? 'warn' : 'soft'}`;
-  put($('working-note'), trouble ? `Waiting: ${trouble}` : halted ? `Your library is paused${state.reformat.jobs.some(jobBusy) ? '. What is being worked on is finished first' : ''}` : left ? `All done around ${atClock(left)}` : '');
+  put($('working-note'), trouble ? `Waiting: ${trouble}` : halted ? state.reformat.jobs.some(jobBusy) ? 'Paused. What has begun is finished first. Then you can update or restart' : 'Paused. You can update or restart now, and the rest waits' : left ? `All done around ${atClock(left)}` : '');
   lines($('working'), work);
   const done = doneRows();
   $('done-section').hidden = !done.length && !state.scan;
@@ -1803,7 +1815,7 @@ function renderLibrary() {
   if (betterLook !== String(old)) {
     betterLook = String(old);
     $('better').hidden = !old;
-    $('better').replaceChildren(h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, 'Better subtitles'), h('p', { className: 'soft' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of your films was' : `${old} of your films were`} made playable. Only the subtitles are made again, and what you have corrected is kept. To try one first, find it under Done on Home.`)),
+    $('better').replaceChildren(h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, 'Better subtitles'), h('p', { className: 'soft' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of your films was' : `${old} of your films were`} made playable. Only the subtitles are made again, and what you have corrected is kept. To try one first, find it under Finished on Home.`)),
       h('button', { type: 'button', onclick: () => act(async () => { await api('POST', 'reformat/reread', {}); show('home'); }) }, old === 1 ? 'Read it again' : 'Read all again')));
   }
   // What is in the list, or has a copy by now, cannot be chosen.
@@ -1813,7 +1825,7 @@ function renderLibrary() {
 const jobBusy = (job) => ['working', 'sending'].includes(job.status) || job.reread === 'working';
 function jobText(job) {
   if (job.reread === 'waiting') return `Waiting for its subtitles to be read again${job.first ? ', and is next' : ''}`;
-  if (jobBusy(job)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
+  if (jobBusy(job)) return progressText(job, 'Starting');
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
   return { waiting: () => `Waiting · ${bytes(job.size)}`, fetched: () => 'Fetched, and next in line', outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
@@ -2347,7 +2359,7 @@ async function confirmFilms(e) {
 const go = { home: () => show('home'), add: () => show('add'), library: () => { show('library'); filmLook = null; }, settings: () => openSettings() };
 for (const id of PAGES) $(`nav-${id}`).onclick = () => { go[id](); poll(); };
 $('ring').onclick = go.home;
-$('pause').onclick = () => act(() => api('POST', 'reformat/pause', { on: !state.reformat.paused }));
+$('pause').onclick = $('pause-rest').onclick = () => act(() => api('POST', 'reformat/pause', { on: !state.reformat.paused }));
 $('clear-done').onclick = clearDone;
 $('how-library').onclick = () => openDialog('How it works',
   h('p', {}, 'A browser cannot play the video on a DVD, and not its subtitles either, which are small pictures. Your server then has to convert the film every time somebody watches it there.'),
