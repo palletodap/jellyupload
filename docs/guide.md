@@ -36,33 +36,40 @@ The bar on the left has four pages. On a phone it is at the bottom.
 
 Everything follows one of these paths. On **Home** you see which step each film is at, and the line **Next** tells what happens afterwards. Press it to change that, also while the film is being worked on.
 
-**A disc**
-
 ```mermaid
 flowchart TD
-  A[Insert a disc] --> B{Hands-free?}
-  B -- No --> C[Check the title] --> D[Rip]
-  B -- Yes --> D
-  D --> E{File type}
-  E -- As on the disc --> G{When it is ready}
-  E -- Plays everywhere --> Q[/Queue: discs go before films from the library/] --> F[Make playable] --> G
-  G -- Send it --> R[/Queue: one file is sent at a time/] --> H[Send]
-  G -- Wait for me --> I[You check it on Home] --> R
-  H --> J[In your library]
+  subgraph disc [A disc]
+    A1[Insert a disc] --> A2[The disc is read and the title is found]
+    A2 --> A3{Hands-free?}
+    A3 -- No --> A4[You check the title, and press Rip] --> A5[Ripping]
+    A3 -- Yes --> A5
+    A5 --> A6{File type}
+  end
+  subgraph library [A film from your library]
+    B1[Choose films under Library, and press Make playable] --> B2[/Queue for fetching/]
+    B2 --> B3[Fetched from the library]
+  end
+  A6 -- Plays everywhere --> C1[/Queue for converting: discs go first/]
+  B3 --> C1
+  subgraph make [Make playable]
+    C2[Read the subtitles] --> C3[Look at the picture] --> C4[Convert] --> C5[Make clips to compare]
+  end
+  C1 --> C2
+  C5 --> D{When it is ready}
+  A6 -- As on the disc --> D
+  D -- Wait for me --> E[It waits for you on Home] --> F[/Queue for sending: one file at a time/]
+  D -- Send it --> F
+  F --> G[Sent to the library]
+  G --> H{From your library?}
+  H -- Yes: Replace it --> I[The original is moved away, and the copy takes its place] --> K
+  H -- Yes: Keep it too --> J[The copy is put next to the original] --> K
+  H -- No, from a disc --> K[/Waits until the rest has been sent/]
+  K --> L[Jellyfin is asked to scan] --> M[Ready to watch]
 ```
 
-**A film from your library**
-
-```mermaid
-flowchart TD
-  A[Choose films under Library] --> Q[/Queue: in the order you chose, or Do it next/] --> B[Fetch, while another is made]
-  B --> C[Make playable: one or two at a time] --> D{When it is ready}
-  D -- Send it --> R[/Queue: one file is moved at a time/] --> S[Send] --> F{The original}
-  D -- Wait for me --> E[You watch it on Home] --> R
-  F -- Replace it --> H[The original is moved away] --> I[The copy takes its place]
-  F -- Keep it too --> G[The copy is put next to it]
-  I -. Put back or delete .-> J[Originals under Library]
-```
+- **One film is fetched ahead**, so that the next one is ready when the machine is. Nothing is fetched when the library is on the same machine.
+- **One or two are converted at a time**, depending on what is fastest on your machine.
+- **Only one file is moved at a time.** Fetching and sending take turns.
 
 **When Jellyfin is asked to scan**, if it is set up under **Settings, Jellyfin**
 
