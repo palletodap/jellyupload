@@ -353,6 +353,29 @@ test('the next film is fetched while others are converted, and only one file is 
   } finally { await reformat.close(); await queue.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('two at a time only when it helps', () => {
+  // Two that share the machine, and get `both` of their own speed when they do.
+  const run = async (both) => {
+    const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
+    const settings = new Settings(join(dir, 'settings.json'));
+    const queue = new Queue({ dataDir: dir, settings, pollMs: 1e6 });
+    const reformat = new Reformat({ dataDir: dir, settings, queue, atOnce: 2, test: 0.4 });
+    const held = new Set();
+    for (const [n, speed] of [3, 1].entries()) reformat.encoders.set(n, { job: n, done: 0, speed, child: { kill: (s) => (s === 'SIGSTOP' ? held.add(n) : held.delete(n)) } });
+    const clock = setInterval(() => { for (const e of reformat.encoders.values()) if (!held.has(e.job)) e.done += e.speed * (held.size ? 1 : both); }, 4);
+    await reformat.measure();
+    clearInterval(clock);
+    reformat.encoders.clear();
+    await reformat.close();
+    const again = new Reformat({ dataDir: dir, settings, queue, atOnce: 2 });
+    await again.close();
+    await queue.close();
+    rmSync(dir, { recursive: true, force: true });
+    return [Math.round(reformat.gain.times * 5) / 5, reformat.atOnce, again.atOnce, held.size];
+  };
+  return Promise.all([run(0.7), run(0.5)]).then((r) => assert.deepEqual(r, [[1.4, 2, 2, 0], [1, 1, 1, 0]]));
+});
+
 test('a title from a disc is converted before it is uploaded', { skip: missing }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jellyupload-'));
   const file = (n) => join(dir, 'movies', n);

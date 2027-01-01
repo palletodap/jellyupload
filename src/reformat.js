@@ -6,7 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { existsSync, rmSync, readdirSync } from 'node:fs';
-import { availableParallelism, totalmem } from 'node:os';
+import { availableParallelism, cpus, totalmem } from 'node:os';
 import { join, posix } from 'node:path';
 import { EXTRAS, sidecars } from './naming.js';
 import { kindOf } from './parse.js';
@@ -17,7 +17,10 @@ import { readJson, writeJson } from './settings.js';
 import { HttpError } from './queue.js';
 
 const RESERVE = 2 * 1024 ** 3;
-// One film does not keep many cores busy all the time, so two get more done together. They need memory for it.
+// One film does not always keep many cores busy, so two may get more done together. They need memory for it. Whether it helps is
+// measured on the machine itself, and when they gain less than this, it is one at a time.
+const WORTH = 1.1;
+const MACHINE = `${cpus()[0]?.model} x${cpus().length}`;
 const AT_ONCE = availableParallelism() >= 6 && totalmem() > 6e9 ? 2 : 1;
 const LABEL = 'Browser'; // Jellyfin shows it as a version of the movie
 const copyName = (name) => `${name.replace(/\.[^.]+$/, '')} - ${LABEL}`;
@@ -134,13 +137,15 @@ export async function pickCrf(path, info, whole, signal, onProgress = () => {}) 
 }
 
 export class Reformat {
-  constructor({ dataDir, settings, queue, atOnce = AT_ONCE }) {
+  constructor({ dataDir, settings, queue, atOnce = AT_ONCE, test = 45 }) {
     // What is being made, and the files that are being moved.
-    Object.assign(this, { running: new Map(), discs: new Map(), fetching: null, sending: null, line: Promise.resolve(), atOnce });
+    Object.assign(this, { running: new Map(), discs: new Map(), fetching: null, sending: null, line: Promise.resolve(), atOnce, test, encoders: new Map(), measuring: false });
     Object.assign(this, { settings, queue, file: join(dataDir, 'reformat.json'), aborts: new Map(), trouble: null, retryAt: 0, closing: false });
     const saved = readJson(this.file, null);
     this.jobs = saved?.jobs ?? (saved?.id ? [saved] : []); // there used to be only one
     this.paused = saved?.paused ?? false;
+    this.gain = saved?.gain?.machine === MACHINE ? saved.gain : null;
+    if (this.gain && this.gain.times < WORTH) this.atOnce = Math.min(1, atOnce);
     this.originals = saved?.originals ?? []; // those that a copy took the place of, and where they are now
     for (const job of this.jobs) {
       if (job.reread) job.reread = 'waiting';
@@ -169,7 +174,7 @@ export class Reformat {
     const keep = new Set(this.jobs.filter((j) => ['fetched', 'working', 'ready', 'outbox', 'sending'].includes(j.status) || j.status === 'sent' && (j.compare?.length || j.reread || j.subs?.some((s) => s.hard || s.pictures))).map((j) => `reformat-${j.id}`));
     try { for (const n of readdirSync(folder)) if (n.startsWith('reformat-') && !keep.has(n)) rmSync(join(folder, n), { recursive: true, force: true }); } catch { /* the disk is away */ }
   }
-  save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals }); }
+  save() { writeJson(this.file, { jobs: this.jobs, paused: this.paused, originals: this.originals, gain: this.gain }); }
   get working() { return Boolean(this.running.size || this.fetching || this.sending); }
   // What the page asks for every second, so only the little that a line in the list needs.
   state() {
@@ -178,7 +183,7 @@ export class Reformat {
     const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? j.size * rate : j.status === 'working' ? Math.max(j.left ?? 0, j.size * rate * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
     return {
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
-      paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
+      gain: this.gain?.times ?? null, paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
       jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, first, reader }) => ({ replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
@@ -280,7 +285,8 @@ export class Reformat {
     const now = Date.now();
     const out = !this.sending && this.jobs.find((j) => j.status === 'outbox' && (j.again ?? 0) <= now);
     if (out) this.sending = this.turn(() => (out.status === 'outbox' && this.jobs.includes(out) ? this.send(out) : null)).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
-    while (this.running.size < this.atOnce && this.startOne(now));
+    while (this.busy < this.atOnce && this.startOne(now));
+    if (this.atOnce === 2 && !this.gain && !this.measuring && this.encoders.size === 2) this.measure().catch((e) => console.error(e));
     const go = !this.paused && now >= this.retryAt;
     const next = go && !this.local && !this.fetching && !this.jobs.some((j) => j.status === 'fetched') && this.jobs.find((j) => j.status === 'waiting');
     if (next) {
@@ -288,6 +294,38 @@ export class Reformat {
         .finally(() => { this.fetching = null; this.save(); this.pump(); });
     }
     if (!this.working && !this.jobs.some((j) => ['waiting', 'fetched'].includes(j.status) || j.reread)) this.trouble = null;
+  }
+  // Those that use the processor. Files that are on their way, or wait for the others, do not.
+  get busy() { return this.running.size - this.jobs.filter((j) => j.reread === 'working' && ['turn', 'fetching', 'fetched'].includes(j.phase)).length; }
+  // Do two at a time get more done than one? Each is stopped for a while, so that the other is alone, and the same films are
+  // compared with themselves. Both are measured twice, since some scenes take longer than others.
+  async measure() {
+    this.measuring = true;
+    const two = [...this.encoders.values()];
+    const same = () => !this.closing && this.encoders.size === 2 && two.every((e) => this.encoders.get(e.job) === e);
+    const sleep = (s) => new Promise((resolve) => { setTimeout(resolve, s * 1000).unref(); });
+    const hold = (e, on) => e.child.kill(on ? 'SIGSTOP' : 'SIGCONT');
+    // How far each of them gets in a second.
+    const speed = async (alone) => {
+      two.forEach((e) => hold(e, alone && e !== alone));
+      await sleep(this.test / 9);
+      const [from, before] = [Date.now(), two.map((e) => e.done)];
+      await sleep(this.test);
+      return two.map((e, n) => (e.done - before[n]) / (Date.now() - from));
+    };
+    try {
+      await sleep(this.test / 3);
+      const rounds = [];
+      for (const alone of [null, two[0], two[1], null]) { if (!same()) return; rounds.push(await speed(alone)); }
+      if (!same()) return;
+      const [a, b, c, d] = rounds;
+      const times = (a[0] + d[0]) / 2 / b[0] + (a[1] + d[1]) / 2 / c[1];
+      if (!Number.isFinite(times) || times <= 0) return;
+      this.gain = { times: Math.round(times * 100) / 100, machine: MACHINE };
+      if (times < WORTH) this.atOnce = 1;
+      console.log(`Two at a time get ${this.gain.times} times as much done as one. From now on: ${this.atOnce} at a time`);
+      this.save();
+    } finally { two.forEach((e) => hold(e, false)); this.measuring = false; }
   }
   get local() { return this.settings.values.storage === 'local'; }
   // Titles from discs go first, and then subtitles to be read again, which is quick.
@@ -300,7 +338,9 @@ export class Reformat {
     if (this.paused) return false;
     const free = this.jobs.filter((j) => !this.running.has(j.id));
     const late = (e) => this.later(e.message);
-    if (now >= this.retryAt) {
+    const ahead = this.jobs.filter((j) => j.reread === 'working');
+    if (ahead.some((j) => j.phase === 'fetched')) return false; // it goes on by itself
+    if (now >= this.retryAt && !ahead.some((j) => ['turn', 'fetching'].includes(j.phase))) {
       const reads = free.filter((j) => j.reread === 'waiting' && ['ready', 'sent'].includes(j.status));
       const again = reads.find((j) => j.first) ?? reads[0];
       if (again) return this.start(again.id, () => this.readAgain(again), late);
@@ -467,16 +507,19 @@ export class Reformat {
       let message = '';
       let rest = '';
       const child = spawn('nice', ['-n', '15', 'ffmpeg', '-v', 'error', '-nostdin', '-y', '-progress', 'pipe:1', ...args], { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
+      const encoder = { child, job, done: 0 };
+      this.encoders.set(job, encoder);
       child.stderr.setEncoding('utf8').on('data', (d) => { message = (message + d).slice(-600); });
       child.stdout.setEncoding('utf8').on('data', (d) => {
         const lines = (rest + d).split('\n');
         rest = lines.pop();
         const values = Object.fromEntries(lines.map((l) => l.split('=')));
         const done = Number(values.out_time_us ?? values.out_time_ms) / 1e6;
+        if (done > 0) encoder.done = done;
         if (done > 0 && info.seconds) this.progress(job, from, done / info.seconds, { speedNow: Number.parseFloat(values.speed) || null });
       });
       child.on('error', reject);
-      child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(message.trim().split('\n').at(-1) || `ffmpeg stopped with ${code}`))));
+      child.on('close', (code) => this.encoders.delete(job) && (code === 0 ? resolve() : reject(new Error(message.trim().split('\n').at(-1) || `ffmpeg stopped with ${code}`))));
     });
   }
 
@@ -579,6 +622,8 @@ export class Reformat {
           const from = Date.now();
           return this.withTarget((t) => fetchFile(t, path, source, { size, signal, onProgress: (n) => this.progress(work, from, n / size) }));
         }, signal);
+        this.step(work, 'fetched');
+        while (this.busy >= this.atOnce && !signal.aborted) await new Promise((resolve) => { setTimeout(resolve, 300); });
       }
       signal.throwIfAborted();
       this.step(work, 'reading');
