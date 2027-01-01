@@ -195,6 +195,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         if (id === 'restore') return reformat.restore(body.id);
         if (id === 'delete-originals') return reformat.deleteOriginals(body.ids);
         if (id === 'retry') return reformat.retry(body.id);
+        if (id === 'reread') return reformat.rereadAll();
         if (id === 'hard') return reformat.correct(body.id, body.changes);
         break;
       }

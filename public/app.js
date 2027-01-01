@@ -1421,33 +1421,39 @@ function renderReformat() {
 function queueText(jobs, left) {
   const count = (...statuses) => jobs.filter((j) => statuses.includes(j.status)).length;
   const rest = count('waiting', 'working');
-  return [rest && `${rest} to go${left ? `, ${about(left)}` : ''}`, count('ready') && `${count('ready')} ready`, count('sent') && `${count('sent')} done`, count('failed') && `${count('failed')} failed`].filter(Boolean).join(' · ') || 'Sending';
+  const again = jobs.filter((j) => j.reread).length;
+  return [again && `${again} to read again`, rest && `${rest} to go${left ? `, ${about(left)}` : ''}`, count('ready') && `${count('ready')} ready`, count('sent') && `${count('sent')} done`, count('failed') && `${count('failed')} failed`].filter(Boolean).join(' · ') || 'Sending';
 }
+const jobBusy = (job) => ['working', 'sending'].includes(job.status) || job.reread === 'working';
 function jobText(job) {
-  if (['working', 'sending'].includes(job.status)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
+  if (job.reread === 'waiting') return 'Waiting for its subtitles to be read again';
+  if (jobBusy(job)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
   return { waiting: () => `Waiting · ${bytes(job.size)}`, outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
-    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
+    ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => job.error || [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
 }
 function queueView({ jobs, paused, trouble }) {
   const has = (...statuses) => jobs.some((j) => statuses.includes(j.status));
   const button = (text, work, className = '') => h('button', { type: 'button', className, onclick: () => act(work) }, text);
   const row = (job) => {
-    const tone = job.status === 'failed' || (job.status === 'ready' && job.error) ? 'bad' : ['ready', 'sent'].includes(job.status) ? 'good' : 'soft';
+    const tone = job.status === 'failed' || (['ready', 'sent'].includes(job.status) && job.error) ? 'bad' : ['ready', 'sent'].includes(job.status) && !job.reread ? 'good' : 'soft';
     const name = job.name.replace(/\.[^.]+$/, '');
-    return h('li', { id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, name), ['working', 'sending'].includes(job.status) && h('progress', { max: 1, value: job.part, 'aria-label': name }), h('p', { className: `job-text ${tone}` }, jobText(job)), job.status === 'sent' && job.seen && h('p', { className: { yes: 'good', no: 'warn' }[job.seen] ?? 'soft' }, seenText[job.seen])),
-      job.hard > 0 && ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => correctText(job) }, 'Check subtitles'),
+    return h('li', { id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, name), jobBusy(job) && h('progress', { max: 1, value: job.part, 'aria-label': name }), h('p', { className: `job-text ${tone}` }, jobText(job)), job.status === 'sent' && job.seen && h('p', { className: { yes: 'good', no: 'warn' }[job.seen] ?? 'soft' }, seenText[job.seen])),
+      job.hard > 0 && !job.reread && ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => correctText(job) }, 'Check subtitles'),
       ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => jobDetails(job) }, job.status === 'ready' ? 'See the copy' : 'Details'),
       job.status === 'failed' && button('Try again', () => api('POST', 'reformat/retry', { id: job.id })),
       job.status !== 'ready' && h('button', { type: 'button', className: 'icon', icon: 'close', title: ['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove from the list', 'aria-label': `${['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove'} ${name}`, onclick: () => act(() => api('DELETE', `reformat/${job.id}`)) }));
   };
   const order = ['working', 'sending', 'ready', 'failed', 'outbox', 'waiting', 'sent'];
-  const sorted = [...jobs].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+  const rank = (j) => (j.reread === 'working' ? -1 : order.indexOf(j.status));
+  const sorted = [...jobs].sort((a, b) => rank(a) - rank(b));
+  const old = jobs.filter((j) => j.old).length;
   return [h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, paused ? 'Copies, paused' : 'Copies'), h('p', { id: 'reformat-sum', className: 'soft' })),
     (paused || has('waiting')) && button(paused ? 'Go on' : 'Pause', () => api('POST', 'reformat/pause', { on: !paused }))),
   paused && has('working') && h('p', { className: 'job-notes soft' }, 'The film that is being made is finished first.'), trouble && h('p', { className: 'job-notes bad' }, `Waiting: ${trouble}`),
   h('ul', { className: 'jobs' }, sorted.map(row)),
+  old > 0 && h('div', { className: 'card-foot better' }, h('p', { className: 'soft grow' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of these was' : `${old} of these were`} made. Only the subtitles are made again, and what you have corrected is kept.`), button('Read subtitles again', () => api('POST', 'reformat/reread', {}))),
   has('waiting', 'sent', 'failed', 'ready') && h('div', { className: 'card-foot' },
     has('waiting') ? button('Remove those waiting', () => api('POST', 'reformat/stop', {}), 'link danger') : h('span'),
     has('sent', 'failed') && h('button', { type: 'button', onclick: () => clearCopies(jobs) }, 'Clear finished'),

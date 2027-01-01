@@ -181,6 +181,33 @@ test('a copy for browsers', { skip: missing }, async () => {
   await reformat.correct(id, [{ sub: 0, n: 0, text: '' }]);
   assert.deepEqual(there(), ['Heat (1995) - Browser.da.srt', 'Heat (1995) - Browser.mp4', 'Heat (1995).mkv']);
   assert.ok(!readFileSync(join(film, 'Heat (1995) - Browser.da.srt'), 'utf8').includes('Hvad'));
+  // Read again after the program has become better at it, without touching the video. What the user has corrected is kept.
+  const sent = reformat.jobs[1];
+  const video = readFileSync(join(film, 'Heat (1995) - Browser.mp4'));
+  const text = () => readFileSync(join(film, 'Heat (1995) - Browser.da.srt'), 'utf8');
+  assert.throws(() => reformat.rereadAll(), /nothing/);
+  const again1 = async () => { sent.reader = 1; reformat.rereadAll(); await until(() => !sent.reread); };
+  await again1();
+  assert.equal(sent.error, null);
+  assert.match(text(), /Hvad laver du her så sent på aftenen\?/);
+  assert.deepEqual([there(), reformat.state().jobs[1].old], [['Heat (1995) - Browser.da.srt', 'Heat (1995) - Browser.mp4', 'Heat (1995).mkv'], false]);
+  const all1 = JSON.parse(readFileSync(join(sent.folder, 'sub-0.json')));
+  all1[0].hard = true;
+  writeFileSync(join(sent.folder, 'sub-0.json'), JSON.stringify(all1));
+  sent.subs[0].hard = 1;
+  await reformat.correct(id, [{ sub: 0, n: 0, text: 'Mit eget' }]);
+  await again1();
+  assert.match(text(), /^1\n.*\nMit eget\n/);
+  assert.doesNotMatch(text(), /Hvad laver du her/);
+  assert.match(text(), /Er du sulten/);
+  // Without the original, nothing is changed.
+  renameSync(original, join(dir, 'away.mkv'));
+  const kept1 = text();
+  await again1();
+  assert.match(sent.error, /the original is gone/);
+  assert.equal(text(), kept1);
+  renameSync(join(dir, 'away.mkv'), original);
+  assert.ok(readFileSync(join(film, 'Heat (1995) - Browser.mp4')).equals(video));
   await reformat.clear(['sent', 'failed']);
   assert.deepEqual([reformat.jobs, readdirSync(join(dataDir, 'stage'))], [[], []]);
 
@@ -225,6 +252,16 @@ test('a copy for browsers', { skip: missing }, async () => {
   again.go();
   for (let n = 0; again.jobs[0].status !== 'sent'; n++) { assert.ok(n < 100, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
   assert.deepEqual(there(), ['Heat (1995).da.srt', 'Heat (1995).mp4']);
+
+  // The original is used where it is now.
+  const swapped = again.jobs[0];
+  writeFileSync(join(film, 'Heat (1995).da.srt'), 'old');
+  swapped.reader = 1;
+  again.rereadAll();
+  for (let n = 0; swapped.reread; n++) { assert.ok(n < 600, JSON.stringify(again.state())); await new Promise((r) => { setTimeout(r, 50); }); }
+  assert.equal(swapped.error, null);
+  assert.match(readFileSync(join(film, 'Heat (1995).da.srt'), 'utf8'), /Er du sulten/);
+  assert.deepEqual([there(), again.originals[0].files.length], [['Heat (1995).da.srt', 'Heat (1995).mp4'], 2]);
 
   // Deleted only when the copy is there.
   const [{ id: old }] = again.originals;
