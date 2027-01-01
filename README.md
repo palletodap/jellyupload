@@ -8,15 +8,13 @@ Put an old PC in a corner, plug in a DVD drive, and run it all from your browser
 
 [**Install it**](#install) · [Features](#features) · [Installation guide](docs/install.md) · [User guide](docs/guide.md)
 
-<p align="center"><img src="docs/photo.jpg" alt="A small black PC on a desk with two DVD drives connected to it, two more on a USB hub, and a phone that shows how far it is" width="720"><br><sub>An idea of what it can look like. One drive is enough. The picture is made with AI.</sub></p>
+<p align="center"><img src="docs/home.png" alt="The front page: what there is for you to do, what is being worked on step by step, and a ring that shows how far everything is" width="720"></p>
 
 ## How it works
 
 1. **Insert a disc**, or drop video files on the page.
 2. **Check the suggestion.** Title, year and episodes are looked up for you.
 3. **Press Rip and send.** When the disc pops out, insert the next one. The rest carries on in the background.
-
-<p align="center"><img src="docs/home.png" alt="The front page: what there is for you to do, what is being worked on step by step, and a ring that shows how far everything is" width="720"></p>
 
 Jellyfin only finds posters and episodes when files are named the way it expects. JellyMaker does that part:
 
