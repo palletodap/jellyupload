@@ -178,7 +178,7 @@ Connect two or three cheap USB drives, and each rips on its own while you change
 
 - Each drive has its own box. Press **Eject** to see which is which.
 - **Home** has a line for each disc, with the time left, how far each step is, and the speed. When one episode is ripped while another is made playable or sent, each has its own line.
-- Connect the drives directly to the machine, or through a hub with its own power supply.
+- Connect one or two drives directly to the machine. For more, use a USB hub with its own power supply.
 - Expect up to 9 GB of disk space for each disc until it has been sent.
 - To use only one of them, pick it under **Settings, Workflow**.
 

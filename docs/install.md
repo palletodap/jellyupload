@@ -13,7 +13,9 @@ The ready-made USB stick installs both Debian and JellyMaker and asks only three
 - **A USB stick** of 2 GB or more. It will be erased too.
 - **A screen and a keyboard** for the upload machine, only while installing.
 - **Your normal computer**, on the same home network.
-- **A DVD drive**, if you want to rip DVDs. With several drives connected, they rip at the same time.
+- **A DVD drive**, if you want to rip DVDs. One is enough. With several drives connected, they rip at the same time. For more than two, use a USB hub with its own power supply.
+
+![A small office PC with one or two USB DVD drives connected to it, more drives on a USB hub with its own power supply, and a phone that shows the page](setup.png)
 
 ## 1. Make the USB stick
 

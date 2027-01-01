@@ -74,7 +74,9 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 
 ## Install
 
-**You need** a spare 64-bit PC and a DVD drive. An old office PC is plenty.
+**You need** a spare 64-bit PC and a DVD drive. An old office PC is plenty. More drives are optional, and rip at the same time.
+
+<p align="center"><img src="docs/setup.png" alt="A small office PC with one or two USB DVD drives connected to it, more drives on a USB hub with its own power supply, and a phone that shows the page" width="720"></p>
 
 **Easiest: the USB stick.** It installs everything on an empty PC and asks three questions. The [installation guide](docs/install.md) takes you through it, and you do not need to know Linux. The PC is erased.
 
