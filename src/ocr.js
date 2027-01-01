@@ -249,7 +249,8 @@ const together = (lines, model) => {
 };
 const rowsOf = (s, { top, bottom }) => ({ ...s, picture: { ...s.picture, height: bottom - top + 1, pixels: s.picture.pixels.subarray(top * s.picture.width, (bottom + 1) * s.picture.width) } });
 // Lines of text, one in each picture, read by the program in reader.js.
-const EXTRA = { da: 'æøåÆØÅéÉáóöäüÖÄÜ', no: 'æøåÆØÅéèêòóôÉöäüÖÄÜ', sv: 'åäöÅÄÖéÉüàæøÆØ', fi: 'åäöÅÄÖéšž', is: 'áðéíóúýþæöÁÐÉÍÓÚÝÞÆÖ', de: 'äöüÄÖÜßé', fr: 'àâæçéèêëîïôœùûüÿÀÂÆÇÉÈÊËÎÏÔŒÙÛÜ«»', es: 'áéíóúüñÁÉÍÓÚÜÑ¿¡ç', it: 'àèéìíîòóùúÀÈÉÌÒÙ', nl: 'äëïöüéèêáíóúçÉ' };
+// Also those in words and names from other languages, such as Voilà and señor.
+const EXTRA = { en: 'éèêëàâáäçñíïóôöüÉ', da: 'æøåÆØÅéÉèêëàáóöäüçñíïÖÄÜ', no: 'æøåÆØÅéèêòóôÉöäüÖÄÜ', sv: 'åäöÅÄÖéÉüàæøÆØ', fi: 'åäöÅÄÖéšž', is: 'áðéíóúýþæöÁÐÉÍÓÚÝÞÆÖ', de: 'äöüÄÖÜßé', fr: 'àâæçéèêëîïôœùûüÿÀÂÆÇÉÈÊËÎÏÔŒÙÛÜ«»', es: 'áéíóúüñÁÉÍÓÚÜÑ¿¡ç', it: 'àèéìíîòóùúÀÈÉÌÒÙ', nl: 'äëïöüéèêáíóúçÉ' };
 async function readLines(pictures, lang, dir, signal, onDone) {
   const PART = 500;
   const out = [];
@@ -266,7 +267,10 @@ async function readLines(pictures, lang, dir, signal, onDone) {
       if (all.length % 40 === 0) await pause();
     }
     await fs.writeFile(file, Buffer.concat(all));
-    out.push(...JSON.parse(await run(process.execPath, [new URL('reader.js', import.meta.url).pathname, file, EXTRA[lang] ?? ''], signal)));
+    const read = JSON.parse(await run(process.execPath, [new URL('reader.js', import.meta.url).pathname, file, EXTRA[lang] ?? ''], signal));
+    // A speck above an i looks like an accent far more often than it is one.
+    if (lang === 'en' || lang === 'da') for (const r of read) r.text = r.text.replace(/[íï]/g, 'i');
+    out.push(...read);
     await fs.rm(file, { force: true });
     onDone(out.length / pictures.length);
   }
