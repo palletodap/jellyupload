@@ -8,7 +8,7 @@ Put an old PC in a corner, plug in a DVD drive, and run it all from your browser
 
 [**Install it**](#install) · [Features](#features) · [Installation guide](docs/install.md) · [User guide](docs/guide.md)
 
-<p align="center"><img src="docs/how.svg" alt="A disc goes from a shelf of DVDs into JellyMaker, is ripped and gets its name, and turns up in Jellyfin on the TV. Then more drives are added, and three discs go at the same time. A phone shows how far it is" width="840"></p>
+<p align="center"><img src="docs/how.svg" alt="A disc goes from a shelf of DVDs into JellyMaker, is ripped and gets its name, goes to the Jellyfin server, and turns up on the TV. Then more drives are added, and three discs go at the same time. A phone shows how far it is" width="840"></p>
 
 ## How it works
 
