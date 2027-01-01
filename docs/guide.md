@@ -246,7 +246,7 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 
 > **Made for DVDs.** This is developed for films from DVDs, and tested with them. Files of the types MKV, MP4, M4V, AVI, MOV, TS, M2TS, MPG, MPEG, WMV and WEBM can be chosen, but films from Blu-ray and in 4K have not been tested. The subtitles on a Blu-ray are pictures of another kind (PGS), and do not come along. The colours of films in HDR may look pale. Keep the original of such films, and look at the copy before you use it.
 
-1. Go to **Library**, and tick what you want. The list starts with what can be improved, and **All** shows the rest too. Press the arrow next to a show to see its seasons and episodes. You can tick the whole show, a season, or single episodes, and only those that need it are taken.
+1. Go to **Library**, and tick what you want. The list starts with what can be improved, and **All** shows the rest too. Press a show or a season to see what is in it. Only the box chooses: you can tick the whole show, a season, or single episodes, and only those that need it are taken.
 2. Press **Make playable**. What is [usual for you](#the-way-from-start-to-finish) is chosen already. Change it for all of them, or for one at a time, and press **Start**.
 
    **Audio** and **Subtitles** decide which languages come along. **My languages** are those under **Settings, Workflow**: they are shown when you choose it, or hold the mouse over it. The language the film was made in is always kept as audio. It is looked up on TMDB, and if it is not found there, all audio is kept.

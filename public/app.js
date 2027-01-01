@@ -2233,9 +2233,12 @@ function drawTitles(box, roots, { titles: found, why }) {
     const n = count((f) => f.state === worst);
     return h('span', { className: `mark ${tone}` }, worst === 'convert' ? `${n} of ${files.length} ${n === 1 ? 'needs' : 'need'} converting` : `${plural(n, 'quick fix', 'quick fixes')} of ${files.length}`);
   };
+  // Only the box chooses. A show or a season opens when the rest of its line is pressed.
+  const fold = (id, open) => { if (open) look.open.delete(id); else look.open.add(id); draw(); };
   const row = (id, files, name, text, { className = '', picture = null, open = null } = {}) => h('li', { className: `${className}${files.some((f) => f.state !== 'plays') ? '' : ' playable'}` },
-    h('label', { className: files.some(free) ? '' : 'off' }, tick(`tick-${id}`, files, name), picture, h('span', { className: 'grow' }, h('span', { className: 'name' }, name), text && h('span', { className: 'soft block' }, text)), mark(files)),
-    open !== null && h('button', { type: 'button', className: 'icon', id: `open-${id}`, icon: open ? 'up' : 'down', title: open ? 'Close' : 'Open', 'aria-label': `${open ? 'Close' : 'Open'} ${name}`, 'aria-expanded': String(open), onclick: () => { if (open) look.open.delete(id); else look.open.add(id); draw(); } }));
+    h('label', { className: files.some(free) ? '' : 'off' }, tick(`tick-${id}`, files, name)),
+    h('div', { className: `about${files.some(free) ? '' : ' off'}${open === null ? '' : ' opens'}`, ...(open !== null && { onclick: () => fold(id, open) }) }, picture, h('span', { className: 'grow' }, h('span', { className: 'name' }, name), text && h('span', { className: 'soft block' }, text)), mark(files)),
+    open !== null && h('button', { type: 'button', className: 'icon', id: `open-${id}`, icon: open ? 'up' : 'down', title: open ? 'Close' : 'Open', 'aria-label': `${open ? 'Close' : 'Open'} ${name}`, 'aria-expanded': String(open), onclick: () => fold(id, open) }));
   const size = (files) => bytes(files.reduce((sum, f) => sum + f.size, 0));
   const rows = (x) => {
     const name = `${x.name}${x.year && !x.name.includes(`(${x.year})`) ? ` (${x.year})` : ''}`;
