@@ -8,13 +8,15 @@ Put an old PC in a corner, plug in a DVD drive, and run it all from your browser
 
 [**Install it**](#install) · [Features](#features) · [Installation guide](docs/install.md) · [User guide](docs/guide.md)
 
-<p align="center"><img src="docs/home.png" alt="The front page: what there is for you to do, what is being worked on step by step, and a ring that shows how far everything is" width="720"></p>
+<p align="center"><img src="docs/how.svg" alt="A disc goes from a shelf of DVDs into JellyMaker, is ripped and gets its name, and turns up in Jellyfin on the TV" width="840"></p>
 
 ## How it works
 
 1. **Insert a disc**, or drop video files on the page.
 2. **Check the suggestion.** Title, year and episodes are looked up for you.
 3. **Press Rip and send.** When the disc pops out, insert the next one. The rest carries on in the background.
+
+<p align="center"><img src="docs/home.png" alt="The front page: what there is for you to do, what is being worked on step by step, and a ring that shows how far everything is" width="720"></p>
 
 Jellyfin only finds posters and episodes when files are named the way it expects. JellyMaker does that part:
 
@@ -76,7 +78,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 
 **You need** a spare 64-bit PC and a DVD drive. An old office PC is plenty. More drives are optional, and rip at the same time.
 
-<p align="center"><img src="docs/setup.png" alt="A small office PC with one or two USB DVD drives connected to it, more drives on a USB hub with its own power supply, and a phone that shows the page" width="720"></p>
+<p align="center"><img src="docs/setup.svg" alt="A small office PC with one or two USB DVD drives connected to it, more drives on a USB hub with its own power supply, and a phone that shows the page" width="720"></p>
 
 **Easiest: the USB stick.** It installs everything on an empty PC and asks three questions. The [installation guide](docs/install.md) takes you through it, and you do not need to know Linux. The PC is erased.
 
