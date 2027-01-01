@@ -16,45 +16,62 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header id="top" hidden>
-  <div class="bar">
-    <h1><img src="/icon.svg" alt="" width="26" height="26"><span>JellyUpload</span></h1>
-    <nav aria-label="Main menu"><button id="nav-queue">Rip &amp; Upload</button><button id="nav-reformat">Convert <span class="beta">beta</span></button><button id="nav-settings">Settings</button></nav>
-    <button id="nav-logout" class="link">Log out</button>
+<div id="side" hidden>
+  <p class="logo"><img src="/icon.svg" alt="" width="30" height="30">JellyUpload</p>
+  <nav aria-label="Main menu">
+    <button id="nav-home" data-icon="home"><span>Home</span><span id="needs-count" class="count" hidden></span></button>
+    <button id="nav-add" data-icon="disc"><span class="long">Discs and files</span><span class="short">Add</span></button>
+    <button id="nav-library" data-icon="film"><span>Library</span></button>
+    <button id="nav-settings" data-icon="gear"><span>Settings</span></button>
+  </nav>
+  <div id="status">
+    <button id="ring" type="button"><svg viewBox="0 0 56 56" aria-hidden="true"><circle class="track" cx="28" cy="28" r="23"/><circle class="part" cx="28" cy="28" r="23" pathLength="100"/><circle class="point" cx="28" cy="28" r="23" pathLength="100"/></svg><span id="ring-number"></span>
+      <span id="ring-text"><strong></strong><span class="soft"></span></span></button>
+    <button id="pause" class="icon" type="button" hidden></button>
   </div>
-</header>
-<p id="notice" role="status" hidden></p>
+</div>
+<p id="notice" role="status" popover="manual" hidden></p>
 <main id="auth" hidden></main>
-<main id="queue" hidden>
+<main id="home" hidden>
+  <header class="page"><h1 id="home-title"></h1><p id="home-text" class="soft"></p></header>
   <p id="power" class="panel" role="status" hidden></p>
-  <div id="sources">
-    <section id="drop" class="panel">
-      <span class="badge" data-icon="upload"></span>
-      <div class="grow"><h2>Add files</h2><p id="local" class="soft" aria-live="polite"></p></div>
-      <div class="buttons">
-        <label class="button">Choose folder<input id="pick-folder" type="file" webkitdirectory></label>
-        <label class="button primary">Choose files<input id="pick-files" type="file" multiple></label>
-      </div>
-    </section>
-  </div>
-  <section id="auto" class="panel" hidden></section>
-  <section id="again-section" hidden><div class="heading"><h2>Try these discs again</h2></div><ul id="again" class="panel list"></ul></section>
-  <section id="review-section" hidden><div class="heading"><h2>Ready for review</h2><button id="fold-all" hidden>Fold all</button></div><div id="review"></div></section>
-  <section id="transfer-section" hidden>
-    <div class="heading"><h2>Transfers</h2><button id="clear-done">Clear finished</button></div>
-    <div id="server-space" class="panel" hidden></div>
+  <p id="receiving" class="panel" role="status" hidden></p>
+  <ul id="needs" class="panel lines"></ul>
+  <section id="working-section" hidden>
+    <div class="heading"><h2>Working on</h2><p id="working-note" class="soft grow"></p></div>
+    <ul id="working" class="panel lines"></ul>
+  </section>
+  <section id="done-section" hidden>
+    <div class="heading"><h2 class="grow">Done</h2><button id="clear-done" class="link">Clear list</button></div>
     <p id="scan" class="soft"></p>
-    <ul id="transfers" class="panel list"></ul>
+    <ul id="done" class="panel lines"></ul>
   </section>
 </main>
-<main id="reformat" hidden>
-  <div class="pane"><h2>Convert to MP4 <span class="beta">beta</span></h2><p class="soft">Makes MP4 files that browsers can play, from MKV and other video files. Otherwise the server has to convert a DVD every time you watch it in a browser. Nothing is deleted unless you ask for it.</p><p class="soft">Made for DVDs, and tested with them. Other videos can work too, but Blu-ray and 4K have not been tested.</p></div>
-  <section id="reformat-job" class="panel" hidden></section>
-  <p id="scan-copies" class="soft"></p>
+<main id="add" hidden>
+  <header class="page split"><div><h1>Discs and files</h1><p class="soft">Insert a disc, or add videos you already have.</p></div><button id="add-files" type="button" data-icon="upload">Add files</button></header>
+  <div id="drives"></div>
+  <section id="auto" class="panel" hidden></section>
+  <div id="server-space" class="panel" hidden></div>
+</main>
+<main id="library" hidden>
+  <header class="page"><h1>Library</h1><p class="soft">Choose what should play everywhere, also in a browser and on your phone. Otherwise your server has to convert a DVD every time somebody watches it there. <button id="how-library" class="link inline" type="button">How it works</button></p></header>
+  <section id="better" class="panel" hidden></section>
   <section id="reformat-originals" class="panel" hidden></section>
-  <section id="reformat-pick" class="panel" hidden></section>
+  <section id="reformat-pick"></section>
 </main>
 <main id="settings" hidden></main>
+<dialog id="sheet" aria-labelledby="sheet-title"><button id="sheet-close" class="icon" type="button" title="Close" aria-label="Close" data-icon="close"></button><div id="sheet-body"></div></dialog>
+<dialog id="files" aria-labelledby="files-title">
+  <div class="dialog-head"><h2 id="files-title">Add files</h2><button id="files-close" class="icon" type="button" aria-label="Close" data-icon="close"></button></div>
+  <section id="drop">
+    <span class="badge" data-icon="upload"></span>
+    <div><h3>Drop videos or folders here</h3><p id="local" class="soft" aria-live="polite"></p></div>
+    <div class="buttons">
+      <label class="button">Choose folder<input id="pick-folder" type="file" webkitdirectory></label>
+      <label class="button">Choose files<input id="pick-files" type="file" multiple></label>
+    </div>
+  </section>
+</dialog>
 <dialog id="dialog" aria-labelledby="dialog-title">
   <div class="dialog-head"><h2 id="dialog-title"></h2><button id="dialog-close" class="icon" aria-label="Close" data-icon="close"></button></div>
   <div id="dialog-body"></div>

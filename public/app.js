@@ -13,6 +13,7 @@ function h(tag, props = {}, ...children) {
 }
 // Built-in icons; the paths never come from outside.
 const ICONS = {
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5',  home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', gear: 'M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5',
   upload: 'M12 16V4m-5 5 5-5 5 5M4 20h16', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', close: 'M6 6l12 12M18 6 6 18',
   play: 'M8 5l11 7-11 7z', trash: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13', film: 'M4 5h16v14H4zM8 5v14m8-14v14M4 12h16', folder: 'M3 6h6l2 2h10v11H3z', back: 'M15 5l-7 7 7 7', forward: 'M9 5l7 7-7 7',
   back10: 'M8.2 5A8.5 8.5 0 1 1 4 9.6M8.8 1.8 7.6 5.3l3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z', ahead10: 'M15.8 5A8.5 8.5 0 1 0 20 9.6M15.2 1.8l1.2 3.5-3.5 1.2M9.2 10.6l1.4-1v5.6M14.3 9.6c-1 0-1.5 1.1-1.5 2.8s.5 2.8 1.5 2.8 1.5-1.1 1.5-2.8-.5-2.8-1.5-2.8z',
@@ -30,7 +31,7 @@ function icon(name) {
   svg.append(path);
   return svg;
 }
-for (const el of document.querySelectorAll('[data-icon]')) el.append(icon(el.dataset.icon));
+for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(el.dataset.icon));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const bytes = (n) => (n >= 1e12 ? `${(n / 1e12).toFixed(2)} TB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`);
 
@@ -49,6 +50,9 @@ function notice(text, { sticky } = {}) {
   clearTimeout(noticeTimer);
   $('notice').textContent = text ?? '';
   $('notice').hidden = !text;
+  // Above an open window too, where the browser can.
+  if ($('notice').matches(':popover-open')) $('notice').hidePopover();
+  if (text) $('notice').showPopover?.();
   if (text && !sticky) noticeTimer = setTimeout(() => notice(), 7000);
 }
 async function act(work) {
@@ -57,15 +61,17 @@ async function act(work) {
 
 // --- Views ---
 let view = null;
+const PAGES = ['home', 'add', 'library', 'settings'];
 function show(name) {
+  if (view !== name) scrollTo(0, 0);
   view = name;
-  for (const id of ['auth', 'queue', 'reformat', 'settings']) $(id).hidden = id !== name;
-  $('top').hidden = name === 'auth';
-  for (const id of ['queue', 'reformat', 'settings']) $(`nav-${id}`).toggleAttribute('aria-current', id === name);
+  for (const id of ['auth', ...PAGES]) $(id).hidden = id !== name;
+  $('side').hidden = name === 'auth';
+  for (const id of PAGES) $(`nav-${id}`).toggleAttribute('aria-current', id === name);
 }
 function showAuth(setup) {
   if (view === 'auth') return;
-  if ($('dialog').open) $('dialog').close();
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
   show('auth');
   const input = h('input', { type: 'password', id: 'password', required: true, 'aria-label': 'Password', placeholder: setup ? 'At least 8 characters' : 'Password', minLength: setup ? 8 : 1, autocomplete: setup ? 'new-password' : 'current-password' });
   $('auth').replaceChildren(h('div', { className: 'panel login' },
@@ -83,6 +89,7 @@ function showAuth(setup) {
   input.focus();
 }
 function openDialog(title, ...content) {
+  listing = null;
   $('dialog-title').textContent = title;
   $('dialog-body').replaceChildren(...content.filter(Boolean));
   if (!$('dialog').open) $('dialog').showModal();
@@ -90,14 +97,21 @@ function openDialog(title, ...content) {
 const closeDialog = () => $('dialog').close();
 $('dialog-close').onclick = closeDialog;
 $('dialog').addEventListener('close', () => {
+  listing = null;
   for (const v of $('dialog-body').querySelectorAll('video')) { v.removeAttribute('src'); v.load(); } // stops the download at once
   $('dialog-body').replaceChildren();
 });
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog')) closeDialog(); });
 
 // --- Upload from the browser ---
-const IDLE = 'Drag files or folders here';
-$('local').textContent = IDLE;
+const IDLE = 'The name, year and episode are found for you.';
+// How far the browser is with sending its files here. Also shown on the front page, where you end up after adding them.
+function tell(text) {
+  $('local').textContent = text;
+  $('receiving').textContent = text;
+  $('receiving').hidden = text === IDLE;
+}
+tell(IDLE);
 const CHUNK = 8 * 1024 * 1024;
 const WANTED = /\.(mkv|mp4|m4v|avi|mov|ts|m2ts|wmv|webm|mpe?g|srt|ass|ssa|sub|idx|vtt|sup)$/i;
 const local = [];
@@ -124,6 +138,8 @@ async function addFiles(list) {
     try {
       const item = await api('POST', 'items', { path, size: file.size, modified: file.lastModified });
       if (item.received < file.size && !local.some((l) => l.id === item.id)) local.push({ id: item.id, file, offset: item.received });
+      if ($('files').open) $('files').close();
+      if (view === 'add') show('home'); // where they are checked
     } catch (e) { notice(`${file.name}: ${e.message}`); }
   }
   poll();
@@ -143,35 +159,39 @@ async function pump() {
         job.offset = received;
         fails = 0;
         const left = local.reduce((sum, l) => sum + l.file.size - l.offset, 0);
-        $('local').textContent = `Receiving ${job.file.name}, ${Math.floor(received / job.file.size * 100)}%. ${bytes(left)} left at ${bytes(speed)}/s. Keep this page open.`;
+        tell(`Receiving ${job.file.name}, ${Math.floor(received / job.file.size * 100)}%. ${bytes(left)} left at ${bytes(speed)}/s. Keep this page open.`);
       } catch (e) {
         if ([404, 413].includes(e.status)) break; // removed from the queue
         if (e.name === 'NotFoundError' || e.name === 'NotReadableError' || ++fails > 8 && !e.status) {
           try { await job.file.slice(0, 1).arrayBuffer(); } catch { notice(`${job.file.name} can no longer be read. Add it again.`); break; }
         }
-        $('local').textContent = 'Lost connection to JellyUpload. Retrying ...';
+        tell('Lost connection to JellyUpload. Retrying ...');
         await sleep(Math.min(15000, 500 * 2 ** Math.min(fails, 5)));
         try { job.offset = (await api('GET', `items/${job.id}`)).received; } catch (err) { if (err.status === 404) break; }
       }
     }
     local.shift();
   }
-  $('local').textContent = IDLE;
+  tell(IDLE);
   running = false;
   poll();
 }
 window.addEventListener('beforeunload', (e) => { if (local.length) e.preventDefault(); });
-window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
-window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
+window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); $('add').classList.add('over'); });
+const dragEnd = () => { $('drop').classList.remove('over'); $('add').classList.remove('over'); };
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) dragEnd(); });
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
-  $('drop').classList.remove('over');
-  if (view !== 'queue' || $('dialog').open) return;
+  dragEnd();
+  if (!['home', 'add'].includes(view) || document.querySelector('dialog[open]:not(#files)')) return;
   const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
   const out = [];
   try { for (const entry of entries) await fromEntry(entry, out); } catch (err) { notice(`Could not read the folder: ${err.message}`); }
   addFiles(out);
 });
+$('add-files').onclick = () => $('files').showModal();
+$('files-close').onclick = () => $('files').close();
+$('files').addEventListener('click', (e) => { if (e.target === $('files')) $('files').close(); });
 for (const id of ['pick-files', 'pick-folder']) {
   $(id).addEventListener('change', (e) => {
     addFiles([...e.target.files].map((file) => ({ file, path: `/${file.webkitRelativePath || file.name}` })));
@@ -181,7 +201,7 @@ for (const id of ['pick-files', 'pick-folder']) {
 
 // --- Review ---
 let state = { groups: [], items: [], libraries: [], drives: [] };
-const cards = new Map();
+let card = null; // the disc or the files that are open for a closer look: { id, el, signature }
 const doubles = new Set(); // rows where the "To" episode field is shown
 const base = (path) => path.split('/').at(-1);
 const parent = (path) => path.split('/').slice(0, -1);
@@ -230,7 +250,7 @@ function episodesOf(group, season) {
     api('GET', `groups/${group.id}/season?n=${season}`).then((list) => {
       seasons.set(key, list);
       const now = state.groups.find((g) => g.id === group.id);
-      if (now && cards.has(group.id)) renderCard(now);
+      if (now && card?.id === group.id) renderCard(now);
     }, () => setTimeout(() => seasons.delete(key), 10000));
   }
   return seasons.get(key);
@@ -365,7 +385,7 @@ async function openMenu(groupId) {
     if (item?.extra && item.status === 'review' && (item.rip !== 'pending' || item.selected)) return extraName(item, `menu-title-${title}`);
     if (!item) return h('span', { className: 'soft' }, state.items.some((i) => i.group === groupId && i.rip && i.rip !== 'pending') || !group ? 'Not ripped, as it was not chosen' : 'Removed from the list');
     if (item.rip === 'pending' && !item.selected) return h('span', { className: 'soft' }, 'Not chosen for ripping');
-    if (group?.type !== 'tv') return h('span', { className: 'soft' }, item.rip === 'pending' ? 'Chosen for ripping' : item.status !== 'review' ? 'Under Transfers' : item.rip === 'done' ? 'Ripped' : item.rip === 'failed' ? 'Could not be ripped' : 'Being ripped');
+    if (group?.type !== 'tv') return h('span', { className: 'soft' }, item.rip === 'pending' ? 'Chosen for ripping' : item.status !== 'review' ? 'On its way' : item.rip === 'done' ? 'Ripped' : item.rip === 'failed' ? 'Could not be ripped' : 'Being ripped');
     if (item.status !== 'review') return h('span', { className: 'soft' }, item.dest ? base(item.dest) : '');
     const episodes = episodesOf(group, item.season);
     const change = (e) => act(() => api('PATCH', `items/${item.id}`, { episode: e.target.value, episodeEnd: e.target.value }));
@@ -511,7 +531,7 @@ function fileRow(group, item, alone) {
       h('p', { className: 'name', title: item.dest }, !on ? source : item.dest ? base(item.dest) : group.match ? 'Choose season and episode' : source),
       on && (item.dest || group.match) && h('p', { className: 'soft' }, status, item.rip === 'ripping' && h('span', { id: `rip-text-${item.id}` }, percentOf(item)), status && ' · ', source),
       item.there && h('p', { className: on ? 'warn' : 'soft' }, !on ? `Already on the server: ${item.there}` : item.dest && base(item.dest) === item.there ? 'Already on the server. You will be asked before it is replaced.' : `Already on the server as ${item.there}. Both files would be kept.`),
-      item.readError && h('p', { className: 'warn' }, 'The drive had trouble reading the disc, which may be dirty or scratched. Watch the video before you upload it.'),
+      item.readError && h('p', { className: 'warn' }, 'The drive had trouble reading the disc, which may be dirty or scratched. Watch the video before you send it.'),
       pending && item.hidden && h('p', { className: 'soft' }, group.hidden?.find((t) => t.index === item.title)?.played ? 'Skipped by MakeMKV, but the disc menu plays it' : 'Skipped by MakeMKV'),
       pending && item.copyOf && h('p', { className: 'soft' }, `${Math.round(item.copyOf.part * 100)}% repeats other titles, mostly title ${group.titles?.find((t) => t.index === item.copyOf.title)?.label ?? item.copyOf.title + 1}`),
       on && tracks && h('p', { className: 'soft' }, trackText(tracks)),
@@ -519,8 +539,8 @@ function fileRow(group, item, alone) {
       item.trackNote && h('p', { className: 'warn' }, item.trackNote),
       copyText(item) && h('p', { className: 'soft', id: `copy-text-${item.id}` }, copyText(item)),
       item.copying && h('progress', { id: `copy-${item.id}`, max: 1, value: item.copying.part, 'aria-label': 'Conversion progress' }),
-      item.copyFailed && h('p', { className: 'warn' }, `Could not be converted, and is uploaded as it is on the disc: ${item.copyFailed}`),
-      item.copy && h('p', { className: 'good' }, `Converted for browsers: ${bytes(item.copy.before.size)} became ${bytes(item.copy.after.size)}`),
+      item.copyFailed && h('p', { className: 'warn' }, `Could not be made playable everywhere, and is sent as it is on the disc: ${item.copyFailed}`),
+      item.copy && h('p', { className: 'good' }, `Plays everywhere: ${bytes(item.copy.before.size)} became ${bytes(item.copy.after.size)}`),
       item.copy?.compare?.length > 0 && item.dest && h('p', {}, compareButton(item)),
       item.copy?.notes.map((n) => h('p', { className: 'warn' }, `${n}.`)),
       hardOf(item) === 0 && checkButton(item) && h('p', {}, checkButton(item)),
@@ -570,18 +590,18 @@ function trackRows(group, items) {
     }), type === 'subtitles' && list.length > 1 && h('button', { type: 'button', className: 'link', id: `subs-${group.id}`, onclick: () => save(Object.fromEntries(list.map((t) => [t.key, !on]))) }, on ? 'None' : 'All'));
   });
 }
-const FORMATS = { original: 'As on the disc, MKV', mp4: 'For browsers, MP4' };
+const FORMATS = { original: 'As on the disc (MKV)', mp4: 'Plays everywhere (MP4)' };
 function formatRow(group, items) {
   const open = items.filter((i) => i.rip && !i.copy && !i.copying && !i.copyFailed);
   if (!group.disc || !open.length) return null;
   const select = h('select', { id: `format-${group.id}`, onchange: () => act(() => api('PATCH', `groups/${group.id}`, { format: select.value })) }, Object.entries(FORMATS).map(([value, text]) => h('option', { value }, text)));
   select.value = (open[0].format ?? 'original') === 'original' ? 'original' : 'mp4';
-  return h('div', { className: 'numbering library' }, h('label', {}, 'Format', select), select.value !== 'original' && h('p', { className: 'soft' }, 'Converted after the rip, and uploaded instead of the MKV file.'));
+  return h('div', { className: 'numbering library' }, h('label', {}, 'File type', select), select.value !== 'original' && h('p', { className: 'soft' }, 'Made after the rip, and sent instead of the MKV file.'));
 }
 // Where a title from a disc is with being converted, if it is going to be.
 function copyText(item) {
-  if (item.copying) return [PHASES[item.copying.phase] ?? 'Converting', `${Math.floor(item.copying.part * 100)}%`, item.copying.left && `${span(item.copying.left)} left`, item.copying.speedNow && `${item.copying.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
-  if (item.rip === 'done' && (item.format ?? 'original') !== 'original' && !item.copy && !item.copyFailed) return item.copyWait ?? 'Waiting to be converted for browsers';
+  if (item.copying) return [PHASES[item.copying.phase] ?? 'Making it playable', `${Math.floor(item.copying.part * 100)}%`, item.copying.left && `${span(item.copying.left)} left`, item.copying.speedNow && `${item.copying.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
+  if (item.rip === 'done' && (item.format ?? 'original') !== 'original' && !item.copy && !item.copyFailed) return item.copyWait ?? 'Waiting to be made playable';
   return null;
 }
 const hardOf = (item) => item.copy?.subs.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) ?? 0;
@@ -604,7 +624,7 @@ function stopRipping(id) {
   const stop = () => run(() => api('POST', `groups/${id}/stop`));
   openDialog('Stop ripping?',
     h('p', {}, ripped ? `${titles(ripped)} ripped, ${left} not finished. Do you want to keep what has been ripped?` : sent ? 'The title being ripped is not finished, and will not be kept.' : 'No title is finished yet, so there is nothing to keep.'),
-    sent && h('p', { className: 'soft' }, 'Titles already under Transfers are not affected.'),
+    sent && h('p', { className: 'soft' }, 'Titles that are on their way already are not affected.'),
     h('div', { className: 'buttons' },
       ripped ? h('button', { className: 'primary', onclick: stop }, `Stop and keep ${titles(ripped)}`) : h('button', { className: 'danger', onclick: stop }, 'Stop'),
       ripped > 0 && h('button', { className: 'danger', onclick: () => run(() => api('DELETE', `groups/${id}`)) }, 'Stop and delete all'),
@@ -612,35 +632,44 @@ function stopRipping(id) {
 }
 function footer(group, items) {
   const pending = items.some((i) => i.rip === 'pending');
-  const ripping = items.some((i) => ['waiting', 'ripping'].includes(i.rip));
+  const ripping = ripsNow(items);
   const blocked = !group.match || !state.ready;
+  if (pending) {
+    const off = driveOf(group)?.status !== 'ready' || !items.some((i) => i.selected);
+    const rip = (auto) => () => act(async () => { await api('POST', `groups/${group.id}/rip`, { auto }); closeSheet(); show('home'); });
+    return h('div', { className: 'card-foot' }, h('button', { type: 'button', className: 'link', onclick: closeSheet }, 'Not now'),
+      h('button', { type: 'button', id: `rip-only-${group.id}`, title: 'You send it yourself afterwards', disabled: off, onclick: rip(false) }, 'Only rip'),
+      h('button', { type: 'button', id: `rip-send-${group.id}`, title: 'Each title is sent as soon as it has been ripped', className: 'primary', disabled: off, onclick: rip(true) }, 'Rip and send'));
+  }
   return h('div', { className: 'card-foot' },
-    pending || ripping
-      ? h('label', { className: 'toggle' }, h('input', { type: 'checkbox', role: 'switch', id: `auto-${group.id}`, checked: group.auto, onchange: (e) => act(() => api('PATCH', `groups/${group.id}`, { auto: e.target.checked })) }), 'Upload when ripped')
+    ripping
+      ? h('label', { className: 'toggle' }, h('input', { type: 'checkbox', role: 'switch', id: `auto-${group.id}`, checked: group.auto, onchange: (e) => act(() => api('PATCH', `groups/${group.id}`, { auto: e.target.checked })) }), 'Send when ripped')
       : h('button', { className: 'link danger', onclick: () => {
         const ripped = items.filter((i) => i.rip === 'done').length;
         if (!ripped || confirm(`Delete ${titles(ripped)} already ripped? You will need the disc to rip again.`)) act(() => api('DELETE', `groups/${group.id}`));
       } }, items.length === 1 ? 'Remove' : 'Remove all'),
-    pending ? h('button', { className: 'primary', disabled: driveOf(group)?.status !== 'ready' || !items.some((i) => i.selected), onclick: () => act(async () => {
-      await api('POST', `groups/${group.id}/rip`, { auto: group.auto });
-      if (waitingGroups().length > 1) fold([group.id], true); // makes room for the next disc
-    }) }, group.auto ? 'Rip and upload' : 'Rip')
-      : ripping ? h('button', { className: 'danger', onclick: () => stopRipping(group.id) }, 'Stop ripping')
-        : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, 'Upload'));
+    ripping ? h('button', { className: 'danger', onclick: () => stopRipping(group.id) }, 'Stop ripping')
+      : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, items.length > 1 ? 'Send all' : 'Send'));
 }
-// Cards can be folded to one line that tells how far it is and whether something is needed. Remembered in this browser.
-const folded = new Set(JSON.parse(localStorage.getItem('folded') ?? '[]'));
 const waitingGroups = () => state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
-function fold(ids, on) {
-  for (const id of ids) if (on) folded.add(id); else folded.delete(id);
-  for (const id of folded) if (!state.groups.some((g) => g.id === id)) folded.delete(id);
-  localStorage.setItem('folded', JSON.stringify([...folded]));
-  render();
+// What the disc offers that is right from the start most of the time.
+let moreOpen = localStorage.getItem('more') === 'yes';
+function moreChoices(group, items) {
+  const rows = [trackRows(group, items), formatRow(group, items)].flat().filter(Boolean);
+  if (!rows.length) return null;
+  const named = [group.tracks?.some((x) => x.type === 'audio') && items.some((i) => i.rip === 'pending') && 'audio and subtitles', formatRow(group, items) && 'file type'].filter(Boolean).join(', ');
+  return h('details', { className: 'choices-more', open: moreOpen, ontoggle: (e) => { moreOpen = e.target.open; localStorage.setItem('more', moreOpen ? 'yes' : ''); } }, h('summary', {}, 'More choices', h('span', { className: 'soft' }, `: ${named}`)), rows);
 }
-const foldButton = (group, name) => {
-  const open = !folded.has(group.id);
-  return h('button', { type: 'button', className: 'icon', id: `fold-${group.id}`, icon: open ? 'up' : 'down', title: open ? 'Fold' : 'Open', 'aria-label': `${open ? 'Fold' : 'Open'} ${name}`, 'aria-expanded': String(open), onclick: (e) => { e.stopPropagation(); fold([group.id], open); } });
-};
+// Says so when everything points the same way, so that the user does not have to check it.
+function lengthsFit(group, items) {
+  if (group.type !== 'tv') return false;
+  const chosen = items.filter((i) => i.kind === 'video' && !i.extra && (i.rip !== 'pending' || i.selected));
+  return chosen.length > 1 && chosen.every((i) => {
+    const known = episodesOf(group, i.season).filter((e) => i.episode !== null && e.number >= i.episode && e.number <= i.episodeEnd);
+    const expected = known.length && known.every((e) => e.minutes) ? known.reduce((sum, e) => sum + e.minutes, 0) : 0;
+    return expected > 0 && i.seconds && Math.abs(i.seconds / 60 - expected) <= expected * 0.25;
+  });
+}
 function summary(group, items) {
   const chosen = items.filter((i) => i.rip !== 'pending' || i.selected);
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -650,14 +679,14 @@ function summary(group, items) {
   const there = alreadyThere(items).length;
   const warnings = [group.error, there > 0 && `${count(there, 'title')} already on the server`, !group.match && !group.searching && 'Title not found', group.match && !group.certain && 'Check that the title is right', failed > 0 && `${count(failed, 'title')} could not be ripped`,
     unnumbered > 0 && `Choose episode for ${count(unnumbered, 'title')}`, unread > 0 && `The drive had trouble reading ${count(unread, 'title')}`].filter(Boolean);
-  if (!group.disc) return { text: `${count(items.length, 'file')} ready for review`, warnings, part: null };
+  if (!group.disc) return { text: `${count(items.length, 'file')} ready to send`, warnings, part: null };
   if (items.some((i) => i.rip === 'pending')) return { text: chosen.length ? `Ready to rip ${count(chosen.length, 'title')}` : 'No titles chosen', warnings, part: null };
   // Titles that have been sent on already are part of the whole.
   const all = state.items.filter((i) => i.group === group.id && i.rip);
   const at = nowRipping(all) + 1;
   const sent = all.filter((i) => i.status === 'done').length;
-  const uploaded = sent > 0 && `${sent} uploaded`;
-  if (!all.some((i) => ['waiting', 'ripping'].includes(i.rip))) return { text: [`${count(all.filter((i) => i.rip === 'done').length, 'title')} ripped`, uploaded, !group.auto && 'waiting for you to press Upload'].filter(Boolean).join(' · '), warnings, part: null };
+  const uploaded = sent > 0 && `${sent} sent`;
+  if (!all.some((i) => ['waiting', 'ripping'].includes(i.rip))) return { text: [`${count(all.filter((i) => i.rip === 'done').length, 'title')} ripped`, uploaded, !group.auto && 'ready to send'].filter(Boolean).join(' · '), warnings, part: null };
   const size = all.reduce((sum, i) => sum + i.size, 0);
   const part = size ? all.reduce((sum, i) => sum + i.size * (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped : 0), 0) / size : 0;
   const drive = driveOf(group);
@@ -666,38 +695,13 @@ function summary(group, items) {
   return { warnings, part, time: left?.left ?? '', done: left?.done ?? '',
     text: [`${Math.floor(part * 100)}%`, !at ? (busy ? 'Finding the next title' : 'Waiting for the drive') : all.length > 1 ? `Title ${at} of ${all.length}` : 'Ripping', at > 0 && !all[at - 1].phase && drive?.speed > 0 && `${bytes(drive.speed)}/s`, uploaded, state.drives.length > 1 && drive?.name].filter(Boolean).join(' · ') };
 }
-function foldedCard(group, items) {
-  const m = group.match;
-  const name = m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title';
-  const { text, warnings, part, time, done } = summary(group, items);
-  const from = [group.disc?.label, state.drives.length > 1 && driveOf(group)?.name].filter(Boolean).join(' · ');
-  return h('article', { className: 'panel card folded', onclick: () => fold([group.id], false) },
-    poster(m?.poster, m?.title),
-    // While it rips, the time comes first and the details below the bar.
-    h('div', { className: 'grow' }, ...(part === null ? [h('h3', {}, name), h('p', { id: `sum-${group.id}` }, text), from && h('p', { className: 'soft small' }, from)].filter(Boolean) : [
-      h('div', { className: 'ends' }, h('h3', {}, name), h('strong', { id: `sum-time-${group.id}` }, time)),
-      h('progress', { id: `sum-bar-${group.id}`, max: 1, value: part, 'aria-label': `Rip progress for ${name}` }),
-      h('div', { className: 'ends soft small' }, h('span', { id: `sum-${group.id}` }, text), h('span', { id: `sum-done-${group.id}` }, done))]),
-      warnings.length > 0 && h('p', { className: 'warn' }, warnings.join('. '))),
-    foldButton(group, name));
-}
 function renderCard(group, force) {
   const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
   const signature = JSON.stringify([group, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size, i.format, i.copying?.phase, i.copyWait, i.copyFailed, i.copy]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
-  const old = cards.get(group.id);
-  if (folded.has(group.id)) {
-    const { text, warnings, part, time, done } = summary(group, items);
-    const look = JSON.stringify(['folded', group.match, group.title, warnings, part === null, state.drives.length > 1, driveOf(group)?.name]);
-    if (old?.signature === look) {
-      const put = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
-      put(`sum-${group.id}`, text);
-      if (part !== null) { $(`sum-bar-${group.id}`).value = part; put(`sum-time-${group.id}`, time); put(`sum-done-${group.id}`, done); }
-      return;
-    }
-    return placeCard(group, foldedCard(group, items), look);
-  }
-  if (old && !force && !old.el.classList.contains('folded')) {
-    for (const i of items) if (i.copying && $(`copy-${i.id}`)) { $(`copy-${i.id}`).value = i.copying.part; if ($(`copy-text-${i.id}`).textContent !== copyText(i)) $(`copy-text-${i.id}`).textContent = copyText(i); }
+  const old = card?.id === group.id ? card : null;
+  if (!old) return;
+  if (old.el && !force) {
+    for (const i of items) if (i.copying && $(`copy-${i.id}`)) { $(`copy-${i.id}`).value = i.copying.part; put($(`copy-text-${i.id}`), copyText(i)); }
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; const text = $(`rip-text-${i.id}`); if (text) text.textContent = percentOf(i); }
     if (old.signature === signature) return;
     const active = document.activeElement;
@@ -708,11 +712,11 @@ function renderCard(group, force) {
   const main = items.some((i) => i.dest && !i.extra) ? items.filter((i) => !i.extra) : items;
   const dirs = [...new Set(main.filter((i) => i.dest).map((i) => parent(i.dest).join('/')))];
   const folder = !dirs.length ? null : group.type === 'movie' ? tail(dirs[0].split('/'), 2) : dirs.length === 1 ? tail(dirs[0].split('/'), 3) : tail(parent(dirs[0]), 2);
-  const el = h('article', { className: 'panel card' },
+  const el = h('article', { className: 'card' },
     h('div', { className: 'card-head' },
       poster(m?.poster, m?.title),
       h('div', { className: 'grow' },
-        h('h3', {}, m ? `${m.title}${m.year ? ` (${m.year})` : ''}` : group.title || group.disc?.label || 'Unknown title'),
+        h('h2', { id: 'sheet-title' }, groupName(group)),
         h('p', { className: 'soft' }, group.searching ? 'Looking up the title ...' : [group.type === 'tv' ? 'Show' : 'Movie', group.disc && `DVD: ${group.disc.label}`, state.drives.length > 1 && driveOf(group)?.name].filter(Boolean).join(' · ')),
         (m?.tmdb || m?.imdb || group.menus > 0) && h('div', { className: 'links' },
           m?.tmdb && external(`TMDB ${m.tmdb}`, `https://www.themoviedb.org/${group.type}/${m.tmdb}`, `Open ${m.title} on TMDB`),
@@ -730,28 +734,28 @@ function renderCard(group, force) {
           : !state.libraries.some((l) => l.type === group.type) && h('p', { className: 'pill' }, `Add a library for ${group.type === 'tv' ? 'shows' : 'movies'} under Settings first`),
         group.waits?.length > 0 && h('p', { className: 'pill' }, `Waiting for you. ${group.waits.join('. ')}`),
         group.error && h('p', { className: 'bad' }, group.error)),
-      h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Change title' : 'Find title'),
-      foldButton(group, m?.title ?? (group.title || 'this title'))),
+      h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Wrong title?' : 'Find title')),
     libraryRow(group),
     numbering(group, items),
-    trackRows(group, items),
-    formatRow(group, items),
     skipRow(group, items),
     h('ul', {}, shown.map((i) => fileRow(group, i, shown.length === 1))),
     shortTitles(group, items),
+    lengthsFit(group, items) && h('p', { className: 'more good' }, icon('check'), 'The lengths fit the episodes'),
+    moreChoices(group, items),
     footer(group, items));
   placeCard(group, el, signature);
 }
 function placeCard(group, el, signature) {
-  const old = cards.get(group.id);
-  const focus = old?.el.contains(document.activeElement) ? document.activeElement.id : null;
-  if (old) old.el.replaceWith(el); else $('review').append(el);
-  cards.set(group.id, { el, signature });
+  const focus = card.el?.contains(document.activeElement) ? document.activeElement.id : null;
+  const top = $('sheet-body').scrollTop;
+  $('sheet-body').replaceChildren(el);
+  card = { id: group.id, el, signature };
+  $('sheet-body').scrollTop = top;
   if (focus) $(focus)?.focus();
 }
 
-// --- Transfers ---
-// What Jellyfin has been asked, on both pages.
+// --- What is on its way, and what has been sent ---
+// What Jellyfin has been asked.
 const scanLooks = {};
 function showScan(id) {
   const s = state.scan;
@@ -774,7 +778,7 @@ function transferRow(item) {
   const until = item.deleteAt && new Date(item.deleteAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const status = {
     queued: item.away ? 'Waiting: connect the disk it is on' : receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : copyText(item) ?? 'Waiting',
-    sending: `Uploading, ${percent}% of ${bytes(item.size)}${speedText(item)}`,
+    sending: `Sending, ${percent}% of ${bytes(item.size)}${speedText(item)}`,
     conflict: 'The file already exists on the server',
     done: `Done${item.tilesSent ? ', with timeline images' : ''}${!item.local ? '' : until ? `. Local copy is deleted on ${until}` : '. Local copy is kept'}`,
   }[item.status];
@@ -786,16 +790,16 @@ function transferRow(item) {
       h('p', { className: 'soft' }, tail(parent(item.dest), type === 'tv' ? 3 : 2)),
       h('p', { className: tone }, status),
       item.status === 'done' && item.seen && h('p', { className: { yes: 'good', no: 'warn' }[item.seen] ?? 'soft' }, seenText[item.seen]),
-      item.copyFailed && h('p', { className: 'warn' }, `Not converted: ${item.copyFailed}`),
-      item.copying && item.status === 'queued' && h('progress', { max: 1, value: item.copying.part, 'aria-label': 'Conversion progress' }),
+      item.copyFailed && h('p', { className: 'warn' }, `Sent as it is on the disc: ${item.copyFailed}`),
+      item.copying && item.status === 'queued' && h('progress', { max: 1, value: item.copying.part, 'aria-label': 'Progress' }),
       (item.status === 'sending' || receiving) && h('progress', { max: 100, value: percent, 'aria-label': 'Progress' })),
     h('div', { className: 'buttons' }, compareButton(item), checkButton(item),
       item.tiles > 0 && (item.status !== 'done' || item.local) && button('tiles', 'Show timeline images', 'link'),
       item.status === 'done' ? item.local && [button('remove', 'Delete copy', 'link danger'), button('resend', 'Send again')]
         : [button('remove', 'Cancel', 'link danger'), item.status === 'conflict' && button('overwrite', 'Overwrite'), item.error && button('retry', 'Try now')]));
 }
-// The listener sits on the list, so no click is lost when the rows are redrawn.
-$('transfers').addEventListener('click', (e) => {
+// The listener sits on the page, so no click is lost when the rows are redrawn.
+$('home').addEventListener('click', (e) => {
   const { act: action, id } = e.target.dataset;
   const item = state.items.find((i) => i.id === id);
   if (action === 'tiles') { if (item) openTiles(state.groups.find((g) => g.id === item.group), item); }
@@ -808,11 +812,12 @@ function drivePanel(id) {
   const button = (text, onclick) => h('button', { type: 'button', onclick }, text);
   const p = {
     name: h('h2'), text: h('p', { role: 'status' }), time: h('p'),
+    open: h('button', { type: 'button', className: 'primary', onclick: () => openSheet(state.drives.find((d) => d.id === id)?.group) }, 'Check and rip'),
     menu: button('Show disc menu', () => openMenu(state.drives.find((d) => d.id === id)?.group)),
     rescan: button('Read again', () => act(() => api('POST', `drives/${id}/rescan`))),
     eject: button('Eject', () => act(() => api('POST', `drives/${id}/eject`))),
   };
-  p.el = h('section', { className: 'panel' }, h('span', { className: 'badge', icon: 'disc' }), h('div', { className: 'grow' }, p.name, p.text, p.time), h('div', { className: 'buttons' }, p.menu, p.rescan, p.eject));
+  p.el = h('section', { className: 'panel' }, h('span', { className: 'badge', icon: 'disc' }), h('div', { className: 'grow' }, p.name, p.text, p.time), h('div', { className: 'buttons' }, p.menu, p.rescan, p.eject, p.open));
   return p;
 }
 // What happened to the disc that was in the drive last, until the next one is inserted.
@@ -827,7 +832,7 @@ function lastText(last) {
 function renderDrives() {
   for (const [id, p] of drivePanels) if (!state.drives.some((d) => d.id === id)) { p.el.remove(); drivePanels.delete(id); }
   for (const { id, name, status, label, group, error, ok, open, last, note, left } of state.drives) {
-    if (!drivePanels.has(id)) { drivePanels.set(id, drivePanel(id)); $('sources').append(drivePanels.get(id).el); }
+    if (!drivePanels.has(id)) { drivePanels.set(id, drivePanel(id)); $('drives').append(drivePanels.get(id).el); }
     const p = drivePanels.get(id);
     const titles = state.items.filter((i) => i.group === group && i.rip);
     const at = nowRipping(titles) + 1;
@@ -847,12 +852,340 @@ function renderDrives() {
     p.menu.hidden = !menus || !['ready', 'ripping', 'finished'].includes(status);
     p.menu.disabled = menus === 'reading';
     p.menu.textContent = menus === 'reading' ? 'Reading menu ...' : 'Show disc menu';
+    const waits = state.items.some((i) => i.group === group && i.status === 'review');
+    p.open.hidden = !waits || !['ready', 'ripping'].includes(status);
+    put(p.open, status === 'ready' ? 'Check and rip' : 'Open');
+    p.open.classList.toggle('primary', status === 'ready');
     p.rescan.hidden = !['ready', 'finished', 'error'].includes(status);
     p.eject.hidden = status === 'ripping' || Boolean(open);
   }
-  $('sources').classList.toggle('many', state.drives.length > 1);
 }
-// --- Full auto ---
+// --- The bar: how far everything has come ---
+const atClock = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function put(el, text) { if (el.textContent !== text) el.textContent = text; }
+const waitingJobs = () => state.reformat.jobs.filter((j) => ['waiting', 'fetched'].includes(j.status) || j.reread === 'waiting');
+// Why nothing moves, when something should.
+function stuck() {
+  const { paused, trouble, jobs } = state.reformat;
+  const moving = state.drives.some((d) => d.status === 'ripping') || state.items.some((i) => i.status === 'sending' || i.copying || i.received < i.size) || jobs.some(jobBusy);
+  if (moving) return null;
+  const item = state.items.find((i) => i.status === 'queued' && (i.away || i.error));
+  return item ? (item.away ? 'Connect the disk the files are on' : item.error) : !paused && waitingJobs().length ? trouble : null;
+}
+function renderRing(needs) {
+  const { count, part, left } = state.work;
+  const { paused, jobs } = state.reformat;
+  const waits = stuck();
+  const others = state.drives.some((d) => d.status === 'ripping') || state.items.some((i) => i.status === 'sending');
+  const halted = paused && waitingJobs().length > 0;
+  const percent = count ? Math.min(99, Math.floor(part * 100)) : 100;
+  const look = !count ? 'done' : waits ? 'waits' : halted && !others && !jobs.some(jobBusy) ? 'paused' : 'works';
+  const [title, text] = { done: needs ? ['Your turn', needs === 1 ? '1 thing needs you' : `${needs} things need you`] : ['All done', 'Insert a disc'], waits: ['Waiting', waits], paused: ['Paused', 'Press play to go on'],
+    works: ['Working', halted ? 'The library is paused' : left ? `Done at ${atClock(left)}` : `${count} in progress`] }[look];
+  $('ring').className = look;
+  put($('ring-number'), { done: needs ? String(needs) : 'OK', waits: '!' }[look] ?? `${percent}%`);
+  put($('ring-text').firstElementChild, title);
+  put($('ring-text').lastElementChild, text);
+  $('ring').title = text;
+  $('ring').querySelector('.part').setAttribute('stroke-dasharray', `${percent} 200`);
+  $('ring').setAttribute('aria-label', `${title}. ${text}${count ? `. ${percent}%` : ''}. Go to Home`);
+  const can = halted || waitingJobs().length > 0;
+  const name = paused ? 'Go on' : 'Pause';
+  $('pause').hidden = !can;
+  if ($('pause').dataset.name !== name) {
+    $('pause').dataset.name = name;
+    $('pause').title = paused ? 'Go on making films playable' : 'Pause making films playable. What is being worked on is finished first';
+    $('pause').setAttribute('aria-label', $('pause').title);
+    $('pause').replaceChildren(icon(paused ? 'play' : 'pause'));
+  }
+  $('needs-count').hidden = !needs;
+  put($('needs-count'), String(needs));
+}
+
+// --- Home ---
+// Rows in a list. One that looks the same is kept, so that no click or focus is lost; `live` changes what moves all the time.
+function lines(list, rows) {
+  const old = new Map([...list.children].map((el) => [el.dataset.key, el]));
+  const held = list.contains(document.activeElement) ? document.activeElement : null;
+  const key = held?.closest('[data-key]')?.dataset.key;
+  const nth = held ? [...held.closest('[data-key]').querySelectorAll('button, a')].indexOf(held) : -1;
+  rows.forEach((row, n) => {
+    let el = old.get(row.key);
+    const look = JSON.stringify(row.look);
+    if (el?.dataset.look !== look) {
+      const fresh = row.build();
+      fresh.dataset.key = row.key;
+      fresh.dataset.look = look;
+      if (el) el.replaceWith(fresh);
+      el = fresh;
+      old.set(row.key, el);
+    }
+    if (list.children[n] !== el) list.insertBefore(el, list.children[n] ?? null);
+    row.live?.(el);
+  });
+  while (list.children.length > rows.length) list.lastElementChild.remove();
+  if (held && !held.isConnected) [...list.children].find((el) => el.dataset.key === key)?.querySelectorAll('button, a')[nth]?.focus();
+  list.hidden = !rows.length;
+}
+const openRows = new Set(); // lines on the front page that show their details
+const toggleRow = (key) => { if (openRows.has(key)) openRows.delete(key); else openRows.add(key); render(); };
+// What the user has said no to for now. Remembered in this browser.
+const hushed = new Set(JSON.parse(localStorage.getItem('hushed') ?? '[]'));
+function hush(ids) {
+  for (const id of ids) hushed.add(id);
+  const there = JSON.stringify([state.items.map((i) => i.id), state.reformat.jobs.map((j) => j.id), state.server.map((d) => d.names)]);
+  for (const id of hushed) if (!there.includes(id.split(':')[1])) hushed.delete(id);
+  localStorage.setItem('hushed', JSON.stringify([...hushed]));
+  render();
+}
+const loud = (kind) => (x) => !hushed.has(`${kind}:${x.id}`);
+const plain = (name) => name.replace(/\.[^.]+$/, '').replace(/ - Browser$/, '');
+// Episodes of one season are shown together.
+function seasonOf(name) {
+  const [, title, season] = /^(.*?) S(\d+)E\d/.exec(name) ?? [];
+  return title ? { key: `${title} ${season}`, name: `${title}, ${Number(season) ? `season ${Number(season)}` : 'specials'}`, many: 'episode' } : { key: plain(name), name: plain(name), many: 'video' };
+}
+function gather(list) {
+  const all = new Map();
+  for (const x of list) {
+    const season = seasonOf(x.name);
+    if (!all.has(season.key)) all.set(season.key, { ...season, list: [] });
+    all.get(season.key).list.push(x);
+  }
+  return [...all.values()];
+}
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const groupItems = (group) => state.items.filter((i) => i.group === group.id && i.status === 'review');
+const groupName = (group) => (group.match ? `${group.match.title}${group.match.year ? ` (${group.match.year})` : ''}` : group.title || group.disc?.label || 'Unknown title');
+// Everything that is done, or will be, without the user.
+const byItself = (group, items) => group.auto && group.match && !group.waits?.length && !group.error && items.some((i) => i.rip && i.rip !== 'pending') && !items.some((i) => i.rip === 'failed' || (group.type === 'tv' && i.rip !== 'pending' && !i.extra && (i.season === null || i.episode === null)));
+const ripsNow = (items) => items.some((i) => ['waiting', 'ripping'].includes(i.rip));
+
+// Everything that waits for the user, the most important first.
+function needsYou() {
+  const rows = [];
+  const add = (key, name, text, button, go, more = {}) => rows.push({ key, name, text, button, go, ...more });
+  const { reformat } = state;
+  if (!state.ready) add('setup', 'Finish the setup', 'Tell where your movies and shows are, and add the key for titles.', 'Open Settings', () => openSettings(), { icon: 'gear', primary: true });
+  if (state.space?.away) add('away', `The disk ${state.space.name} is not connected`, 'Nothing is ripped until it is back, or you choose another.', 'Look', () => openSettings('copies'), { icon: 'server', tone: 'bad' });
+  for (const d of state.drives) if (d.status === 'error') add(`drive-${d.id}`, d.name, d.error, 'Look', () => show('add'), { icon: 'disc', tone: 'bad' });
+  const groups = waitingGroups().map((group) => ({ group, items: groupItems(group) }));
+  // A disc that can be ripped keeps a drive waiting, so it comes first.
+  const first = ({ items }) => (items.some((i) => i.rip === 'pending') ? 0 : 1);
+  for (const { group, items } of groups.sort((a, b) => first(a) - first(b))) {
+    const { text, warnings } = summary(group, items);
+    const ripping = ripsNow(items);
+    const pending = items.some((i) => i.rip === 'pending');
+    const wrong = [...warnings, ...(group.waits ?? [])].filter((w, n, all) => all.indexOf(w) === n);
+    if (ripping ? !wrong.length : byItself(group, items)) continue;
+    const hard = items.reduce((sum, i) => sum + hardOf(i), 0);
+    const from = group.disc && [group.disc.label, state.drives.length > 1 && driveOf(group)?.name].filter(Boolean).join(', ');
+    add(`group-${group.id}`, groupName(group), ripping ? 'You can do it while it rips' : [text, from].filter(Boolean).join(' · '), pending ? 'Check and rip' : ripping ? 'Look' : 'Check and send', () => openSheet(group.id),
+      { poster: group.match?.poster ?? null, icon: group.disc ? 'disc' : 'film', primary: !ripping, warn: [...wrong, hard > 0 && `${plural(hard, 'subtitle')} to check`].filter(Boolean).join('. ') });
+  }
+  for (const i of state.items.filter((x) => x.status === 'conflict')) add(`conflict-${i.id}`, base(i.dest), 'The file already exists on the server', 'Overwrite', () => act(() => api('POST', `items/${i.id}/overwrite`)), { icon: 'warn', cancel: () => act(() => api('DELETE', `items/${i.id}`)) });
+  if (state.auto.rip && state.auto.upload && !state.auto.accepted) add('auto', 'Your language settings have changed', 'Movies wait until you accept them.', 'Look at them', openAuto, { icon: 'bolt' });
+  const dirty = state.discs.filter((d) => d.state !== 'skipped');
+  if (dirty.length) add('dirty', dirty.length === 1 ? `Clean ${dirty[0].title || dirty[0].label || 'a disc'} and insert it again` : `Clean ${dirty.length} discs and insert them again`, 'The drive could not read everything. Only what is missing is ripped.', 'Look', () => openList('dirty'), { icon: 'scratched' });
+  const ready = reformat.jobs.filter((j) => j.status === 'ready' && !j.reread);
+  if (ready.length) add('ready', ready.length === 1 ? plain(ready[0].name) : `${ready.length} films are ready`, ready.length === 1 ? 'Plays everywhere now. Watch it, and put it in your library.' : 'They play everywhere now. Put them in your library.', 'Look', () => openList('ready'), { icon: 'film', primary: true });
+  const failed = reformat.jobs.filter((j) => j.status === 'failed');
+  if (failed.length) add('failed', failed.length === 1 ? plain(failed[0].name) : `${failed.length} films could not be made playable`, failed[0].error, 'Look', () => openList('failed'), { icon: 'warn', tone: 'bad' });
+  const hard = finished().filter((x) => x.hard > 0 && loud('hard')(x));
+  for (const s of gather(hard)) {
+    const n = s.list.reduce((sum, x) => sum + x.hard, 0);
+    add(`hard-${s.key}`, s.name, `${plural(n, 'subtitle was', 'subtitles were')} hard to read${s.list.length > 1 ? `, in ${plural(s.list.length, s.many)}` : ''}.`, 'Check', () => (s.list.length === 1 ? correctText(s.list[0].check) : openList('hard', s.key)), { icon: 'text', hush: s.list.map((x) => `hard:${x.id}`) });
+  }
+  const lost = finished().filter((x) => x.seen === 'no' && loud('lost')(x));
+  if (lost.length) add('lost', `Jellyfin has not found ${lost.length === 1 ? plain(lost[0].name) : `${lost.length} videos`}`, 'Look for the title in Jellyfin, and check that the library uses this folder.', 'Look', () => openList('lost'), { icon: 'search', hush: lost.map((x) => `lost:${x.id}`) });
+  for (const d of state.server) if (d.free < 10e9 && !hushed.has(`space:${d.names.join(', ')}`)) add(`space-${d.names}`, 'Your library is almost full', `${bytes(d.free)} free in ${d.names.join(', ')}`, 'Look', () => show('add'), { icon: 'server', tone: 'bad', hush: [`space:${d.names.join(', ')}`] });
+  return rows;
+}
+function needLine(row) {
+  const { key, name, text, warn, button, go, primary, tone = 'soft', poster: picture, icon: sign, hush: ids, cancel } = row;
+  return { key, look: [name, text, warn, button, primary, tone, picture, ids], build: () => h('li', { className: 'line' },
+    picture ? poster(picture, name) : h('span', { className: `badge amber${tone === 'bad' ? ' red' : ''}`, icon: sign }),
+    h('div', { className: 'grow' }, h('h3', {}, name), text && h('p', { className: tone }, text), warn && h('p', { className: 'warn' }, warn)),
+    h('div', { className: 'buttons' }, ids && h('button', { type: 'button', className: 'link quiet', onclick: () => hush(ids) }, 'Not now'), cancel && h('button', { type: 'button', className: 'link danger', onclick: cancel }, 'Forget it'),
+      h('button', { type: 'button', className: primary ? 'primary' : '', onclick: go }, button))) };
+}
+
+// What is done, from discs and files as well as from the library, in one form.
+const finished = () => [
+  ...state.items.filter((i) => i.status === 'done').map((i) => ({ id: i.id, name: base(i.dest), at: i.finished ?? 0, seen: i.seen, hard: i.kind === 'video' ? hardOf(i) : 0, item: i, check: { id: i.id, name: base(i.dest), status: 'sent' } })),
+  ...state.reformat.jobs.filter((j) => j.status === 'sent').map((j) => ({ id: j.id, name: j.name, at: j.finished ?? 0, seen: j.seen, hard: j.reread ? 0 : j.hard, job: j, check: j })),
+].sort((a, b) => b.at - a.at);
+
+// Lists in a window, which follow along while it is open.
+let listing = null; // { kind, key, look }
+const LISTS = {
+  dirty: () => ({ title: 'Discs to clean', rows: state.discs.filter((d) => d.state !== 'skipped').map(discRow) }),
+  skipped: () => ({ title: 'Skipped discs', rows: state.discs.filter((d) => d.state === 'skipped').map(discRow) }),
+  ready: () => {
+    const rows = state.reformat.jobs.filter((j) => j.status === 'ready');
+    return { title: 'Ready for your library', rows: rows.map(jobRow), foot: rows.length > 0 && h('button', { type: 'button', className: 'primary', onclick: () => act(() => api('POST', 'reformat/send', {})) }, rows.length === 1 ? 'Put it in the library' : 'Put all in the library') };
+  },
+  failed: () => {
+    const rows = state.reformat.jobs.filter((j) => j.status === 'failed');
+    return { title: 'Could not be made playable', rows: rows.map(jobRow), foot: rows.length > 1 && h('button', { type: 'button', onclick: () => act(async () => { for (const j of rows) await api('POST', 'reformat/retry', { id: j.id }); }) }, 'Try all again') };
+  },
+  hard: (key) => ({ title: 'Check subtitles', rows: finished().filter((x) => x.hard > 0 && seasonOf(x.name).key === key).map((x) => h('li', { className: 'line' }, h('div', { className: 'grow' }, h('p', { className: 'name' }, plain(x.name)), h('p', { className: 'soft' }, `${plural(x.hard, 'subtitle')} to check`)), h('button', { type: 'button', onclick: () => correctText(x.check, () => openList('hard', key)) }, 'Check'))) }),
+  lost: () => ({ title: 'Not found in Jellyfin', text: 'The files are in your library. Look for the title in Jellyfin, and check that the library there uses this folder.', rows: finished().filter((x) => x.seen === 'no').map((x) => h('li', { className: 'line' }, h('div', { className: 'grow' }, h('p', { className: 'name' }, plain(x.name))))) }),
+};
+const listLook = (kind) => JSON.stringify([state.discs, kind !== 'dirty' && kind !== 'skipped' && [state.reformat.jobs.filter((j) => ['ready', 'failed', 'sent'].includes(j.status)).map((j) => ({ ...j, part: 0, left: 0 })), state.items.filter((i) => i.status === 'done').map((i) => [i.id, i.seen, hardOf(i)])]]);
+function openList(kind, key) {
+  const { title, text, rows, foot } = LISTS[kind](key);
+  if (!rows.length) { if (listing) closeDialog(); return; }
+  openDialog(title, text && h('p', { className: 'soft' }, text), h('ul', { className: 'inside' }, rows), foot && h('div', { className: 'buttons go' }, foot));
+  listing = { kind, key, look: listLook(kind) };
+}
+
+// How far something is, step by step: [name, part, text under it].
+function stepBars(steps) {
+  const now = steps.findIndex(([, part]) => part < 1);
+  return h('ol', { className: 'steps-row' }, steps.map(([name], n) => h('li', { className: n < now || now < 0 ? 'past' : n === now ? 'now' : '' }, h('span', { className: 'track' }, h('i')), h('span', { className: 'step' }, name))));
+}
+function moveBars(el, steps) {
+  const now = steps.findIndex(([, part]) => part < 1);
+  [...el.querySelectorAll('.steps-row > li')].forEach((li, n) => {
+    const part = Math.min(1, steps[n][1]);
+    li.className = now < 0 || part >= 1 ? 'past' : n === now || part > 0 ? 'now' : '';
+    li.querySelector('i').style.width = `${(part * 100).toFixed(1)}%`;
+    li.setAttribute('aria-label', `${steps[n][0]}, ${Math.floor(part * 100)}%`);
+  });
+}
+function workLine({ key, name, steps, time = '', text = '', tone = 'soft', open, details, cancel, look = [] }) {
+  const shown = openRows.has(key);
+  return { key, look: [name, steps.map(([s]) => s), tone, Boolean(open), shown, shown && look],
+    build: () => h('li', { className: 'work' }, h('div', { className: 'line' },
+      h('div', { className: 'grow' }, h('div', { className: 'ends' }, h('h3', {}, name), h('span', { className: 'soft small when' })), stepBars(steps), h('p', { className: `${tone} small what` })),
+      open && h('button', { type: 'button', onclick: open }, 'Open'),
+      details && h('button', { type: 'button', className: 'icon', icon: shown ? 'up' : 'down', title: shown ? 'Hide the details' : 'Show the details', 'aria-label': `${shown ? 'Hide' : 'Show'} the details of ${name}`, 'aria-expanded': String(shown), onclick: () => toggleRow(key) }),
+      cancel && h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Cancel', 'aria-label': `Cancel ${name}`, onclick: cancel })),
+    shown && details && h('ul', { className: 'inside' }, details())),
+    live: (el) => { moveBars(el, steps); put(el.querySelector('.when'), time); put(el.querySelector('.what'), text); el.querySelector('.what').hidden = !text; } };
+}
+// A disc, or files that were added together.
+function groupWork(group) {
+  const all = state.items.filter((i) => i.group === group.id && i.status !== 'conflict' && (!i.rip || i.rip !== 'pending'));
+  const review = all.filter((i) => i.status === 'review');
+  const moving = all.filter((i) => ['queued', 'sending'].includes(i.status));
+  const ripping = ripsNow(review);
+  const receiving = all.some((i) => i.received < i.size && !i.rip);
+  if (!ripping && !moving.length && !receiving && !(review.length && byItself(group, review))) return null;
+  const whole = all.reduce((sum, i) => sum + i.size, 0) || 1;
+  const share = (one) => all.reduce((sum, i) => sum + i.size * Math.min(1, one(i)), 0) / whole;
+  const disc = all.some((i) => i.rip);
+  const makes = all.some((i) => i.rip && !i.copyFailed && (i.format ?? 'original') !== 'original');
+  const yours = review.length > 0 && !group.auto;
+  const steps = [disc ? ['Rip', share((i) => (i.rip === 'done' ? 1 : i.rip === 'ripping' ? i.ripped ?? 0 : 0))] : ['Receive', share((i) => i.received / i.size)],
+    makes && ['Make playable', share((i) => (i.status === 'done' || i.copy || i.copyFailed || (i.format ?? 'original') === 'original' ? (i.rip === 'done' ? 1 : 0) : i.copying?.part ?? 0))],
+    [yours ? 'Send, when you have checked it' : 'Send', share((i) => (i.status === 'done' ? 1 : i.status === 'sending' ? i.sent / i.size : 0))]].filter(Boolean);
+  const sum = ripping ? summary(group, review) : null;
+  const sending = moving.find((i) => i.status === 'sending');
+  const wrong = moving.find((i) => i.error || i.away);
+  const copying = all.find((i) => i.copying);
+  const text = ripping ? sum.text : sending ? `Sending ${moving.length > 1 ? `${plural(moving.length, 'file')}, ` : ''}${bytes(moving.reduce((n, i) => n + i.size - (i.sent ?? 0), 0))} left${speedText(sending) || ''}`
+    : copying ? copyText(copying) : wrong ? (wrong.away ? 'Connect the disk it is on' : `Tries again by itself: ${wrong.error}`) : moving.map(copyText).find(Boolean) ?? (receiving ? 'Receiving from your browser' : 'Waiting for its turn');
+  return workLine({ key: `work-${group.id}`, name: groupName(group), steps, text, tone: wrong && !sending && !ripping && !copying ? 'warn' : 'soft', time: sum?.time ? [sum.time, sum.done.toLowerCase()].filter(Boolean).join(', ') : '',
+    open: review.length > 0 && (() => openSheet(group.id)), details: moving.length > 0 && (() => moving.map(transferRow)), look: [moving, state.drawing, moving.length && state.speed] });
+}
+const INNER = { turn: 0, fetching: 0, fetched: 0, reading: 0.02, subtitles: 0.05, checking: 0.12, converting: 0.15, comparing: 0.92 };
+function jobWork(job) {
+  const part = job.part ?? 0;
+  const order = ['waiting', 'fetched', 'working', 'outbox', 'sending', 'sent'].indexOf(job.status);
+  const made = job.status === 'working' && job.phase !== 'fetching' ? (INNER[job.phase] ?? 0) + part * ({ subtitles: 0.07, checking: 0.03, converting: 0.77, comparing: 0.08 }[job.phase] ?? 0) : order > 2 ? 1 : 0;
+  const steps = job.reread ? [!state.reformat.local && ['Fetch', job.phase === 'fetching' ? part : job.phase === 'turn' ? 0 : 1], ['Read the subtitles', ['fetching', 'turn', 'fetched'].includes(job.phase) ? 0 : part]].filter(Boolean)
+    : [!state.reformat.local && ['Fetch', job.status === 'working' && job.phase === 'fetching' ? part : 1], ['Make playable', made], [job.auto || order > 2 ? 'Send' : 'Send, when you have seen it', job.status === 'sending' ? part : 0]].filter(Boolean);
+  return workLine({ key: `job-${job.id}`, name: plain(job.name), steps, text: jobText(job), tone: job.error ? 'warn' : 'soft', cancel: () => act(() => api('DELETE', `reformat/${job.id}`)) });
+}
+function working() {
+  const { jobs, gain } = state.reformat;
+  const rows = state.groups.map(groupWork).filter(Boolean);
+  const now = jobs.filter((j) => jobBusy(j) || j.status === 'outbox');
+  rows.push(...now.sort((a, b) => Number(b.status === 'working') - Number(a.status === 'working')).map(jobWork));
+  const rest = waitingJobs().filter((j) => !now.includes(j)).sort((a, b) => Number(Boolean(b.first)) - Number(Boolean(a.first)));
+  if (rest.length) {
+    const open = openRows.has('waiting');
+    const only = (statuses) => rest.some((j) => statuses.includes(j.status));
+    const next = rest.find((j) => j.first) ?? rest.find((j) => j.status === 'fetched') ?? rest[0];
+    rows.push({ key: 'waiting', look: [rest.map((j) => [j.id, j.status, j.reread, j.first]), open, gain], build: () => h('li', { className: 'work' },
+      h('button', { type: 'button', className: 'line fold', 'aria-expanded': String(open), onclick: () => toggleRow('waiting') }, h('span', { className: 'badge', icon: 'clock' }),
+        h('span', { className: 'grow' }, h('span', { className: 'name' }, rest.length === 1 ? '1 more is waiting' : `${rest.length} more are waiting`), h('span', { className: 'soft block' }, `Next: ${plain(next.name)}`)), icon(open ? 'up' : 'down')),
+      open && h('ul', { className: 'inside' }, rest.map(jobRow)),
+      open && h('div', { className: 'card-foot' }, h('p', { className: 'soft small grow' }, gain ? gain < 1.1 ? 'One film is made playable at a time, as two are not faster on this machine.' : `Two films are made playable at a time. Measured on this machine, that gets ${Math.round(gain * 100 - 100)}% more done.` : ''),
+        only(['waiting', 'fetched']) && h('button', { type: 'button', className: 'link danger', onclick: () => { if (confirm('Remove all those that are waiting? Nothing happens to your films.')) act(() => api('POST', 'reformat/stop', {})); } }, 'Remove those waiting'))) });
+  }
+  return rows;
+}
+const LATEST = 6;
+let allDone = false; // whether everything that is done is shown, or only the latest
+function doneRows() {
+  const all = gather(finished());
+  const rows = (allDone ? all : all.slice(0, LATEST)).map((s) => {
+    const key = `done-${s.key}`;
+    const open = openRows.has(key);
+    const count = (one) => s.list.filter(one).length;
+    const videos = s.list.filter((x) => x.job || x.item.kind === 'video');
+    const everywhere = s.list.some((x) => x.job) && s.list.every((x) => x.job || x.item.copy);
+    const seen = videos.length && videos.every((x) => x.seen === 'yes') ? 'In Jellyfin' : count((x) => x.seen === 'no') ? 'Jellyfin has not found all of it' : videos.some((x) => x.seen) ? 'Waiting for Jellyfin' : 'In your library';
+    const hard = s.list.reduce((sum, x) => sum + (x.hard ?? 0), 0);
+    const text = [s.many === 'episode' && plural(videos.length, 'episode'), everywhere && 'Plays everywhere', seen, hard > 0 && `${plural(hard, 'subtitle')} to check`].filter(Boolean).join(' · ');
+    return { key, look: [s.name, text, open, open && s.list], build: () => h('li', { className: 'work' },
+      h('button', { type: 'button', className: 'line fold', 'aria-expanded': String(open), onclick: () => toggleRow(key) }, h('span', { className: 'tick-sign', icon: 'check' }), h('span', { className: 'grow' }, h('span', { className: 'name' }, s.name), h('span', { className: 'soft block' }, text)), icon(open ? 'up' : 'down')),
+      open && h('ul', { className: 'inside' }, [...s.list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).map((x) => (x.job ? jobRow(x.job) : transferRow(x.item))))) };
+  });
+  const skipped = state.discs.filter((d) => d.state === 'skipped').length;
+  if (skipped) rows.push({ key: 'skipped', look: [skipped], build: () => h('li', { className: 'line' }, h('span', { className: 'tick-sign', icon: 'disc' }), h('div', { className: 'grow' }, h('p', { className: 'name' }, `${plural(skipped, 'disc was', 'discs were')} skipped`), h('p', { className: 'soft' }, 'You have them already.')), h('button', { type: 'button', onclick: () => openList('skipped') }, 'Look')) });
+  if (all.length > LATEST) rows.push({ key: 'all', look: [allDone, all.length], build: () => h('li', { className: 'more' }, h('button', { type: 'button', className: 'link', 'aria-expanded': String(allDone), onclick: () => { allDone = !allDone; render(); } }, icon(allDone ? 'up' : 'down'), allDone ? `Show only the latest ${LATEST}` : `Show all ${all.length}`)) });
+  return rows;
+}
+function renderHome(needs) {
+  put($('home-title'), !needs.length ? 'Nothing needs you' : needs.length === 1 ? '1 thing needs you' : `${needs.length} things need you`);
+  const work = working();
+  put($('home-text'), work.length ? 'The rest takes care of itself.' : needs.length ? 'Nothing else is going on.' : 'Insert a disc, or choose something in your library.');
+  lines($('needs'), needs.map(needLine));
+  const { paused, trouble } = state.reformat;
+  const { left } = state.work;
+  $('working-section').hidden = !work.length;
+  const halted = paused && waitingJobs().length > 0;
+  $('working-note').className = `grow ${trouble ? 'bad' : halted ? 'warn' : 'soft'}`;
+  put($('working-note'), trouble ? `Waiting: ${trouble}` : halted ? `Your library is paused${state.reformat.jobs.some(jobBusy) ? '. What is being worked on is finished first' : ''}` : left ? `All done around ${atClock(left)}` : '');
+  lines($('working'), work);
+  const done = doneRows();
+  $('done-section').hidden = !done.length && !state.scan;
+  $('clear-done').hidden = !state.items.some((i) => i.status === 'done' && !i.local) && !state.reformat.jobs.some((j) => j.status === 'sent');
+  lines($('done'), done);
+  showScan('scan');
+}
+// Clears everything that is done. Subtitles cannot be corrected here afterwards.
+function clearDone() {
+  const work = async () => { await api('DELETE', 'done'); if (state.reformat.jobs.some((j) => j.status === 'sent')) await api('POST', 'reformat/clear', { sent: true }); };
+  const hard = finished().filter((x) => x.hard > 0 && (x.job || !x.item.local)).length;
+  const again = state.reformat.jobs.filter((j) => j.status === 'sent' && j.reread).length;
+  if (!hard && !again) return act(work);
+  return openDialog('Clear list', hard > 0 && h('p', {}, `${videos(hard)} ${hard === 1 ? 'has' : 'have'} subtitles you have not checked. After this you can only correct them in a text editor.`),
+    again > 0 && h('p', {}, `The subtitles of ${videos(again)} are being read again. That stops.`),
+    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: () => { closeDialog(); act(work); } }, 'Clear')));
+}
+
+// --- The window for one disc, or for files that were added ---
+function openSheet(id) {
+  const group = state.groups.find((g) => g.id === id);
+  if (!group || !groupItems(group).length) return;
+  card = null;
+  $('sheet-body').replaceChildren();
+  card = { id, el: null, signature: null };
+  renderCard(group, true);
+  if (!$('sheet').open) $('sheet').showModal();
+  $('sheet-body').scrollTop = 0;
+}
+const closeSheet = () => $('sheet').close();
+$('sheet').addEventListener('close', () => { card = null; $('sheet-body').replaceChildren(); });
+$('sheet-close').onclick = () => closeSheet();
+$('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) closeSheet(); });
+
+// --- Hands-free ---
 const native = (code) => { try { const n = new Intl.DisplayNames([code], { type: 'language' }).of(code); return n[0].toUpperCase() + n.slice(1); } catch { return langName(code); } };
 let autoLook = '';
 function renderAuto() {
@@ -865,20 +1198,20 @@ function renderAuto() {
   const change = async (e) => {
     if (e.target.checked) { e.target.checked = false; openAuto(); return; }
     await act(() => api('PUT', 'auto', { rip: false }));
-    notice('Full auto is off. A disc that is being ripped is finished first');
+    notice('Hands-free is off. A disc that is being ripped is finished first');
   };
   const used = space && !space.away ? 1 - space.free / space.total : 0;
   $('auto').className = `panel${auto.rip ? ' on' : ''}`;
   $('auto').replaceChildren(...[h('span', { className: 'badge', icon: 'bolt' }),
-    h('div', { className: 'grow' }, h('h2', {}, 'Full auto'),
+    h('div', { className: 'grow' }, h('h2', {}, 'Hands-free'),
       h('p', { className: paused ? 'warn' : 'soft' }, !auto.rip ? 'Just insert discs. The rest happens by itself.' : paused ? 'Your language settings have changed. Movies wait until you accept them. '
-        : auto.upload ? 'On. Insert discs. Movies are uploaded when everything fits.' : 'On. Insert discs, and look through them when you like.', ' ',
+        : auto.upload ? 'On. Insert discs. Movies are sent when everything fits.' : 'On. Insert discs, and look through them when you like.', ' ',
       auto.rip && h('button', { type: 'button', className: 'link inline', onclick: openAuto }, paused ? 'Look at them' : 'How it works'))),
     space?.away && h('p', { className: 'room bad' }, `The disk ${space.name} is not connected`),
     space && !space.away && h('div', { className: 'room' }, h('p', {}, h('strong', {}, space.discs ? `Room for about ${space.discs} DVD${space.discs === 1 ? '' : 's'}` : 'No room for more DVDs')),
       h('div', { className: `gauge${space.discs < 1 ? ' full' : space.discs < 4 ? ' low' : ''}`, role: 'img', 'aria-label': `${bytes(space.free)} free of ${bytes(space.total)}` }, h('i', { style: `width:${(used * 100).toFixed(1)}%` })),
       h('p', { className: 'soft' }, `${bytes(space.free)} free of ${bytes(space.total)}${space.name ? ` on ${space.name}` : ''}`)),
-    h('input', { type: 'checkbox', role: 'switch', id: 'auto-switch', checked: auto.rip, 'aria-label': 'Full auto', onchange: change })].filter(Boolean));
+    h('input', { type: 'checkbox', role: 'switch', id: 'auto-switch', checked: auto.rip, 'aria-label': 'Hands-free', onchange: change })].filter(Boolean));
 }
 // Explains it with pictures and few words, and starts only when the user says so.
 function openAuto() {
@@ -890,41 +1223,31 @@ function openAuto() {
   const needs = h('ul', { className: 'needs' }, ['Right title', 'Right length', 'Your languages', 'No errors', 'Not on the server'].map((t) => h('li', {}, icon('check'), t)));
   const upload = h('input', { type: 'checkbox', role: 'switch', id: 'auto-upload', checked: auto.upload, onchange: () => { more.hidden = !upload.checked; } });
   const more = h('div', { hidden: !auto.upload }, needs, h('p', { className: 'soft' }, 'If just one is missing, the movie waits for you. Shows always wait for you.'));
-  openDialog('Full auto',
+  openDialog('Hands-free',
     h('ol', { className: 'story' },
-      step('disc', 'Insert a DVD', 'In any drive'), step('bolt', 'It rips', 'By itself', 'blue'), step('eject', 'It comes out', 'Insert the next one'), step('moon', 'In the evening', 'Check and upload', 'dark')),
+      step('disc', 'Insert a DVD', 'In any drive'), step('bolt', 'It rips', 'By itself', 'blue'), step('eject', 'It comes out', 'Insert the next one'), step('moon', 'In the evening', 'Check and send', 'dark')),
     h('ul', { className: 'cases' },
       h('li', {}, h('span', { className: 'big red', icon: 'scratched' }), h('div', {}, h('strong', {}, 'Cannot read the disc?'), h('p', { className: 'soft' }, 'It tries again. Then the disc comes out, and you see it in a list. Clean it and insert it again.'))),
       h('li', {}, h('span', { className: 'big green', icon: 'check' }), h('div', {}, h('strong', {}, 'Already have it?'), h('p', { className: 'soft' }, 'The disc is skipped.')))),
-    h('section', { className: 'choices' }, h('div', { className: 'heading' }, h('h3', {}, 'Your languages'), h('button', { type: 'button', className: 'link', onclick: () => { closeDialog(); tab = 'dvd'; $('nav-settings').click(); } }, 'Change')),
+    h('section', { className: 'choices' }, h('div', { className: 'heading' }, h('h3', {}, 'Your languages'), h('button', { type: 'button', className: 'link', onclick: () => { closeDialog(); openSettings('dvd'); } }, 'Change')),
       rule('sound', 'Audio', langs(rules.audioLangs)), rule('text', 'Subtitles', langs(rules.subLangs)),
       rule(rules.otherLangs === 'keep' ? 'check' : 'trash', 'Other languages', rules.otherLangs === 'keep' ? 'Kept' : 'Removed'),
       rule('play', 'Subtitles turned on', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }[rules.subsOn])),
-    h('section', { className: 'choices' }, h('label', { className: 'toggle' }, h('span', { className: 'big blue', icon: 'upload' }), h('span', { className: 'grow' }, h('strong', {}, 'Upload movies by itself'), h('span', { className: 'soft block' }, 'Only when all of this fits')), upload), more),
+    h('section', { className: 'choices' }, h('label', { className: 'toggle' }, h('span', { className: 'big blue', icon: 'upload' }), h('span', { className: 'grow' }, h('strong', {}, 'Send movies by itself'), h('span', { className: 'soft block' }, 'Only when all of this fits')), upload), more),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, icon('close'), 'Cancel'),
       h('button', { type: 'button', className: 'primary', id: 'auto-go', onclick: () => act(async () => { await api('PUT', 'auto', { rip: true, upload: upload.checked, rules }); closeDialog(); }) }, icon('check'), auto.rip ? 'Yes, save' : 'Yes, start')));
 }
 // Discs to clean and insert again, and those that were skipped.
-let againLook = '';
-function renderAgain() {
-  const look = JSON.stringify(state.discs);
-  if (look === againLook) return;
-  againLook = look;
-  $('again-section').hidden = !state.discs.length;
-  const bad = state.discs.filter((d) => d.state !== 'skipped');
-  $('again-section').querySelector('h2').textContent = bad.length ? `Try ${bad.length === 1 ? 'this disc' : `these ${bad.length} discs`} again` : 'Skipped discs';
-  const row = (d) => {
-    const skipped = d.state === 'skipped';
-    const which = d.missing.map((m) => (m.episode ? `S${String(m.season).padStart(2, '0')}E${String(m.episode).padStart(2, '0')}` : `title ${m.label ?? m.title + 1}`)).join(', ');
-    const what = skipped ? `Skipped: ${d.reason.toLowerCase()}` : !d.missing.length ? 'The disc could not be read' : `${d.missing.length} of ${d.total} ${d.total === 1 ? 'title' : 'titles'} missing or damaged: ${which}`;
-    const when = new Date(d.time).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    return h('li', { className: 'disc' }, h('span', { className: `big ${skipped ? 'green' : 'red'}`, icon: skipped ? 'check' : 'scratched' }),
-      h('div', { className: 'grow' }, h('p', { className: 'name' }, d.title ? `${d.title} · ${d.label}` : d.label || 'Disc without a name'), h('p', { className: skipped ? 'soft' : 'warn' }, what),
-        h('p', { className: 'soft' }, [d.drive, when, !skipped && d.missing.length > 0 && d.reason].filter(Boolean).join(' · ')),
-        !skipped && h('p', { className: 'soft' }, d.missing.length ? 'Clean the disc and insert it again. Only what is missing is ripped.' : 'Clean the disc and insert it again, or try another drive.')),
-      h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Remove from the list', 'aria-label': `Remove ${d.label || 'the disc'} from the list`, onclick: () => act(() => api('DELETE', `discs/${d.id}`)) }));
-  };
-  $('again').replaceChildren(...bad.map(row), ...state.discs.filter((d) => d.state === 'skipped').map(row));
+function discRow(d) {
+  const skipped = d.state === 'skipped';
+  const which = d.missing.map((m) => (m.episode ? `S${String(m.season).padStart(2, '0')}E${String(m.episode).padStart(2, '0')}` : `title ${m.label ?? m.title + 1}`)).join(', ');
+  const what = skipped ? `Skipped: ${d.reason.toLowerCase()}` : !d.missing.length ? 'The disc could not be read' : `${d.missing.length} of ${d.total} ${d.total === 1 ? 'title' : 'titles'} missing or damaged: ${which}`;
+  const when = new Date(d.time).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return h('li', { className: 'disc' }, h('span', { className: `big ${skipped ? 'green' : 'red'}`, icon: skipped ? 'check' : 'scratched' }),
+    h('div', { className: 'grow' }, h('p', { className: 'name' }, d.title ? `${d.title} · ${d.label}` : d.label || 'Disc without a name'), h('p', { className: skipped ? 'soft' : 'warn' }, what),
+      h('p', { className: 'soft' }, [d.drive, when, !skipped && d.missing.length > 0 && d.reason].filter(Boolean).join(' · ')),
+      !skipped && h('p', { className: 'soft' }, d.missing.length ? 'Clean the disc and insert it again. Only what is missing is ripped.' : 'Clean the disc and insert it again, or try another drive.')),
+    h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Remove from the list', 'aria-label': `Remove ${d.label || 'the disc'} from the list`, onclick: () => act(() => api('DELETE', `discs/${d.id}`)) }));
 }
 
 // How full the disks are that the films end up on.
@@ -943,9 +1266,6 @@ function renderServer() {
   }));
 }
 
-let lastTransfers = '';
-let allDone = false; // whether every finished upload is shown, or only the latest
-const LATEST = 4;
 const OFF = 'The machine has been turned off. Press its power button to use it again.';
 function renderPower({ off, left }) {
   const show = !off && left !== null;
@@ -959,36 +1279,13 @@ function renderPower({ off, left }) {
 }
 function render() {
   renderPower(state.power);
-  renderDrives();
-  renderAuto();
-  renderAgain();
-  const waiting = waitingGroups();
-  for (const [id, { el }] of cards) if (!waiting.some((g) => g.id === id)) { el.remove(); cards.delete(id); }
-  for (const g of waiting) renderCard(g);
-  $('review-section').hidden = !waiting.length;
-  $('fold-all').hidden = waiting.length < 2;
-  $('fold-all').textContent = waiting.every((g) => folded.has(g.id)) ? 'Open all' : 'Fold all';
-
-  const order = { sending: 0, conflict: 1, queued: 2, done: 3 };
-  const moving = state.items.filter((i) => i.status !== 'review').sort((a, b) => order[a.status] - order[b.status] || (b.finished ?? 0) - (a.finished ?? 0));
-  const signature = JSON.stringify([moving, state.drawing, state.speed, allDone]);
-  if (signature !== lastTransfers) {
-    const focused = document.activeElement.dataset;
-    const { act: action, id } = focused ?? {};
-    const done = moving.filter((i) => i.status === 'done');
-    const hide = done.length > LATEST;
-    const shown = hide && !allDone ? moving.slice(0, moving.length - done.length + LATEST) : moving;
-    $('transfers').replaceChildren(...shown.map(transferRow), ...(hide ? [h('li', { className: 'more' },
-      h('button', { type: 'button', className: 'link', 'data-act': 'all-done', 'data-id': 'all', 'aria-expanded': String(allDone), onclick: () => { allDone = !allDone; render(); } },
-        icon(allDone ? 'up' : 'down'), allDone ? `Show only the latest ${LATEST}` : `Show all ${done.length} finished`))] : []));
-    if (action) $('transfers').querySelector(`[data-act="${action}"][data-id="${id}"]`)?.focus();
-    lastTransfers = signature;
-  }
-  renderServer();
-  $('transfers').hidden = !moving.length;
-  $('transfer-section').hidden = !moving.length && !state.server.length;
-  $('clear-done').hidden = !moving.some((i) => i.status === 'done' && !i.local);
-  showScan('scan');
+  const needs = needsYou();
+  renderRing(needs.length);
+  if (view === 'home') renderHome(needs);
+  if (view === 'add') { renderDrives(); renderAuto(); renderServer(); }
+  if (view === 'library') renderLibrary();
+  if (card) { const group = waitingGroups().find((g) => g.id === card.id); if (group) renderCard(group); else closeSheet(); }
+  if (listing && listing.look !== listLook(listing.kind)) openList(listing.kind, listing.key);
 }
 let offline = false;
 let failing = null; // since when nothing has come through
@@ -998,7 +1295,7 @@ let shown = 0;
 let asking = 0;
 const PATIENCE = 8000; // a phone often loses a request or two, for example when it wakes up
 async function poll() {
-  if (view !== 'queue' && view !== 'reformat') { failing = null; if (offline) { offline = false; notice(); } return; }
+  if (!PAGES.includes(view) || updating) { failing = null; if (offline) { offline = false; notice(); } return; }
   const turn = ++asked;
   asking++;
   try {
@@ -1018,8 +1315,8 @@ async function poll() {
   } finally { asking--; }
   build ??= state.build;
   // JellyUpload has been updated. On a home screen there is no button for loading the page again.
-  if (state.build !== build && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select')) { location.reload(); return; }
-  if (view === 'reformat') renderReformat(); else render();
+  if (state.build !== build && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select') && !document.querySelector('.save:not([hidden])') && !local.length) { location.reload(); return; }
+  render();
 }
 setInterval(() => { if (!asking) poll(); }, 1000);
 document.addEventListener('visibilitychange', () => { failing = null; if (!document.hidden) poll(); }); // a phone stops the clock meanwhile
@@ -1084,7 +1381,7 @@ function drivePicker(value, changed) {
   const timer = setInterval(() => { if (!box.isConnected) clearInterval(timer); else if (box.offsetParent) refresh(); }, 3000);
   return h('div', {}, input, box);
 }
-// Where rips and files are kept until they are uploaded. Takes effect at once.
+// Where rips and files are kept until they have been sent. Takes effect at once.
 function diskPicker() {
   const box = h('div', { className: 'panel group', role: 'radiogroup', 'aria-label': 'Where to keep files', oninput: (e) => e.stopPropagation(), onchange: (e) => e.stopPropagation() }); // not part of what Save changes saves
   let drawn = '';
@@ -1126,9 +1423,9 @@ function diskPicker() {
     const left = seen.files.filter((f) => f.kind === 'left');
     const date = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const why = (f) => ({
-      reformat: 'Being made, or waiting for you', texts: 'Kept until you clear the upload from the list, so that you can correct them',
-      review: 'Ready for review. Upload or remove it on the front page', queued: 'Waiting to be uploaded', ripping: 'Being ripped now',
-      copy: f.deleteAt ? (f.deleteAt <= Date.now() ? 'Uploaded. The copy is deleted in a moment' : `Uploaded. The copy is deleted ${date(f.deleteAt)}`) : 'Uploaded. The copy is kept until you remove it',
+      reformat: 'Being made, or waiting for you', texts: 'Kept until you clear the list of what is done, so that you can correct them',
+      review: 'Waits for you on Home', queued: 'Waiting to be sent', ripping: 'Being ripped now',
+      copy: f.deleteAt ? (f.deleteAt <= Date.now() ? 'Sent. The copy is deleted in a moment' : `Sent. The copy is deleted ${date(f.deleteAt)}`) : 'Sent. The copy is kept until you remove it',
       left: `Not used by JellyUpload any more${f.changed ? `. From ${date(f.changed)}` : ''}`,
     })[f.kind];
     const name = (f) => f.name ?? (f.kind === 'ripping' || f.rip ? (f.kind === 'left' ? 'A rip that was interrupted' : 'Rip in progress') : `Left over file ${f.id.slice(0, 8)}`);
@@ -1196,6 +1493,7 @@ function libraryList(saved, changed, browse) {
 }
 const INSTALL = 'wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash';
 let updateTimer;
+let updating = false; // the program goes away for a moment, and that is no problem
 // `watch` is set while an update or a restart is under way; the app goes away for a moment and comes back.
 // Disk space and how the machine is doing. Kept up to date while the page is open.
 async function renderSystem(box, onCopies) {
@@ -1204,7 +1502,7 @@ async function renderSystem(box, onCopies) {
   try { s = await api('GET', 'system'); } catch (e) { if (!box.children.length) box.replaceChildren(h('p', { className: 'bad' }, e.message)); }
   if (s) {
     const { disk, memory } = s;
-    const parts = [['copies', 'Local copies', disk.copies], ['waiting', 'Not uploaded yet', disk.waiting], ['other', 'Debian and programs', disk.other], ['free', 'Free', disk.free]];
+    const parts = [['copies', 'Local copies', disk.copies], ['waiting', 'Not sent yet', disk.waiting], ['other', 'Debian and programs', disk.other], ['free', 'Free', disk.free]];
     const bar = h('div', { className: 'space', role: 'img', 'aria-label': `${bytes(disk.free)} free of ${bytes(disk.total)}` }, parts.slice(0, 3).map(([id, , size]) => {
       const part = h('span', { className: id });
       part.style.width = `${size / disk.total * 100}%`;
@@ -1232,7 +1530,8 @@ async function renderSystem(box, onCopies) {
 let systemTimer;
 async function renderUpdate(box, { check, watch } = {}) {
   clearTimeout(updateTimer);
-  const again = (options) => { updateTimer = setTimeout(() => box.isConnected && renderUpdate(box, options), 2000); };
+  updating = Boolean(watch) && box.isConnected;
+  const again = (options) => { updateTimer = setTimeout(() => { if (box.isConnected) renderUpdate(box, options); else updating = false; }, 2000); };
   let u;
   try { u = await api('GET', `update${check ? '?check' : ''}`); } catch (e) {
     if (!watch || e.status === 401) { box.replaceChildren(h('p', { className: 'bad' }, e.message)); return; }
@@ -1241,6 +1540,7 @@ async function renderUpdate(box, { check, watch } = {}) {
     return again({ watch });
   }
   if (u.running) {
+    updating = true;
     box.replaceChildren(h('p', {}, `Updating: ${u.step.replace(/^\d\/\d /, '')}`), h('progress', { 'aria-label': 'Updating' }), h('p', { className: 'soft' }, 'This can take several minutes. You can close the page; it continues by itself.'));
     return again({ watch: watch ?? {} });
   }
@@ -1260,13 +1560,14 @@ async function renderUpdate(box, { check, watch } = {}) {
     failed && u.log.length > 0 && h('details', {}, h('summary', {}, 'Details'), h('pre', {}, u.log.join('\n'))),
     u.restart && h('p', { className: 'warn' }, 'Restart the machine to finish updating Debian.'),
     u.supported ? h('div', { className: 'buttons' },
-      h('button', { type: 'button', className: u.restart && !u.changes?.length ? '' : 'primary', onclick: () => start('update', 'Update JellyUpload and Debian now? Uploads pause and continue afterwards.') }, 'Update now'),
-      h('button', { type: 'button', className: u.restart && !u.changes?.length ? 'primary' : '', onclick: () => start('restart', 'Restart the machine now? Uploads continue afterwards.') }, 'Restart machine'),
+      h('button', { type: 'button', className: u.restart && !u.changes?.length ? '' : 'primary', onclick: () => start('update', 'Update JellyUpload and Debian now? What is being sent pauses, and goes on afterwards.') }, 'Update now'),
+      h('button', { type: 'button', className: u.restart && !u.changes?.length ? 'primary' : '', onclick: () => start('restart', 'Restart the machine now? What is being sent goes on afterwards.') }, 'Restart machine'),
       h('button', { type: 'button', className: 'link', onclick: () => renderUpdate(box, { check: true }) }, 'Check again'))
       : h('div', {}, h('p', {}, 'Run this once on the machine. After that, you can update from here.'), h('pre', {}, INSTALL)),
   ].filter(Boolean));
 }
-let tab = 'connection';
+let tab = null; // the part of the settings that is open, or none for the overview
+const openSettings = (id = null) => { tab = id; showSettings().catch((e) => notice(e.message)); };
 async function showSettings() {
   const v = await api('GET', 'settings');
   const save = h('div', { className: 'save', hidden: true }, h('button', { className: 'primary' }, 'Save changes'));
@@ -1325,7 +1626,7 @@ async function showSettings() {
   pane('titles', 'Titles', 'Titles and posters are looked up on TMDB. Here you also choose what folders and files are called.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-tmdbKey' }, 'TMDB key', h('p', { className: 'soft' }, 'Free. Create it on ', h('a', { href: 'https://www.themoviedb.org/settings/api', target: '_blank', rel: 'noreferrer' }, 'TMDB'), ' after logging in.')), secret('tmdbKey')), row('Title language', choice('language', Object.fromEntries(Object.entries(LOCALES).map(([locale, code]) => [locale, langName(code)]))))),
     group(row('Movie folders', choice('movieIds', folders)), row('Show folders', choice('showIds', folders)), row('Episode files', choice('episodeTitles', { on: 'Show (year) S01E02 - Episode title', off: 'Show (year) S01E02' }))), tester('tmdb', 'Test TMDB')),
-  pane('dvd', 'DVD', 'Drives are found automatically. Nothing is ripped until you press Rip, unless full auto is on.',
+  pane('dvd', 'DVD', 'Drives are found automatically. Nothing is ripped until you say so, unless hands-free is on.',
     h('div', { className: 'panel group' }, drivePicker(v.dvdDrive, changed)),
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-makemkvKey' }, 'MakeMKV key', h('p', { className: 'soft' }, 'Get the free beta key on the ', h('a', { href: 'https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053', target: '_blank', rel: 'noreferrer' }, 'MakeMKV forum'), '. It changes now and then.')), secret('makemkvKey'))),
     tester('dvd', 'Test drive'),
@@ -1333,14 +1634,14 @@ async function showSettings() {
     group(row('Audio', priorityList('audioLangs', v.audioLangs, changed)), row('Subtitles', priorityList('subLangs', v.subLangs, changed)),
       row('Other languages', choice('otherLangs', { keep: 'Keep', drop: 'Remove, except the original language' })),
       row('Turn on subtitles', choice('subsOn', { auto: 'When the audio is in another language', always: 'Always', never: 'Never' }))),
-    h('h3', {}, 'Format'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the upload. You can choose for each disc too.'),
-    group(row('Upload', choice('ripFormat', FORMATS)))),
-  pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when all uploads are done, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
+    h('h3', {}, 'File type'), h('p', { className: 'soft' }, 'Browsers cannot play what is on a DVD without Jellyfin converting it. JellyUpload can do it once, before the film is sent. You can choose for each disc too.'),
+    group(row('New discs', choice('ripFormat', FORMATS)))),
+  pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when everything has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
-  pane('copies', 'Storage', 'Where rips and files are kept until they are uploaded. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyUpload.',
+  pane('copies', 'Storage', 'Where rips and files are kept until they have been sent. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyUpload.',
     diskPicker(), h('p', { className: 'soft' }, 'Files stay on the disk they are on, so you can change disk at any time. Press Disconnect before you unplug or format one.'),
-    h('h3', {}, 'After the upload'), h('p', { className: 'soft' }, 'How long a file is kept here after a successful upload. This also applies to copies already here.'),
+    h('h3', {}, 'After they have been sent'), h('p', { className: 'soft' }, 'How long a file is kept here after it has been sent. This also applies to copies already here.'),
     group(row('Delete the copy', choice('keepDays', { 0: 'Immediately', 1: 'After 1 day', 3: 'After 3 days', 7: 'After 7 days', 14: 'After 14 days', 30: 'After 30 days', forever: 'Never' })))),
   save);
   const passwords = h('form', { onsubmit: async (e) => {
@@ -1356,74 +1657,72 @@ async function showSettings() {
   } }, Object.entries({ 0: 'Never', 30: 'After 30 minutes', 60: 'After 1 hour', 120: 'After 2 hours', 240: 'After 4 hours' }).map(([value, text]) => h('option', { value }, text)));
   idle.value = v.idleOff;
   const turnOff = async () => {
-    if (!confirm('Turn the machine off now? The queue is kept, and uploads continue when you turn it on again with its power button.')) return;
-    try { await api('POST', 'poweroff'); $('nav-queue').click(); } catch (e) { notice(e.message); }
+    if (!confirm('Turn the machine off now? Everything in the list is kept, and goes on when you turn it on again with its power button.')) return;
+    try { await api('POST', 'poweroff'); show('home'); } catch (e) { notice(e.message); }
   };
   const updates = h('div', { id: 'update' });
   const machine = h('div', { id: 'system' });
-  const updating = pane('system', 'System', 'Disk space, information about this machine, updates and power.', machine,
-    h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyUpload and the updates for Debian. Your settings and the queue are kept.'), updates,
-    h('h3', {}, 'Power'), h('p', { className: 'soft' }, 'When the machine is off, press its power button to use it again. Everything in the queue is kept.'),
-    group(h('div', { className: 'setting' }, h('label', { htmlFor: 'idle-off' }, 'Turn off when idle', h('p', { className: 'soft' }, 'Only when nothing is being ripped or uploaded, and nobody is using JellyUpload.')), idle)),
+  const systemPane = pane('system', 'System', 'Disk space, information about this machine, updates and power.', machine,
+    h('h3', {}, 'Update'), h('p', { className: 'soft' }, 'Gets the newest JellyUpload and the updates for Debian. Your settings and lists are kept.'), updates,
+    h('h3', {}, 'Power'), h('p', { className: 'soft' }, 'When the machine is off, press its power button to use it again. Everything in your lists is kept.'),
+    group(h('div', { className: 'setting' }, h('label', { htmlFor: 'idle-off' }, 'Turn off when idle', h('p', { className: 'soft' }, 'Only when nothing is being ripped, sent or made playable, and nobody is using JellyUpload.')), idle)),
     h('div', { className: 'buttons' }, h('button', { type: 'button', onclick: turnOff }, 'Shut down')),
     h('h3', {}, 'Credits'),
     h('p', { className: 'credit soft' }, h('img', { src: 'tmdb.svg', alt: 'TMDB' }), 'Titles, episodes and posters come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'),
     h('p', { className: 'soft' }, 'DVDs are read with ', h('a', { href: 'https://www.makemkv.com', target: '_blank', rel: 'noreferrer' }, 'MakeMKV'), '. FFmpeg and MKVToolNix take care of the video files.'));
-  const tabs = h('nav', { id: 'tabs', 'aria-label': 'Settings' });
+  const not = (text) => h('span', { className: 'warn' }, text);
+  const langs = (list) => list.split(',').filter(Boolean).map(langName).join(', ') || 'no choice';
+  const have = v.libraries.filter((l) => l.path);
+  const rows = [
+    ['connection', 'upload', 'Connection', v.storage === 'local' ? 'This machine' : v.host ? `${v.host}, over SFTP` : not('Not set up yet')],
+    ['libraries', 'folder', 'Libraries', have.length ? have.map((l) => l.name || l.path).join(', ') : not('None yet')],
+    ['titles', 'tag', 'Titles', v.saved.tmdbKey ? `${langName(LOCALES[v.language])}, from TMDB` : not('The TMDB key is missing')],
+    ['dvd', 'disc', 'DVD', `Audio: ${langs(v.audioLangs)}. Subtitles: ${langs(v.subLangs)}. ${FORMATS[v.ripFormat]}`],
+    ['jellyfin', 'film', 'Jellyfin', v.jellyfinUrl && v.saved.jellyfinKey ? `Is asked to scan at ${v.jellyfinUrl}` : 'Not connected. Optional'],
+    ['copies', 'server', 'Storage', state.space ? state.space.away ? not(`${state.space.name} is not connected`) : `${bytes(state.space.free)} free${state.space.name ? ` on ${state.space.name}` : ' on this machine'}` : 'Where files are kept until they have been sent'],
+    ['system', 'system', 'System', 'Updates, restart, turning off, and how the machine is doing'],
+    ['password', 'lock', 'Password', 'The one you use to log in']];
+  const overview = h('div', { id: 'overview' }, h('header', { className: 'page' }, h('h1', {}, 'Settings'), h('p', { className: 'soft' }, state.ready ? 'You rarely need to come here.' : 'Start with Connection, Libraries and Titles. Then you are ready.')),
+    h('ul', { className: 'panel lines' }, rows.map(([id, name, title, text]) => h('li', {}, h('button', { type: 'button', className: 'line fold', id: `to-${id}`, onclick: () => pick(id) }, h('span', { className: 'badge', icon: name }), h('span', { className: 'grow' }, h('span', { className: 'name' }, title), h('span', { className: 'soft block' }, text)), icon('forward'))))),
+    h('div', { className: 'end' }, h('button', { type: 'button', id: 'logout', onclick: async () => { await api('POST', 'logout').catch(() => {}); location.reload(); } }, 'Log out')));
+  const back = h('button', { type: 'button', className: 'link back', onclick: () => pick(null) }, icon('back'), 'Settings');
   const pick = (id) => {
+    const from = tab;
     tab = id;
     if (id === 'system') setTimeout(() => { renderSystem(machine, () => pick('copies')); renderUpdate(updates); });
     for (const el of $('settings').querySelectorAll('.pane')) el.hidden = el.dataset.tab !== id;
-    for (const el of tabs.children) el.toggleAttribute('aria-current', el.dataset.tab === id);
+    overview.hidden = id !== null;
+    back.hidden = id === null;
+    if (view === 'settings') { scrollTo(0, 0); if (id === null && from) $(`to-${from}`)?.focus(); else back.focus(); }
   };
-  tabs.append(...[['connection', 'upload', 'Connection'], ['libraries', 'folder', 'Libraries'], ['titles', 'tag', 'Titles'], ['dvd', 'disc', 'DVD'], ['jellyfin', 'film', 'Jellyfin'], ['copies', 'server', 'Storage'], ['password', 'lock', 'Password'], ['system', 'system', 'System']]
-    .map(([id, name, text]) => h('button', { type: 'button', icon: name, 'data-tab': id, onclick: () => pick(id) }, text)));
-  $('settings').replaceChildren(tabs, h('div', {}, form, passwords, updating));
+  $('settings').replaceChildren(back, overview, form, passwords, systemPane);
   pick(tab);
   show('settings');
+  poll();
 }
 
-// --- Convert (beta) ---
+// --- Library: make what is there playable everywhere ---
 const CODECS = { mpeg2video: 'MPEG-2', mpeg1video: 'MPEG-1', h264: 'H.264', hevc: 'H.265', vc1: 'VC-1', av1: 'AV1', ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', dts: 'DTS', aac: 'AAC', mp3: 'MP3', mp2: 'MP2', truehd: 'TrueHD', flac: 'FLAC' };
 const codec = (name) => CODECS[name] ?? name;
-const PHASES = { fetched: 'Fetched, and waiting for its turn', turn: 'Waiting for another file to be moved', fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Converting', comparing: 'Making clips to compare', sending: 'Sending the copy' };
-let jobLook = '';
+const PHASES = { fetched: 'Fetched, and waiting for its turn', turn: 'Waiting for another file to be moved', fetching: 'Fetching the original', reading: 'Looking at the file', subtitles: 'Reading the subtitles', checking: 'Looking at the picture', converting: 'Making it playable', comparing: 'Making clips to compare', sending: 'Sending the copy' };
 let filmLook = null;
 const span = (seconds) => (seconds < 60 ? 'less than a minute' : seconds < 5400 ? minutes(seconds) : `${Math.round(seconds / 3600)} hours`);
 const about = (seconds) => (seconds < 60 ? span(seconds) : `about ${span(seconds)}`);
 const videos = (n) => `${n} ${n === 1 ? 'video' : 'videos'}`;
-function renderReformat() {
-  const { jobs, paused, trouble, left, originals, gain } = state.reformat;
+let betterLook = '';
+function renderLibrary() {
+  const { jobs, originals } = state.reformat;
   renderOriginals(originals);
-  showScan('scan-copies');
-  const look = JSON.stringify([jobs.map((j) => ({ ...j, part: 0, left: 0, speedNow: 0 })), paused, trouble, gain]);
-  if (look !== jobLook) {
-    jobLook = look;
-    $('reformat-job').hidden = !jobs.length;
-    if (jobs.length) {
-      const top = $('reformat-job').querySelector('.jobs')?.scrollTop ?? 0;
-      $('reformat-job').replaceChildren(...queueView(state.reformat));
-      $('reformat-job').querySelector('.jobs').scrollTop = top;
-    }
+  const old = jobs.filter((j) => j.old).length;
+  if (betterLook !== String(old)) {
+    betterLook = String(old);
+    $('better').hidden = !old;
+    $('better').replaceChildren(h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, 'Better subtitles'), h('p', { className: 'soft' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of your films was' : `${old} of your films were`} made playable. Only the subtitles are made again, and what you have corrected is kept. To try one first, find it under Done on Home.`)),
+      h('button', { type: 'button', onclick: () => act(async () => { await api('POST', 'reformat/reread', {}); show('home'); }) }, old === 1 ? 'Read it again' : 'Read all again')));
   }
-  for (const job of jobs) {
-    const row = document.getElementById(`job-${job.id}`);
-    if (!row?.querySelector('progress')) continue;
-    row.querySelector('progress').value = job.part;
-    const text = jobText(job);
-    if (row.querySelector('.job-text').textContent !== text) row.querySelector('.job-text').textContent = text;
-  }
-  const sum = jobs.length ? queueText(jobs, left) : '';
-  if (jobs.length && $('reformat-sum').textContent !== sum) $('reformat-sum').textContent = sum;
   // What is in the list, or has a copy by now, cannot be chosen.
   const now = JSON.stringify(jobs.map((j) => [j.id, ['sent', 'failed'].includes(j.status)]));
   if (now !== filmLook) { filmLook = now; pickFilm($('reformat-pick').dataset.path ?? '', true); }
-}
-function queueText(jobs, left) {
-  const count = (...statuses) => jobs.filter((j) => statuses.includes(j.status)).length;
-  const rest = count('waiting', 'fetched', 'working');
-  const again = jobs.filter((j) => j.reread).length;
-  return [again && `${again} to read again`, rest && `${rest} to go${left ? `, ${about(left)}` : ''}`, count('ready') && `${count('ready')} ready`, count('sent') && `${count('sent')} done`, count('failed') && `${count('failed')} failed`].filter(Boolean).join(' · ') || 'Sending';
 }
 const jobBusy = (job) => ['working', 'sending'].includes(job.status) || job.reread === 'working';
 function jobText(job) {
@@ -1431,44 +1730,22 @@ function jobText(job) {
   if (jobBusy(job)) return [PHASES[job.phase] ?? 'Starting', `${Math.floor(job.part * 100)}%`, job.left !== null && job.left !== undefined && `${span(job.left)} left`, job.speedNow && `${job.speedNow.toFixed(1)}x the speed of the film`].filter(Boolean).join(' · ');
   const hard = job.hard > 0 && `${job.hard} ${job.hard === 1 ? 'subtitle' : 'subtitles'} to check`;
   const sizes = job.copy && `${bytes(job.size)} became ${bytes(job.copy)}`;
-  return { waiting: () => `Waiting · ${bytes(job.size)}`, fetched: () => 'Fetched, and next to be converted', outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
+  return { waiting: () => `Waiting · ${bytes(job.size)}`, fetched: () => 'Fetched, and next in line', outbox: () => job.error ? `Tries again soon: ${job.error}` : 'Waiting to be sent', failed: () => job.error,
     ready: () => job.error || ['Ready', sizes, hard].filter(Boolean).join(' · '), sent: () => job.error || [job.replace ? 'Has replaced the original' : 'Next to the original', sizes, hard].filter(Boolean).join(' · ') }[job.status]();
 }
-function queueView({ jobs, paused, trouble, gain }) {
-  const has = (...statuses) => jobs.some((j) => statuses.includes(j.status));
+function jobRow(job) {
+  const { jobs } = state.reformat;
   const button = (text, work, className = '') => h('button', { type: 'button', className, onclick: () => act(work) }, text);
-  const row = (job) => {
-    const tone = job.status === 'failed' || (['ready', 'sent'].includes(job.status) && job.error) ? 'bad' : ['ready', 'sent'].includes(job.status) && !job.reread ? 'good' : 'soft';
-    const name = job.name.replace(/\.[^.]+$/, '');
-    return h('li', { id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'job-name' }, name), jobBusy(job) && h('progress', { max: 1, value: job.part, 'aria-label': name }), h('p', { className: `job-text ${tone}` }, jobText(job)), job.status === 'sent' && job.seen && h('p', { className: { yes: 'good', no: 'warn' }[job.seen] ?? 'soft' }, seenText[job.seen])),
+  const tone = job.status === 'failed' || (['ready', 'sent'].includes(job.status) && job.error) ? 'bad' : ['ready', 'sent'].includes(job.status) && !job.reread ? 'good' : 'soft';
+  const name = plain(job.name);
+  return h('li', { className: 'line', id: `job-${job.id}` }, h('div', { className: 'grow' }, h('p', { className: 'name' }, name), h('p', { className: tone }, jobText(job)), job.status === 'sent' && job.seen && h('p', { className: { yes: 'good', no: 'warn' }[job.seen] ?? 'soft' }, seenText[job.seen])),
+    h('div', { className: 'buttons' },
       job.reread === 'waiting' && !job.first && jobs.filter((j) => j.reread).length > 1 && button('Read it next', () => api('POST', 'reformat/reread', { id: job.id })),
       job.old && button('Read subtitles again', () => api('POST', 'reformat/reread', { id: job.id })),
       (job.hard > 0 || job.texts) && !job.reread && ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => correctText(job) }, job.hard > 0 ? 'Check subtitles' : 'Subtitles'),
       ['ready', 'sent'].includes(job.status) && h('button', { type: 'button', onclick: () => jobDetails(job) }, job.status === 'ready' ? 'See the copy' : 'Details'),
       job.status === 'failed' && button('Try again', () => api('POST', 'reformat/retry', { id: job.id })),
-      job.status !== 'ready' && h('button', { type: 'button', className: 'icon', icon: 'close', title: ['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove from the list', 'aria-label': `${['working', 'sending'].includes(job.status) ? 'Cancel' : 'Remove'} ${name}`, onclick: () => act(() => api('DELETE', `reformat/${job.id}`)) }));
-  };
-  const order = ['working', 'sending', 'ready', 'failed', 'outbox', 'fetched', 'waiting', 'sent'];
-  const rank = (j) => (j.reread === 'working' ? -2 : j.first ? -1 : order.indexOf(j.status));
-  const sorted = [...jobs].sort((a, b) => rank(a) - rank(b));
-  const old = jobs.filter((j) => j.old).length;
-  return [h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, paused ? 'Copies, paused' : 'Copies'), h('p', { id: 'reformat-sum', className: 'soft' })),
-    (paused || has('waiting', 'fetched') || jobs.some((j) => j.reread)) && button(paused ? 'Go on' : 'Pause', () => api('POST', 'reformat/pause', { on: !paused }))),
-  paused && jobs.some((j) => j.status === 'working' || j.reread === 'working') && h('p', { className: 'job-notes soft' }, 'What is being worked on is finished first.'), trouble && h('p', { className: 'job-notes bad' }, `Waiting: ${trouble}`),
-  gain && has('waiting', 'fetched', 'working') && h('p', { className: 'job-notes soft' }, gain < 1.1 ? 'One film is converted at a time, as two are not faster on this machine.' : `Two films are converted at a time. Measured on this machine, that gets ${Math.round(gain * 100 - 100)}% more done.`),
-  h('ul', { className: 'jobs' }, sorted.map(row)),
-  old > 0 && h('div', { className: 'card-foot better' }, h('p', { className: 'soft grow' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of these was' : `${old} of these were`} made. Only the subtitles are made again, and what you have corrected is kept. Try one first if you like.`), button(old === 1 ? 'Read it again' : 'Read all again', () => api('POST', 'reformat/reread', {}))),
-  has('waiting', 'fetched', 'sent', 'failed', 'ready') && h('div', { className: 'card-foot' },
-    has('waiting', 'fetched') ? button('Remove those waiting', () => api('POST', 'reformat/stop', {}), 'link danger') : h('span'),
-    has('sent', 'failed') && h('button', { type: 'button', onclick: () => clearCopies(jobs) }, 'Clear finished'),
-    has('ready') && button(jobs.filter((j) => j.status === 'ready').length === 1 ? 'Put it in the library' : 'Put all in the library', () => api('POST', 'reformat/send', {}), 'primary'))].filter(Boolean);
-}
-function clearCopies(jobs) {
-  const work = () => api('POST', 'reformat/clear', {});
-  const hard = jobs.filter((j) => j.status === 'sent' && j.hard).length;
-  if (!hard) return act(work);
-  return openDialog('Clear finished', h('p', {}, `${videos(hard)} ${hard === 1 ? 'has' : 'have'} subtitles you have not checked. After this you can only correct them in a text editor.`),
-    h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: () => { closeDialog(); act(work); } }, 'Clear')));
+      job.status !== 'ready' && h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Remove from the list', 'aria-label': `Remove ${name} from the list`, onclick: () => act(() => api('DELETE', `reformat/${job.id}`)) })));
 }
 async function jobDetails({ id }) {
   let job;
@@ -1494,7 +1771,7 @@ function jobView(job) {
   if (job.reread) body.push(h('p', { className: 'job-notes soft' }, job.reread === 'working' ? 'Its subtitles are being read again.' : `${jobText(job)}.`));
   if (job.status === 'sent') {
     return [h('p', { className: 'good' }, job.replace ? 'The copy has taken the place of the original' : 'The copy is next to the original'), h('p', { className: 'soft names' }, job.sent.map(base).join(', ')), ...body,
-      h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Convert you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.'),
+      h('p', { className: 'job-notes soft' }, job.replace ? 'The original has been moved to a folder that Jellyfin does not see. Under Library you can put it back, or delete it.' : job.type === 'tv' ? 'Jellyfin may show the episode twice. Press Replace the original to have only the copy.' : 'In Jellyfin, choose Browser under Version on the page of the movie.'),
       (compare || again || !job.replace) && h('div', { className: 'buttons go' }, again, compare, !job.replace && h('button', { type: 'button', onclick: does(() => api('POST', 'reformat/replace', { id: job.id })) }, 'Replace the original'))];
   }
   return [h('p', { className: 'good' }, `The copy is ready${job.took ? `, after ${span(job.took)}` : ''}`), h('p', { className: 'soft names' }, 'It is only on this machine until you put it in your library.'), ...body,
@@ -1693,7 +1970,7 @@ function saveFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 // The picture from the disc above the text that was read: for each that may be wrong, or for all.
-async function correctText(job) {
+async function correctText(job, after) {
   let tracks;
   try { tracks = await api('GET', `reformat/texts?job=${job.id}`); } catch (e) { notice(e.message); return; }
   const all = tracks.map((t, n) => ({ ...t, name: langName(t.lang), label: `${langName(t.lang)}${tracks.slice(0, n).some((o) => o.lang === t.lang) ? ` ${tracks.slice(0, n).filter((o) => o.lang === t.lang).length + 1}` : ''}`,
@@ -1748,6 +2025,7 @@ async function correctText(job) {
       if (changes.length) await api('POST', 'reformat/hard', { id: job.id, changes });
       closeDialog();
       await poll();
+      after?.();
     } catch (e) { notice(e.message); save.disabled = false; }
   } }, 'Save');
   const share = h('button', { type: 'button', title: 'One picture of those that were hard to read or that you have corrected, to ask for help with', onclick: async () => {
@@ -1795,13 +2073,87 @@ const ticked = new Map();
 let pickTurn = 0;
 // The way to the folder that is open. Each folder on the way can be pressed.
 function crumbs({ path, root, library }) {
-  const steps = [{ name: 'Libraries', path: '' }, { name: library, path: root }];
+  const steps = [{ name: 'Library', path: '' }, { name: library, path: root }];
   for (const name of path.slice(root.length).split('/').filter(Boolean)) steps.push({ name, path: `${steps.at(-1).path.replace(/\/$/, '')}/${name}` });
   const short = (name) => name.replace(/ \[\w+id-\w+\]$/, '');
   return h('nav', { className: 'crumbs', 'aria-label': 'Folder' }, h('ol', {}, steps.map((s, n) => h('li', {}, n === steps.length - 1 ? h('span', { 'aria-current': 'page' }, short(s.name))
     : [h('button', { type: 'button', className: 'link', onclick: () => pickFilm(s.path) }, short(s.name)), icon('forward')]))));
 }
+// What has been ticked, in all folders, and the button for going on.
+function drawFoot(foot, redraw) {
+  foot.hidden = !ticked.size;
+  const all = [...ticked.values()];
+  const count = all.reduce((sum, x) => sum + (x.dir ? x.count ?? 0 : 1), 0);
+  const size = all.reduce((sum, x) => sum + (x.size ?? 0), 0);
+  const unknown = all.some((x) => x.dir && !x.count);
+  const { rate } = state.reformat;
+  foot.replaceChildren(h('div', { className: 'grow' }, h('strong', {}, `${ticked.size} chosen`), h('p', { className: 'soft' }, unknown ? 'You see how much it is before it starts.' : [videos(count), bytes(size), rate && about(size * rate)].filter(Boolean).join(' · '))),
+    h('button', { type: 'button', className: 'link', onclick: () => { ticked.clear(); redraw(); } }, 'Clear'), h('button', { type: 'button', className: 'primary', onclick: confirmFilms }, 'Make playable'));
+}
+// The libraries, title by title, with what plays everywhere already.
+const look = { root: null, filter: 'all', word: '' };
+async function pickTitles(again, fresh = false) {
+  const box = $('reformat-pick');
+  const turn = ++pickTurn;
+  const libraries = state.libraries;
+  const fail = (text, ...buttons) => box.replaceChildren(h('div', { className: 'panel box' }, h('p', { className: 'soft' }, text), h('div', { className: 'buttons' }, buttons)));
+  if (!again) box.classList.add('busy');
+  let roots;
+  let found;
+  try {
+    roots = (await api('GET', 'reformat')).dirs;
+    if (turn !== pickTurn) return;
+    if (!roots.length) { box.dataset.path = ''; fail('Add a library under Settings first.', h('button', { type: 'button', onclick: () => openSettings('libraries') }, 'Open Settings')); return; }
+    if (!roots.some((d) => d.path === look.root)) look.root = roots[0].path;
+    if (!box.children.length) box.replaceChildren(h('div', { className: 'panel box' }, h('p', { className: 'soft' }, 'Looking through your library ...'), h('progress', { 'aria-label': 'Looking through your library' })));
+    found = (await api('GET', `reformat/overview?path=${encodeURIComponent(look.root)}${fresh ? '&fresh' : ''}`)).titles;
+  } catch (e) {
+    if (turn === pickTurn) fail(e.message, h('button', { type: 'button', onclick: () => pickTitles() }, 'Try again'));
+    return;
+  } finally { if (turn === pickTurn) box.classList.remove('busy'); }
+  if (turn !== pickTurn) return;
+  const type = libraries.find((l) => l.name === roots.find((d) => d.path === look.root).name)?.type;
+  const typing = document.activeElement?.id === 'find-title';
+  box.dataset.path = '';
+  const list = found.map((x) => ({ ...x, dir: !x.file, all: x.plays >= x.count })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  for (const x of list) if (x.all || x.listed >= x.count - x.plays) ticked.delete(x.path);
+  const foot = h('div', { className: 'picked panel' });
+  const ul = h('ul', { className: 'films' });
+  const note = h('p', { className: 'soft grow' });
+  const filters = [['all', 'All', () => true], ['apps', 'Only in apps', (x) => !x.all], ['everywhere', 'Plays everywhere', (x) => x.all]];
+  const line = (x) => {
+    const rest = x.count - x.plays - x.listed;
+    const tick = h('input', { type: 'checkbox', checked: ticked.has(x.path), disabled: rest <= 0, 'aria-label': `Choose ${x.name}`, onchange: () => { if (tick.checked) ticked.set(x.path, x); else ticked.delete(x.path); drawFoot(foot, draw); } });
+    const status = x.listed ? h('span', { className: 'soft' }, x.listed >= x.count ? 'In the list' : `${x.listed} in the list`) : x.all ? h('span', { className: 'good' }, 'Plays everywhere') : h('span', { className: 'soft' }, x.plays ? `${x.plays} of ${x.count} play everywhere` : 'Only in apps');
+    const text = h('span', { className: 'grow' }, h('span', { className: 'name' }, x.name.replace(/ \[\w+id-\w+\]/, '').replace(/\.\w{2,4}$/, (e) => (x.file ? '' : e))), h('span', { className: 'soft block' }, [x.count > 1 && (type === 'tv' ? plural(x.count, 'episode') : videos(x.count)), bytes(x.size)].filter(Boolean).join(' · ')));
+    return h('li', { className: x.all ? 'playable' : '' }, h('label', { className: rest > 0 ? '' : 'off' }, tick, text, status),
+      x.dir && h('button', { type: 'button', className: 'icon', icon: 'forward', title: 'See what is inside', 'aria-label': `Open ${x.name}`, onclick: () => pickFilm(x.path) }));
+  };
+  const draw = () => {
+    const word = look.word.trim().toLowerCase();
+    const shown = list.filter((x) => filters.find(([id]) => id === look.filter)[2](x) && x.name.toLowerCase().includes(word));
+    ul.replaceChildren(...shown.slice(0, 300).map(line), ...(shown.length > 300 ? [h('li', { className: 'soft more' }, `${shown.length - 300} more. Search to find them`)] : []), ...(shown.length ? [] : [h('li', { className: 'soft more' }, list.length ? 'Nothing found' : 'There are no videos here')]));
+    const usable = shown.filter((x) => x.count - x.plays - x.listed > 0);
+    const every = usable.length > 0 && usable.every((x) => ticked.has(x.path));
+    all.hidden = !usable.length;
+    put(all, every ? 'Select none' : 'Select all');
+    all.onclick = () => { for (const x of usable) if (every) ticked.delete(x.path); else ticked.set(x.path, x); draw(); };
+    const plays = shown.filter((x) => x.all).length;
+    put(note, `${plural(shown.length, 'title')}, ${plays === 1 ? '1 plays' : `${plays} play`} everywhere`);
+    for (const [n, b] of [...segments.children].entries()) b.setAttribute('aria-pressed', String(filters[n][0] === look.filter));
+    drawFoot(foot, draw);
+  };
+  const all = h('button', { type: 'button', className: 'link' });
+  const segments = h('div', { className: 'segments', role: 'group', 'aria-label': 'Show' }, filters.map(([id, text]) => h('button', { type: 'button', onclick: () => { look.filter = id; draw(); } }, text)));
+  const search = h('input', { type: 'search', id: 'find-title', 'aria-label': 'Find a title', placeholder: 'Find a title', value: look.word, oninput: (e) => { look.word = e.target.value; draw(); } });
+  const which = roots.length > 1 && h('select', { id: 'which-library', 'aria-label': 'Library', onchange: (e) => { look.root = e.target.value; pickTitles(); } }, roots.map((d) => h('option', { value: d.path }, d.name)));
+  if (which) which.value = look.root;
+  box.replaceChildren(h('div', { className: 'finder' }, which, search, segments), h('div', { className: 'panel films-box' }, h('div', { className: 'films-head' }, note, all, h('button', { type: 'button', className: 'icon', icon: 'update', title: 'Look again', 'aria-label': 'Look through the library again', onclick: () => pickTitles(false, true) })), ul), foot);
+  draw();
+  if (typing) search.focus();
+}
 async function pickFilm(path, again = false) {
+  if (!path) { await pickTitles(again); return; }
   const box = $('reformat-pick');
   const turn = ++pickTurn;
   let list;
@@ -1815,7 +2167,6 @@ async function pickFilm(path, again = false) {
   } finally { if (turn === pickTurn) box.classList.remove('busy'); }
   if (turn !== pickTurn) return; // another folder was opened meanwhile
   const word = again ? box.querySelector('[type=search]')?.value ?? '' : '';
-  const top = again ? box.querySelector('.films')?.scrollTop ?? 0 : 0;
   box.dataset.path = path;
   const back = path && (path === list.root ? '' : parent(path).join('/'));
   for (const f of list.files) if (f.copy || f.listed) ticked.delete(f.path);
@@ -1823,7 +2174,7 @@ async function pickFilm(path, again = false) {
   const above = [...ticked.keys()].some((t) => path === t || path.startsWith(`${t}/`)); // the folder itself is ticked
   const free = (r) => !above && !r.copy && !r.listed;
   const ul = h('ul', { className: 'films' });
-  const foot = h('div', { className: 'card-foot picked' });
+  const foot = h('div', { className: 'picked panel' });
   const all = h('button', { type: 'button', className: 'link' });
   let shown = rows;
   const count = () => {
@@ -1832,15 +2183,11 @@ async function pickFilm(path, again = false) {
     all.hidden = !path || !usable.length;
     all.textContent = every ? 'Select none' : 'Select all';
     all.onclick = () => { for (const r of usable) if (every) ticked.delete(r.path); else ticked.set(r.path, r); draw(); };
-    foot.hidden = !ticked.size;
-    const dirs = [...ticked.values()].filter((t) => t.dir).length;
-    const size = [...ticked.values()].reduce((sum, t) => sum + (t.size ?? 0), 0);
-    foot.replaceChildren(h('p', {}, [dirs && `${dirs} ${dirs === 1 ? 'folder' : 'folders'}`, ticked.size > dirs && `${videos(ticked.size - dirs)}, ${bytes(size)}`].filter(Boolean).join(' and ')),
-      h('button', { type: 'button', onclick: () => { ticked.clear(); pickFilm(path, true); } }, 'Clear'), h('button', { type: 'button', className: 'primary', onclick: confirmFilms }, 'Make copies'));
+    drawFoot(foot, () => pickFilm(path, true));
   };
   const line = (r) => {
     const box = h('input', { type: 'checkbox', checked: above || ticked.has(r.path), disabled: !free(r), 'aria-label': `Select ${r.name}`, onchange: () => { if (box.checked) ticked.set(r.path, r); else ticked.delete(r.path); count(); } });
-    const inside = [icon(r.dir ? 'folder' : 'film'), h('span', { className: 'grow' }, r.name), !r.dir && h('span', { className: 'soft' }, r.copy ? 'Has a copy' : r.listed ? 'In the list' : bytes(r.size))];
+    const inside = [icon(r.dir ? 'folder' : 'film'), h('span', { className: 'grow' }, r.name), !r.dir && h('span', { className: 'soft' }, r.copy ? 'Plays everywhere' : r.listed ? 'In the list' : bytes(r.size))];
     return h('li', {}, r.dir ? [box, h('button', { type: 'button', onclick: () => pickFilm(r.path) }, inside)] : h('label', { className: free(r) ? '' : 'off' }, box, inside));
   };
   const draw = () => {
@@ -1850,10 +2197,10 @@ async function pickFilm(path, again = false) {
   };
   const fill = (text) => { shown = rows.filter((r) => r.name.toLowerCase().includes(text.trim().toLowerCase())); draw(); };
   const typing = again && document.activeElement?.type === 'search' && box.contains(document.activeElement);
-  const search = rows.length > 8 && h('input', { type: 'search', 'aria-label': 'Search', placeholder: 'Search', value: word, oninput: (e) => fill(e.target.value) });
-  box.replaceChildren(...(path ? [crumbs(list)] : []), h('div', { className: 'films-head' }, ...[path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : 'Choose films and episodes'), all, search].filter(Boolean)), ul, foot);
+  const search = rows.length > 8 && h('input', { type: 'search', id: 'find-file', 'aria-label': 'Search', placeholder: 'Search', value: word, oninput: (e) => fill(e.target.value) });
+  const films = h('div', { className: 'panel films-box' }, crumbs(list), h('div', { className: 'films-head' }, ...[path && h('button', { type: 'button', className: 'icon', icon: 'back', 'aria-label': 'Back', title: 'Back', onclick: () => pickFilm(back) }), h('h3', { className: 'grow' }, path ? (path === list.root ? list.library : base(path)) : ''), all, search].filter(Boolean)), ul);
+  box.replaceChildren(films, foot);
   fill(search ? word : '');
-  ul.scrollTop = top;
   if (typing && search) search.focus();
 }
 async function confirmFilms(e) {
@@ -1861,37 +2208,42 @@ async function confirmFilms(e) {
   button.disabled = true;
   button.textContent = 'Looking in the folders';
   let found;
-  try { found = await api('POST', 'reformat/expand', { paths: [...ticked.keys()] }); } catch (error) { notice(error.message); return; } finally { button.disabled = false; button.textContent = 'Make copies'; }
+  try { found = await api('POST', 'reformat/expand', { paths: [...ticked.keys()] }); } catch (error) { notice(error.message); return; } finally { button.disabled = false; button.textContent = 'Make playable'; }
   const { files, have } = found;
-  const skipped = have > 0 && `${videos(have)} ${have === 1 ? 'has a copy or is' : 'have a copy or are'} in the list already, and will be left out.`;
+  const skipped = have > 0 && `${videos(have)} ${have === 1 ? 'plays everywhere or is' : 'play everywhere or are'} in the list already, and will be left out.`;
   if (!files.length) { openDialog('Nothing to do', h('p', {}, skipped || 'There are no videos in what you have selected.')); return; }
   const size = files.reduce((sum, f) => sum + f.size, 0);
   const { rate } = state.reformat;
   const auto = h('input', { type: 'checkbox', checked: files.length > 1 });
-  const replace = h('select', {}, h('option', { value: '' }, 'Stays, so there are two files'), h('option', { value: 'yes' }, 'Is replaced by the copy'));
-  const moved = h('p', { className: 'soft', hidden: true }, 'The original disappears from Jellyfin, but is not deleted. It is moved to a folder that Jellyfin does not see, and still takes up space, until you delete it under Convert. You can put it back until then.');
-  replace.onchange = () => { moved.hidden = !replace.value; };
-  openDialog(files.length === 1 ? 'Make a copy for browsers' : `Make ${files.length} copies for browsers`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
+  const moved = h('p', { className: 'soft', hidden: true }, 'The original disappears from Jellyfin, but is not deleted. It is moved to a folder that Jellyfin does not see, and still takes up space, until you delete it under Library. You can put it back until then.');
+  const way = (value, title, text) => h('label', { className: 'way' }, h('input', { type: 'radio', name: 'way', value, checked: value === (localStorage.getItem('way') ?? 'both'), onchange: () => { moved.hidden = value !== 'one'; } }), h('span', {}, h('strong', { className: 'block' }, title), h('span', { className: 'soft' }, text)));
+  const ways = h('div', { className: 'ways', role: 'radiogroup', 'aria-label': 'The original' }, way('both', 'Keep both', 'The new file is put next to the original'), way('one', 'One file', 'The new file takes the place of the original'));
+  const one = () => ways.querySelector(':checked').value === 'one';
+  moved.hidden = !one();
+  openDialog(files.length === 1 ? 'Make playable' : `Make ${files.length} videos playable`, h('ul', { className: 'chosen soft' }, files.slice(0, 300).map((f) => h('li', {}, f.name)), files.length > 300 && h('li', {}, `and ${files.length - 300} more`)),
     h('p', {}, `${bytes(size)}${rate ? `, ${about(size * rate)} on this machine` : ''}.`), skipped && h('p', { className: 'soft' }, skipped),
-    h('label', { className: 'speed' }, 'The original', replace), moved, h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put the copy in the library when it is ready' : 'Put each copy in the library when it is ready'),
-    h('p', { className: 'soft hint' }, 'Otherwise the copies wait here, so that you can watch them first. Subtitles that were hard to read can be corrected in both cases.'),
+    ways, moved, h('label', { className: 'tick' }, auto, files.length === 1 ? 'Put it in the library when it is ready' : 'Put each of them in the library when it is ready'),
+    h('p', { className: 'soft hint' }, 'Otherwise they wait for you on Home, so that you can watch them first. Subtitles that were hard to read can be corrected in both cases.'),
     h('div', { className: 'buttons go' }, h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { type: 'button', className: 'primary', onclick: async (event) => {
       event.target.disabled = true;
-      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), auto: auto.checked, replace: Boolean(replace.value) }); ticked.clear(); closeDialog(); await poll(); scrollTo(0, 0); } catch (err) { notice(err.message); event.target.disabled = false; }
+      try { await api('POST', 'reformat', { files: files.map((f) => ({ path: f.path, size: f.size })), auto: auto.checked, replace: one() }); localStorage.setItem('way', one() ? 'one' : 'both'); ticked.clear(); closeDialog(); show('home'); await poll(); } catch (err) { notice(err.message); event.target.disabled = false; }
     } }, 'Start')));
 }
-$('nav-reformat').onclick = () => { show('reformat'); jobLook = ''; filmLook = null; poll(); };
-
-$('nav-queue').onclick = () => { show('queue'); poll(); };
-$('nav-settings').onclick = () => showSettings().catch((e) => notice(e.message));
-$('nav-logout').onclick = async () => { await api('POST', 'logout').catch(() => {}); location.reload(); };
-$('fold-all').onclick = () => { const all = waitingGroups(); fold(all.map((g) => g.id), !all.every((g) => folded.has(g.id))); };
-$('clear-done').onclick = () => act(() => api('DELETE', 'done'));
+const go = { home: () => show('home'), add: () => show('add'), library: () => { show('library'); filmLook = null; }, settings: () => openSettings() };
+for (const id of PAGES) $(`nav-${id}`).onclick = () => { go[id](); poll(); };
+$('ring').onclick = go.home;
+$('pause').onclick = () => act(() => api('POST', 'reformat/pause', { on: !state.reformat.paused }));
+$('clear-done').onclick = clearDone;
+$('how-library').onclick = () => openDialog('How it works',
+  h('p', {}, 'A browser cannot play the video on a DVD, and not its subtitles either, which are small pictures. Your server then has to convert the film every time somebody watches it there.'),
+  h('p', {}, 'JellyUpload does it once instead. It makes an MP4 file with the subtitles as text, and puts it in your library. What you see in the list goes by the type of the file.'),
+  h('p', {}, 'The original is never deleted by itself. You choose whether it stays next to the new file, or is moved out of the way.'),
+  h('p', { className: 'soft' }, 'This is made for DVDs, and is still in beta. Keep the originals of Blu-ray and 4K films.'));
 
 async function start() {
   const session = await api('GET', 'session');
   if (!session.loggedIn) return showAuth(session.setup);
-  show('queue');
+  show('home');
   await poll();
   if (!state.ready) await showSettings();
 }

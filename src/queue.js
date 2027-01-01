@@ -122,7 +122,7 @@ export class Queue {
         return { id, size, kind: item.status === 'done' ? 'copy' : item.status === 'review' ? 'review' : 'queued', name: item.dest ? posix.basename(item.dest) : item.name, ...(item.status === 'done' && { deleteAt: Number.isFinite(deleteAt) ? deleteAt : null }) };
       }
       if (item?.copy && (item.disk ?? '') === disk) return { id, size, kind: 'texts', name: `Subtitles for ${posix.basename(item.dest)}` };
-      if (this.keeps?.(id)) return { id, size, kind: 'reformat', name: 'A copy for browsers, under Convert' };
+      if (this.keeps?.(id)) return { id, size, kind: 'reformat', name: 'A copy that plays everywhere' };
       const rip = id.startsWith('rip-');
       if (rip && this.rippingTo(disk)) return { id, size, kind: 'ripping' };
       const changed = await fs.stat(join(folder, names[0])).then((s) => s.mtimeMs, () => null);
@@ -170,7 +170,7 @@ export class Queue {
   // Not while something on it is still waiting to be uploaded.
   async mayFormat(name) {
     const disk = (await this.disks.list()).find((d) => d.disk === name);
-    if (disk?.id && [...this.items.values()].some((i) => i.disk === disk.id && (i.status !== 'done' || i.local))) throw new HttpError(409, 'Files in JellyUpload are still on this disk. Upload or remove them first');
+    if (disk?.id && [...this.items.values()].some((i) => i.disk === disk.id && (i.status !== 'done' || i.local))) throw new HttpError(409, 'Files in JellyUpload are still on this disk. Send or remove them first');
     return disk?.id;
   }
   async formatDisk(name, print, confirm) {
@@ -183,9 +183,9 @@ export class Queue {
     const mine = [...this.items.values()].filter((i) => i.disk === id);
     if (mine.some((i) => ['waiting', 'ripping'].includes(i.rip))) throw new HttpError(409, 'Wait until the discs have been ripped');
     if (mine.some((i) => this.receiving.has(i.id))) throw new HttpError(409, 'Wait until the files from your browser have been received');
-    if (mine.includes(this.active)) throw new HttpError(409, 'Wait until the upload has finished');
+    if (mine.includes(this.active)) throw new HttpError(409, 'Wait until it has been sent');
     if (mine.includes(this.drawing?.item)) throw new HttpError(409, 'Timeline images are being made. Try again in a moment');
-    if (this.keeps?.(null, id)) throw new HttpError(409, 'A film is being converted on this disk. Finish it under Convert first');
+    if (this.keeps?.(null, id)) throw new HttpError(409, 'A film is being converted on this disk. Finish it first');
     this.disks.resting.add(id); // nothing new is started from it
     await this.disks.disconnect(id);
     if (this.settings.values.disk === id) this.settings.update(this.settings.merge({ disk: '', diskName: '' }));
@@ -867,6 +867,7 @@ export class Queue {
 
   // Something new is in the library at `root`. `file` is a video that Jellyfin should show afterwards.
   changed(root, file = null) {
+    this.changedAt = Date.now();
     const { jellyfinUrl, jellyfinKey } = this.settings.values;
     if (file && jellyfinUrl && jellyfinKey) {
       this.checks = this.checks.filter((c) => c.id !== file.id);

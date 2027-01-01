@@ -18,6 +18,7 @@ import { Drives } from './dvd.js';
 import { Reformat } from './reformat.js';
 import { createTarget } from './target.js';
 import { Tmdb } from './tmdb.js';
+import { Work } from './work.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/tmdb.svg': ['tmdb.svg', 'image/svg+xml'],
@@ -48,7 +49,8 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
   const drives = new Drives({ dataDir, settings, queue, command: makemkv, pollMs, hardware });
   const reformat = new Reformat({ dataDir, settings, queue });
   const updater = new Updater({ dataDir, ...update, busy: () => (drives.ripping ? 'Wait until the disc has been ripped'
-    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? reformat.discs.size ? 'Wait until the title from the disc has been converted' : 'Wait until the films that are being worked on under Convert are done. If more are waiting, press Pause there first' : null) });
+    : queue.receiving.size ? 'Wait until the files from your browser have been received' : reformat.working ? reformat.discs.size ? 'Wait until the title from the disc has been converted' : 'Wait until the films that are being made playable are done. If more are waiting, press Pause first' : null) });
+  const work = new Work({ queue, drives, reformat });
   const idle = new Idle({ settings, queue, drives, updater, reformat });
 
   async function withTarget(draft, work) {
@@ -157,7 +159,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
     if (!WATCHING.includes(route)) idle.used();
     switch (route) {
       case 'POST logout': res.setHeader('set-cookie', 'jellyupload=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return;
-      case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), drives: drives.state(), power: idle.state(), auto: { rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
+      case 'GET state': return { ...queue.state(), build: BUILD, reformat: reformat.state(), work: work.state(), drives: drives.state(), power: idle.state(), auto: { rip: settings.values.autoRip === 'on', upload: settings.values.autoUpload === 'on', accepted: mayUpload(settings.values), rules: rulesOf(settings.values) } };
       case 'GET search': return queue.tmdb.search((url.searchParams.get('q') ?? '').trim(), url.searchParams.get('type') === 'tv' ? 'tv' : 'movie', url.searchParams.get('year'));
       case 'POST scan': return queue.scanNow();
       case 'POST items': { const { id: itemId, received, status } = await queue.add(await json(req)); return { id: itemId, received, status }; }
@@ -188,7 +190,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         const body = await json(req);
         if (id === 'expand') return reformat.expand(body.paths);
         if (id === 'pause') return reformat.pause(body.on);
-        if (id === 'clear') return reformat.clear(['sent', 'failed']);
+        if (id === 'clear') return reformat.clear(body.sent ? ['sent'] : ['sent', 'failed']);
         if (id === 'stop') return reformat.clear(['waiting', 'fetched']);
         if (id === 'send') return reformat.approve(body.id);
         if (id === 'replace') return reformat.replace(body.id);
@@ -201,6 +203,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
       }
       case 'GET reformat/:id': {
         const [job, n, sub] = ['job', 'n', 'sub'].map((k) => url.searchParams.get(k));
+        if (id === 'overview') return reformat.overview(url.searchParams.get('path'), url.searchParams.has('fresh'));
         if (id === 'originals') return reformat.originals;
         if (id === 'details') return reformat.details(job);
         if (id === 'video') return sendVideo(reformat.video(job), req, res);

@@ -677,7 +677,7 @@ class Drive {
       if (!known?.missing.length && this.surelyThere(group, chosen)) return await skip('Already on the server');
       try { await this.start(group.id, { auto: false, self: true }); } catch (e) {
         this.nextStart = performance.now() + 10000;
-        if (this.state.status === 'ready') this.set('ready', { note: e.status === 507 ? 'Waiting for disk space. Upload or delete something' : e.message });
+        if (this.state.status === 'ready') this.set('ready', { note: e.status === 507 ? 'Waiting for disk space. Send or delete something' : e.message });
       }
     } finally { this.stepping = false; }
   }

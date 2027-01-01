@@ -56,7 +56,7 @@ The PC restarts and installs JellyUpload, which often takes 5 to 15 minutes. If 
 
 Open the address in a browser on your normal computer or phone, for example `http://192.168.1.50`. `http://jellyupload.local` works on most devices too. Write `http`, not `https`.
 
-**Choose a password right away.** The first person to open the page sets it. Then go through **Settings** and press **Save changes** when you are done:
+**Choose a password right away.** The first person to open the page sets it. Then open each of these under **Settings**, and press **Save changes** when you are done. What is missing is marked:
 
 1. **Connection:** where your Jellyfin movies and shows are.
    - *On another machine or a NAS:* choose **Server over SFTP** and enter the same address, username and password as in FileZilla or another SFTP program. The port is usually 22. You can use a private SSH key instead of the password, under **Advanced**.
@@ -71,7 +71,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
    - Follow the link next to **MakeMKV key**, and copy the key into the field.
    - Press **Test drive**.
    - Put your audio and subtitle languages in the order you prefer.
-5. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the libraries that got something new, when the uploads are done.
+5. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the libraries that got something new, when everything has been sent.
    - In Jellyfin, open **Dashboard**, **API Keys** and create a key. Enter it with the address, for example `http://192.168.1.20:8096`, and press **Test Jellyfin**.
    - JellyUpload makes the preview images for Jellyfin's timeline. To use them, turn on trickplay, **Save trickplay images next to media** and **Extract trickplay images during the library scan** for each library in Jellyfin. Without the last one they first show up after Jellyfin's nightly trickplay task.
 
@@ -79,18 +79,18 @@ Open the address in a browser on your normal computer or phone, for example `htt
 
 Start with a movie; it is easier than a TV show.
 
-1. Go to **Rip & Upload** and insert the disc. After a little while it appears under **Ready for review**. The drive goes quiet when everything has been read, and starts again when you rip.
-2. Check the title. If it is wrong, press **Change title** and search.
+1. Insert the disc. After a little while it appears on **Home**. The drive goes quiet when everything has been read, and starts again when you rip.
+2. Press **Check and rip**, and check the title. If it is wrong, press **Wrong title?** and search.
 3. If something on the disc is already on your server, it says so. Press **Skip it** to leave it out, or rip it anyway.
-4. Untick the audio and subtitles you do not want to keep. What is ticked from the start follows your languages under **Settings, DVD**.
-5. Turn on **Upload when ripped** and press **Rip and upload**.
-6. The speed and the time left are shown while it rips. The disc is ejected when it has been ripped. Insert the next one; the upload continues in the background, with its speed and the time left shown under **Transfers**. With more drives you can start the next disc right away. The first one then folds to a single line that shows how far it is; press it to open it again.
+4. Audio and subtitles follow your languages under **Settings, DVD**. To change them for this disc, press **More choices**.
+5. Press **Rip and send**. Choose **Only rip** if you want to look at it before it is sent.
+6. **Home** shows how far it is and the time left, and the ring in the bar shows how far everything is. The disc is ejected when it has been ripped. Insert the next one; the rest continues in the background. With more drives you can start the next disc right away.
 
-**TV shows:** check the season and the first episode, and press **Number all**. **Show disc menu** shows the menu of the disc and which title each button plays, which often tells which episode is which. Let the menu play for a moment if the names are not there at once. Leave **Upload when ripped** off the first time, as it sends each episode as soon as it is ripped. When an episode has been ripped, press its play button to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
+**TV shows:** check the season and the first episode, and press **Number all**. **Show disc menu** shows the menu of the disc and which title each button plays, which often tells which episode is which. Let the menu play for a moment if the names are not there at once. Choose **Only rip** the first time, as **Rip and send** sends each episode as soon as it is ripped. When an episode has been ripped, press **Open** or **Check and send** on **Home**, and its play button, to see whether the number is right: the player shows what TMDB writes about it and the other episodes, and **It is this one** changes the number.
 
 **Extra material:** tick the title and choose its **Type**. *Special* is for the ones TMDB knows. The others, such as *Behind the scenes*, only need a name, and Jellyfin shows them on the page of the movie or show. Clips under 10 minutes appear when you press **Show short titles**.
 
-**Many discs?** When you have tried a few, turn on **Full auto**. Then you only insert discs, and look through them later.
+**Many discs?** When you have tried a few, turn on **Hands-free** under **Discs and files**. Then you only insert discs, and look through them later.
 
 The [user guide](guide.md) explains everything else.
 
@@ -134,7 +134,7 @@ Some discs may still not open, for example when the region of the drive does not
 
 JellyUpload starts by itself whenever the machine is turned on.
 
-**Update:** open **Settings**, **System** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**. It cannot update during a rip, or while something is being worked on under **Convert**. Press **Pause** there first if more are waiting.
+**Update:** open **Settings**, **System** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**. It cannot update during a rip, or while a film is being made playable. Press pause next to the ring first if more are waiting.
 
 If the page does not open, [connect with SSH](#connect-with-ssh) and run this instead:
 
@@ -142,7 +142,7 @@ If the page does not open, [connect with SSH](#connect-with-ssh) and run this in
 wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.sh | sudo bash
 ```
 
-**Turn the machine off** properly: open **Settings**, **System** and press **Shut down**. With **Turn off when idle** it does so by itself when it has not been used for the time you choose, but never during a rip or an upload. Press the power button on the machine to turn it on again.
+**Turn the machine off** properly: open **Settings**, **System** and press **Shut down**. With **Turn off when idle** it does so by itself when it has not been used for the time you choose, but never during a rip, or while something is being sent or made playable. Press the power button on the machine to turn it on again.
 
 **Keep the same address:** your router can give the machine a new address some day. Look for *DHCP reservation* or *static lease* in the router's settings to give it a fixed one.
 

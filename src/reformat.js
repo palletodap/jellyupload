@@ -136,10 +136,12 @@ export async function pickCrf(path, info, whole, signal, onProgress = () => {}) 
   return Math.min(MOST, Math.max(CRF, Math.round((CRF + Math.log(first) / Math.max(step, 0.05)) * 10) / 10));
 }
 
+const PLAYABLE = /\.(mp4|m4v|webm)$/i;
+
 export class Reformat {
   constructor({ dataDir, settings, queue, atOnce = AT_ONCE, test = 45 }) {
     // What is being made, and the files that are being moved.
-    Object.assign(this, { running: new Map(), discs: new Map(), fetching: null, sending: null, line: Promise.resolve(), atOnce, test, encoders: new Map(), measuring: false });
+    Object.assign(this, { running: new Map(), discs: new Map(), fetching: null, sending: null, line: Promise.resolve(), atOnce, test, encoders: new Map(), measuring: false, seen: new Map() });
     Object.assign(this, { settings, queue, file: join(dataDir, 'reformat.json'), aborts: new Map(), trouble: null, retryAt: 0, closing: false });
     const saved = readJson(this.file, null);
     this.jobs = saved?.jobs ?? (saved?.id ? [saved] : []); // there used to be only one
@@ -183,8 +185,8 @@ export class Reformat {
     const left = this.jobs.reduce((sum, j) => sum + (['waiting', 'fetched'].includes(j.status) || (j.status === 'working' && j.phase === 'fetching') ? j.size * rate : j.status === 'working' ? Math.max(j.left ?? 0, j.size * rate * this.atOnce - (Date.now() - j.started) / 1000) / this.atOnce : 0), 0);
     return {
       originals: { count: this.originals.length, size: this.originals.reduce((sum, o) => sum + o.size, 0) },
-      gain: this.gain?.times ?? null, paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
-      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, first, reader }) => ({ replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
+      gain: this.gain?.times ?? null, local: this.local, paused: this.paused, trouble: this.trouble, rate, left: rate ? Math.round(left) : null,
+      jobs: this.jobs.map(({ id, name, size, status, phase, part, left: rest, speedNow, error, auto, after, subs, replace, seen, reread, first, reader, type, finished }) => ({ type, finished, replace, seen, reread, first, old: Boolean(['ready', 'sent'].includes(status) && !reread && (reader ?? 1) < READER && subs?.some((s) => s.read)), texts: subs?.some((s) => s.pictures) ?? false, id, name, size, status, phase, part, left: rest, speedNow, error, auto, copy: after?.size, hard: subs?.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) || 0, checked: subs?.some((s) => s.checked) })),
     };
   }
   find(id, statuses = null) {
@@ -233,6 +235,46 @@ export class Reformat {
     return files.filter((f) => !f.name.startsWith('.') && kindOf(f.name) === 'video' && !isCopy(f.name))
       .map((f) => ({ ...f, path: posix.join(dir, f.name), copy: names.has(`${copyName(f.name)}.mp4`) || copies.has(posix.join(dir, f.name)), listed: active.has(posix.join(dir, f.name)) }));
   }
+  // Each title in a library, with how many of its videos play everywhere. An MP4 file is taken to do so, as looking inside all of
+  // them would take too long. Kept for a while, since a big library takes some seconds over the network.
+  async overview(path, fresh) {
+    const { path: root, library } = this.allowed(path);
+    if (root !== library.path) throw new HttpError(400, 'Choose a library');
+    const known = this.seen.get(root);
+    if (known && !fresh && known.at > (this.queue.changedAt ?? 0) && Date.now() - known.at < 600000) return this.listed(known.titles);
+    const at = Date.now();
+    const titles = new Map();
+    await this.withTarget(async (target) => {
+      const todo = [{ path: root, title: null, depth: 0 }];
+      let busy = 0;
+      const work = async () => {
+        while (todo.length || busy) {
+          const next = todo.shift();
+          if (!next) { await new Promise((resolve) => { setTimeout(resolve, 5); }); continue; }
+          busy++;
+          try {
+            const { dirs, files } = await target.look(next.path);
+            for (const f of this.films(next.path, files)) {
+              const t = next.title ?? { name: f.name, path: f.path, file: true, count: 0, plays: 0, size: 0 };
+              titles.set(t.path, t);
+              t.count++;
+              t.size += f.size;
+              if (f.copy || PLAYABLE.test(f.name)) t.plays++;
+            }
+            if (next.depth < 4) for (const n of dirs) if (!n.startsWith('.') && !n.endsWith('.trickplay') && !Object.hasOwn(EXTRAS, n.toLowerCase())) { const path = posix.join(next.path, n); todo.push({ path, title: next.title ?? { name: n, path, count: 0, plays: 0, size: 0 }, depth: next.depth + 1 }); }
+          } finally { busy--; }
+        }
+      };
+      await Promise.all(Array.from({ length: 6 }, work));
+    });
+    this.seen.set(root, { at, titles: [...titles.values()] });
+    return this.listed([...titles.values()]);
+  }
+  // Those that are in the list now.
+  listed(titles) {
+    const active = this.jobs.filter((j) => !['failed', 'sent'].includes(j.status)).map((j) => j.path);
+    return { titles: titles.map((t) => ({ ...t, listed: active.filter((p) => p === t.path || p.startsWith(`${t.path}/`)).length })) };
+  }
   // Every film in the files and folders that were ticked.
   async expand(paths) {
     const start = (Array.isArray(paths) ? paths : []).slice(0, 5000).map((p) => this.allowed(p).path);
@@ -253,7 +295,8 @@ export class Reformat {
             continue;
           }
           const { dirs, files } = await look(path);
-          this.films(path, files).forEach(take);
+          // In a whole folder, those that most likely play already are left out. They can still be ticked one by one.
+          for (const f of this.films(path, files)) take(PLAYABLE.test(f.name) ? { ...f, copy: true } : f);
           if (depth < 4) todo.push(...dirs.filter((n) => !n.startsWith('.') && !n.endsWith('.trickplay') && !Object.hasOwn(EXTRAS, n.toLowerCase())).map((n) => ({ path: posix.join(path, n), depth: depth + 1 })));
         }
       };
@@ -811,7 +854,7 @@ export class Reformat {
           await this.place(target, job, files.map((f, n) => ({ from: parts[n], to: f.to })).filter((f) => f.from), taken);
         } catch (e) { for (const p of parts.filter(Boolean)) await target.remove(p).catch(() => {}); throw e; }
       });
-      Object.assign(job, { status: 'sent', phase: null, sent: files.map((f) => f.to) });
+      Object.assign(job, { status: 'sent', finished: Date.now(), phase: null, sent: files.map((f) => f.to) });
       // The subtitles that may be wrong can still be corrected, and the pictures compared.
       await fs.rm(job.compare?.length || job.subs.some((s) => s.hard || s.pictures) ? join(job.folder, 'copy.mp4') : job.folder, { recursive: true, force: true });
       this.queue.changed(job.root, { id: job.id, path: job.sent[0] });

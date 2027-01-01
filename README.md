@@ -2,17 +2,17 @@
 
 **From a shelf of DVDs to a tidy [Jellyfin](https://jellyfin.org) library.**
 
-Put an old PC in a corner, plug in a DVD drive, and run it all from your browser or phone. Insert a disc, check the title, press **Rip**. JellyUpload finds the right names, makes the folders and sends everything to your server. Video files you already have can be added the same way.
+Put an old PC in a corner, plug in a DVD drive, and run it all from your browser or phone. Insert a disc, check the title, press **Rip and send**. JellyUpload finds the right names, makes the folders and sends everything to your server. Video files you already have can be added the same way.
 
 [**Install it**](#install) · [Features](#features) · [Installation guide](docs/install.md) · [User guide](docs/guide.md)
 
-<p align="center"><img src="docs/ripping.png" alt="A DVD being ripped, with episode names filled in, and a second drive waiting for a disc" width="720"></p>
+<p align="center"><img src="docs/home.png" alt="The front page: what needs you, what is being worked on step by step, and a ring that shows how far everything is" width="720"></p>
 
 ## How it works
 
 1. **Insert a disc**, or drop video files on the page.
 2. **Check the suggestion.** Title, year and episodes are looked up for you.
-3. **Press Rip and upload.** When the disc pops out, insert the next one. The upload carries on in the background.
+3. **Press Rip and send.** When the disc pops out, insert the next one. The rest carries on in the background.
 
 Jellyfin only finds posters and episodes when files are named the way it expects. JellyUpload does that part:
 
@@ -24,11 +24,15 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 
 ## Features
 
+**Easy to follow**
+- **One list of what needs you.** The rest takes care of itself.
+- **A ring that shows how far everything is**, and when it is done. Each title shows its steps: rip, make playable, send. [Finding your way](docs/guide.md#finding-your-way)
+
 **Get through the pile**
-- **Full auto.** Feed the drives all day and look through it in the evening. Scratched discs are tried again, and end up in a list so you can clean them.
+- **Hands-free.** Feed the drives all day and look through it in the evening. Scratched discs are tried again, and end up in a list so you can clean them.
 - **Room for more.** See about how many DVDs there is space for. Small disk? Plug in a USB disk and choose it under **Settings, Storage**. It can be formatted right there, after a clear warning. [More about disks](docs/guide.md#a-bigger-disk)
-- **Several drives at once.** Each one rips on its own, and a folded view shows how far they all are.
-- **Uploads while it rips.** Each episode is sent as soon as it is ready.
+- **Several drives at once.** Each one rips on its own, and the front page shows how far they all are.
+- **Sends while it rips.** Each episode is sent as soon as it is ready.
 - **Nothing twice.** You are told before the rip if a movie or episode is already on your server.
 
 **Get the episodes right**
@@ -43,7 +47,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 </p>
 
 **Play it in a browser (beta)**
-- **Convert to MP4.** Browsers cannot play the video on a DVD. Tick films, or a whole season, in your library and get copies that play without Jellyfin having to convert them. New discs can be converted before the upload. [How it works](docs/guide.md#convert-to-mp4-beta)
+- **Make your library play everywhere.** Browsers cannot play the video on a DVD. See which films only play in apps, tick them, or a whole season, and get MP4 files that play without Jellyfin having to convert them. New discs can be made that way from the start. [How it works](docs/guide.md#make-it-play-everywhere-beta)
 - **Subtitles become text.** The small pictures on a DVD are read by a model that runs on your own machine, in 11 languages. What it was not sure about is shown next to the picture from the disc, so you can correct it. [More about subtitles](docs/guide.md#subtitles-as-text)
 - **See the difference.** Compare the original and the copy with a slider.
 - **You keep the original** until you delete it yourself, also when a copy takes its place.
@@ -63,7 +67,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 **Set it up and forget it**
 - **No screen or keyboard** needed after the installation. Settings, updates and shutdown are all on the page.
 - **Works with your server:** over SFTP to another machine or a NAS, or to a folder on the same machine.
-- **Safe to interrupt:** uploads continue where they left off, and no file is replaced without asking.
+- **Safe to interrupt:** everything continues where it left off, and no file is replaced without asking.
 - **Yours alone:** no cloud service. It runs on your own network and looks up titles on TMDB. Subtitles are read on the machine too.
 
 ## Install
