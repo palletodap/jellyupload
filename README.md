@@ -40,12 +40,12 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 - **Nothing twice.** You are told before the rip if a movie or episode is already on your server.
 
 **Get the episodes right**
-- **See the disc's own menu**, with each button marked with the title it plays.
+- **See the disc's own menu**, with each button marked with the title it plays. It can be opened after the rip too, so the drive keeps going and you pick the episodes when you like.
 - **Finds hidden movies.** Some discs are made so that a movie is skipped. JellyMaker can read it anyway.
 - **Watch what you ripped** in the browser, next to what TMDB says about the episode.
 - **Get a warning** when the length does not match the episode you picked.
 
-<p align="center"><img src="docs/shows.svg" alt="A disc with a TV show has four titles, and nothing says which episodes they are. The menu of the disc is opened, and every button is marked with the title it plays. The right episode is picked for each title, and all four are ripped, named and turn up in the right place in Jellyfin" width="840"></p>
+<p align="center"><img src="docs/shows.svg" alt="Discs with a TV show are ripped one after the other, and wait on the page. One is opened when there is time: its own menu is shown, and every button is marked with the title it plays. The right episode is picked for each title, and all four are named, sent and turn up in the right place in Jellyfin. Meanwhile the drive keeps on ripping" width="840"></p>
 
 <p align="center">
   <img src="docs/menu.png" alt="A disc menu where each button is marked with the title it plays" width="400">

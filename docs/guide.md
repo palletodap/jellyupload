@@ -134,9 +134,9 @@ Insert a disc. When it has been read, it appears on **Home**. Press **Check and 
 
 A disc does not say which episodes it holds. On the first disc of a season, JellyMaker starts with episode 1. On the others, enter the first episode and press **Number all**. There are three ways to check that it is right:
 
-![A disc with a TV show has four titles, and nothing says which episodes they are. The menu of the disc is opened, and every button is marked with the title it plays. The right episode is picked for each title, and all four are ripped, named and turn up in the right place in Jellyfin](shows.svg)
+![Discs with a TV show are ripped one after the other, and wait on the page. One is opened when there is time: its own menu is shown, and every button is marked with the title it plays. The right episode is picked for each title, and all four are named, sent and turn up in the right place in Jellyfin. Meanwhile the drive keeps on ripping](shows.svg)
 
-1. **Show disc menu** shows the menu of the disc, with every button marked with the title it plays. A short advert before the title is skipped. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. If the names fade in late, let the menu play for a moment. **Show titles** hides the marks if they cover something.
+1. **Show disc menu** shows the menu of the disc, with every button marked with the title it plays. A short advert before the title is skipped. If the menu says *Episode 32* and the mark says *Title 3*, you know. Pick the episode right below. If the names fade in late, let the menu play for a moment. **Show titles** hides the marks if they cover something. The menu is kept until the titles have been sent or removed, so you can use it after the rip, when the disc is long out of the drive.
 2. **The lengths fit the episodes** is shown when they all match TMDB. You get a warning at the title that is much shorter or longer than its episode.
 3. **The play button** lets you watch a title when it has been ripped. Read what TMDB says about each episode, and press **It is this one** at the right one.
 
