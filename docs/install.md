@@ -59,7 +59,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
 **Choose a password right away.** The first person to open the page sets it. Then go through **Settings** and press **Save changes** when you are done:
 
 1. **Connection:** where your Jellyfin movies and shows are.
-   - *On another machine or a NAS:* choose **Server over SFTP** and enter the same address, username and password as in FileZilla or another SFTP program. The port is usually 22.
+   - *On another machine or a NAS:* choose **Server over SFTP** and enter the same address, username and password as in FileZilla or another SFTP program. The port is usually 22. You can use a private SSH key instead of the password, under **Advanced**.
    - Press **Test connection**.
 2. **Libraries:** the folders your Jellyfin libraries use. Press **Browse** to pick each one. Press **Add library** if you have more, such as kids' movies or anime. Finish with **Test folders**.
 3. **Titles:** the key that lets JellyUpload look up titles and posters. It is free:
@@ -72,6 +72,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
    - Press **Test drive**.
    - Put your audio and subtitle languages in the order you prefer.
 5. **Jellyfin** (optional): lets JellyUpload ask Jellyfin to scan the libraries that got something new, when the uploads are done.
+   - In Jellyfin, open **Dashboard**, **API Keys** and create a key. Enter it with the address, for example `http://192.168.1.20:8096`, and press **Test Jellyfin**.
    - JellyUpload makes the preview images for Jellyfin's timeline. To use them, turn on trickplay, **Save trickplay images next to media** and **Extract trickplay images during the library scan** for each library in Jellyfin. Without the last one they first show up after Jellyfin's nightly trickplay task.
 
 ## 5. Rip your first DVD
@@ -133,7 +134,7 @@ Some discs may still not open, for example when the region of the drive does not
 
 JellyUpload starts by itself whenever the machine is turned on.
 
-**Update:** open **Settings**, **System** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**.
+**Update:** open **Settings**, **System** and press **Update now**. It updates both JellyUpload and Debian, and your settings are kept. If it asks for a restart afterwards, press **Restart machine**. It cannot update during a rip, or while something is being worked on under **Convert**. Press **Pause** there first if more are waiting.
 
 If the page does not open, [connect with SSH](#connect-with-ssh) and run this instead:
 
@@ -218,6 +219,7 @@ Continue with [Set it up](#4-set-it-up).
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Normal if you have just reinstalled Debian. Run `ssh-keygen -R 192.168.1.50` on your normal computer with your own address, and try again |
 | `is not in the sudoers file` or `sudo: command not found` | A root password was set while installing Debian yourself. The easiest fix is to install again and leave it empty |
 | The page does not open | Use `http://` and the number address. Then run `sudo systemctl restart jellyupload` on the machine |
+| The server's SSH key has changed | Normal if the server was reinstalled. Otherwise find out why first. Turn on **Forget the server key** under **Settings, Connection, Advanced**, and save |
 | The drive keeps saying *Reading* | Press **Eject** or open the tray. Wipe the disc from the middle outwards, put it back, or try it in another drive |
 | The DVD drive is not found | Try another USB port directly on the machine, not through a hub without its own power supply |
 | Something else | Run `sudo journalctl -u jellyupload -n 50`, and [open an issue](https://github.com/palletodap/jellyupload/issues) with what it says. Remove private details first |

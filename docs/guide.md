@@ -2,7 +2,7 @@
 
 What JellyUpload can do, one thing at a time. Not installed yet? Start with the [installation guide](install.md).
 
-**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Full auto](#full-auto) · [A bigger disk](#a-bigger-disk) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Timeline images](#timeline-images) · [On your phone](#on-your-phone) · [The machine](#the-machine)
+**Contents:** [Adding files](#adding-files) · [Ripping DVDs](#ripping-dvds) · [TV shows](#tv-shows) · [Extra material](#specials-and-extra-material) · [Audio and subtitles](#audio-and-subtitles) · [Several drives](#several-drives) · [Full auto](#full-auto) · [A bigger disk](#a-bigger-disk) · [Uploads](#uploads) · [Names and folders](#names-and-folders) · [Convert to MP4](#convert-to-mp4-beta) · [Subtitles as text](#subtitles-as-text) · [Timeline images](#timeline-images) · [On your phone](#on-your-phone) · [The machine](#the-machine)
 
 ## Adding files
 
@@ -57,7 +57,7 @@ Nothing extra is ticked for you. Titles under 10 minutes are behind **Show short
 
 ## Audio and subtitles
 
-Under **Settings, DVD** you put your languages in order. The first one that is on the disc becomes the default, and you choose whether other languages are kept or removed.
+Under **Settings, DVD** you put your languages in order. The first one that is on the disc becomes the default, and you choose whether other languages are kept or removed. **Turn on subtitles** decides if they are shown from the start: when the audio is in another language, always, or never.
 
 Before each rip you can also untick what you do not want from that disc, such as a commentary.
 
@@ -129,7 +129,7 @@ shows/The Bear (2022) [tmdbid-136315]/Season 02/The Bear (2022) S02E03 - Sundae.
 
 - You can add as many movie and show libraries as you have. A title goes to the library that already has it, and you can always choose another.
 - Folders you already have are reused, also when they are named a little differently.
-- Under **Settings, Titles** you choose whether folders carry an id, and whether episode files carry the title. Jellyfin goes by the season and episode number and finds the title itself.
+- Under **Settings, Titles** you choose the language of the titles, whether folders carry an id, and whether episode files carry the title. Jellyfin goes by the season and episode number and finds the title itself.
 
 ## Convert to MP4 (beta)
 
@@ -137,12 +137,11 @@ Browsers cannot play the MPEG-2 video on a DVD, and not its subtitles either, wh
 
 > **Made for DVDs.** This is developed for films from DVDs, and tested with them. Files of the types MKV, MP4, M4V, AVI, MOV, TS, M2TS, MPG, MPEG, WMV and WEBM can be chosen, but films from Blu-ray and in 4K have not been tested. The subtitles on a Blu-ray are pictures of another kind (PGS), and do not come along. The colours of films in HDR may look pale. Keep the original of such films, and look at the copy before you use it.
 
-
 1. Find films and episodes in your library, and tick them. You can tick whole folders, such as a season, and go on ticking in other folders. The way to the open folder is shown at the top. Press a name there to go back to it. Press **Make copies**.
 2. Choose what happens to the original, and whether each copy is put in the library by itself when it is ready. Press **Start**.
 3. The copies are made by themselves, often in between a quarter and all of the length of the film for each. While one is converted, the next is fetched from the server and the one before it is sent, so the machine does not wait for the network. Only one file is moved at a time. Two are converted at once when the machine has at least 6 processor threads and 8 GB of memory. Each is then slower, but more get done in all. You can close the page, add more to the list, and rip discs meanwhile, but everything goes a little slower.
 
-<img src="reformat.png" width="700" alt="The list of copies: one is being made, one is ready, and others are waiting">
+<img src="reformat.png" width="700" alt="The list of copies: two are being converted, one is ready, and the next has been fetched">
 
 When the copies are not put in place by themselves, press **See the copy** and **Watch it here**. This plays the copy itself, just as a browser gets it from Jellyfin. Then put it in the library, or delete the copy.
 
@@ -166,14 +165,38 @@ If you kept both, you can press **Details** and **Replace the original** later, 
 Good to know:
 
 - **Quality.** The video is converted at a high quality, so it is hard to see a difference, but it is not identical. A film takes about the same space as on the DVD. A few places are tried first, and a film with a lot of grain is compressed a little more, since it would become much larger otherwise. What browsers can play already is copied without any change.
-- **Subtitles become text**, in the languages you have chosen under **Settings, DVD**, or all of them when none of those are there. The machine reads every picture two or more times in different ways, makes slanted letters upright first, and compares each letter with all the others in the film. That takes about a minute for a film. Mistakes are rare, but possible. You are told how many subtitles it was not sure about, often none. Press **Check subtitles** to see each of them next to the picture from the disc, and correct the text. When the disc has the same language twice, you are only asked once about what is the same in both. You can also do that after the copy was put in your library, until you clear it from the list. Press **All** there, or **Subtitles** when nothing was hard to read, to go through every subtitle, or to find a word. **Save as picture** puts those that were hard to read, and those you have corrected, in one picture, which is handy when you ask for help. **Save all as pictures** does the same with every subtitle in the language you are looking at, on a few pictures. Your browser may ask if several files can be downloaded. When an update makes JellyUpload better at reading, **Read subtitles again** appears next to those that were made before, and **Read all again** under the list. Try one first if you like. You can also do it at any time under **Details**. They are read one after the other, and **Read it next** moves one to the front. The subtitles are taken from the originals, which takes about a minute for an episode, without converting the video again. What you have corrected is kept.
-  <img src="subtitles.png" width="600" alt="The subtitles, each with the picture from the disc and a field with the text">
-- **Text at the top.** Jellyfin shows `.srt` files at the bottom only. When a disc also has text at the top, you get the same subtitles once more, called **Placed**, which are shown where they were on the disc. Use the ordinary ones on a TV or an app that cannot play the film with *Placed* directly.
-- **Files with text.** The subtitles are saved next to the film as `.srt` files, and `.ass` for *Placed*, which you can also correct later in any text editor.
+- **Subtitles become text**, which you can check and correct. See [Subtitles as text](#subtitles-as-text).
 - **Space.** The machine needs room for a film twice while it works, for the next one it has fetched, and for the copies that wait for you. When space is short, it does less at a time.
 - **Pause.** What is being worked on is finished first. The rest wait until you press **Go on**.
 - **When something goes wrong.** One that fails does not stop the others. If the server is away or the disk is full, the list waits and goes on by itself. After a restart it starts over with what it was making, and keeps the rest.
 - **Films that have a copy already** cannot be chosen, and are left out when you tick a folder.
+
+### Subtitles as text
+
+The subtitles on a DVD are small pictures. They are read on your own machine, and saved as text next to the film. You get the languages you have chosen under **Settings, DVD**, or all of them when none of those are on the disc.
+
+**Languages it can read:** Danish, Dutch, English, Finnish, French, German, Icelandic, Italian, Norwegian, Spanish and Swedish. Subtitles in other languages do not come along in the copy, and you are told. They are still in the original.
+
+Every picture is read two or more times in different ways, slanted letters are made upright first, and each letter is compared with all the others in the film. Mistakes are rare, but possible.
+
+**Check those it was not sure about.** You are told how many there are, often none. Press **Check subtitles** to see each of them next to the picture from the disc, correct the text, and press **Save**. Empty the field to leave a subtitle out. When the disc has the same language twice, you are only asked once about what is the same in both. You can also do it after the copy was put in your library, until you press **Clear finished**.
+
+<img src="subtitles.png" width="600" alt="The subtitles, each with the picture from the disc and a field with the text">
+
+**Look through all of them.** Press **Subtitles**, or the language in **Check subtitles**, such as **All English**. **Find a word** shows only those with that word.
+
+**Ask for help.** **Save as picture** puts those that were hard to read, and those you have corrected, in one picture. **Save all as pictures** does the same with every subtitle in the language you are looking at, on a few pictures. Your browser may ask if several files can be downloaded.
+
+**Read them again.** When an update makes JellyUpload better at reading, **Read subtitles again** appears next to the copies that were made before, and **Read all again** under the list. Try one first if you like. You can also do it at any time under **Details**.
+
+- The subtitles are taken from the original, which must still be there. It takes a few minutes for an episode, and the video is not converted again.
+- Only the small files with text are replaced in your library. What you have corrected is kept.
+- Those that wait are read in order. **Read it next** moves one to the front.
+
+Good to know:
+
+- **Text at the top.** Jellyfin shows `.srt` files at the bottom only. When a disc also has text at the top, you get the same subtitles once more, called **Placed**, which are shown where they were on the disc. Use the ordinary ones on a TV or an app that cannot play the film with *Placed* directly.
+- **Files with text.** The subtitles are saved as `.srt` files, and `.ass` for *Placed*, which you can also correct later in any text editor.
 
 ### From a disc, before the upload
 
@@ -206,7 +229,7 @@ The phone must be on the same network as the machine.
 
 ## The machine
 
-- **Updates:** press **Update now** under **Settings, System**. It also updates Debian, and keeps your settings and queue. Wait until no drive is ripping.
+- **Updates:** press **Update now** under **Settings, System**. It also updates Debian, and keeps your settings and queue. It cannot be done while a drive is ripping, or while something is being worked on under **Convert**. If more are waiting there, press **Pause**, wait until what is being worked on is done, update, and press **Go on**.
 - **Saving power:** press **Shut down**, or let the machine turn itself off when it has not been used for a while. It never does that during a rip or an upload, or while someone is logged in over SSH, and the page warns five minutes before. Titles waiting for you are kept. Use the power button to turn it on again.
 - **Passwords and keys** are stored unencrypted in `/var/lib/jellyupload/settings.json`, readable only by the service and root.
 - **Log:** `sudo journalctl -u jellyupload`. It also has the average speed of each rip.

@@ -34,13 +34,24 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 **Get the episodes right**
 - **See the disc's own menu**, with each button marked with the title it plays.
 - **Finds hidden movies.** Some discs are made so that a movie is skipped. JellyUpload can read it anyway.
-- **Convert to MP4 (beta).** Tick films, or a whole season, in your library and get copies that play in a browser without Jellyfin converting them, with the DVD subtitles as text. You can compare the two pictures with a slider. Made for DVDs, and not tested with Blu-ray. New discs can be converted before the upload. A copy can take the place of the original, which is kept until you delete it. [How it works](docs/guide.md#convert-to-mp4-beta)
 - **Watch what you ripped** in the browser, next to what TMDB says about the episode.
 - **Get a warning** when the length does not match the episode you picked.
 
 <p align="center">
   <img src="docs/menu.png" alt="A disc menu where each button is marked with the title it plays" width="400">
   <img src="docs/player.jpg" alt="The player with timeline, images and buttons" width="400">
+</p>
+
+**Play it in a browser (beta)**
+- **Convert to MP4.** Browsers cannot play the video on a DVD. Tick films, or a whole season, in your library and get copies that play without Jellyfin having to convert them. New discs can be converted before the upload. [How it works](docs/guide.md#convert-to-mp4-beta)
+- **Subtitles become text.** The small pictures on a DVD are read by a model that runs on your own machine, in 11 languages. What it was not sure about is shown next to the picture from the disc, so you can correct it. [More about subtitles](docs/guide.md#subtitles-as-text)
+- **See the difference.** Compare the original and the copy with a slider.
+- **You keep the original** until you delete it yourself, also when a copy takes its place.
+- **Made for DVDs**, and not tested with Blu-ray.
+
+<p align="center">
+  <img src="docs/compare.png" alt="The original and the copy on top of each other, with a line between them" width="400">
+  <img src="docs/subtitles.png" alt="Subtitles, each with the picture from the disc and a field with the text" width="300">
 </p>
 
 **Get it the way you like it**
@@ -53,7 +64,7 @@ Jellyfin only finds posters and episodes when files are named the way it expects
 - **No screen or keyboard** needed after the installation. Settings, updates and shutdown are all on the page.
 - **Works with your server:** over SFTP to another machine or a NAS, or to a folder on the same machine.
 - **Safe to interrupt:** uploads continue where they left off, and no file is replaced without asking.
-- **Yours alone:** no cloud service. It runs on your own network and looks up titles on TMDB.
+- **Yours alone:** no cloud service. It runs on your own network and looks up titles on TMDB. Subtitles are read on the machine too.
 
 ## Install
 
@@ -69,7 +80,7 @@ wget -qO- https://raw.githubusercontent.com/palletodap/jellyupload/HEAD/install.
 
 It also installs [MakeMKV](https://www.makemkv.com), which reads the DVDs, and accepts its license for you. Use `sudo MAKEMKV=no bash` at the end to leave it out.
 
-**Then** open the address it shows and **choose a password right away**, since the first visitor sets it. **Settings** takes you through the rest. You need two free keys: one from [TMDB](https://www.themoviedb.org/settings/api) for titles, and one from the [MakeMKV forum](https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053) for DVDs.
+**Then** open the address it shows and **choose a password right away**, since the first visitor sets it. **Settings** takes you through the rest. You need two free keys: one from [TMDB](https://www.themoviedb.org/settings/api) for titles, and one from the [MakeMKV forum](https://forum.makemkv.com/forum/viewtopic.php?f=5&t=1053) for DVDs. With a key from your own Jellyfin, which is optional, it can also ask for a scan.
 
 ## Before you start
 
@@ -85,7 +96,7 @@ It also installs [MakeMKV](https://www.makemkv.com), which reads the DVDs, and a
 <details>
 <summary><b>For developers</b></summary>
 
-Requires Node.js 20.15 or newer. The page opens on port 8080 and data is kept in `data/`.
+Requires Node.js 20.15 or newer. Ripping needs MakeMKV, and the rest uses FFmpeg, MKVToolNix and Tesseract. Tests that need a program you do not have are skipped. The page opens on port 8080 and data is kept in `data/`.
 
 ```bash
 npm ci
@@ -110,7 +121,7 @@ JellyUpload stands on the work of others:
 - [MakeMKV](https://www.makemkv.com) reads the DVDs.
 - [TMDB](https://www.themoviedb.org) provides titles, episodes and posters, and owns its logo. This product uses the TMDB API but is not endorsed or certified by TMDB.
 - [PP-OCR](https://github.com/PaddlePaddle/PaddleOCR) and [Tesseract](https://github.com/tesseract-ocr/tesseract) read the subtitles.
-- [FFmpeg](https://ffmpeg.org) makes the timeline images and lets you watch videos in the browser.
+- [FFmpeg](https://ffmpeg.org) converts the videos, makes the timeline images and lets you watch videos in the browser.
 - [MKVToolNix](https://mkvtoolnix.download) sorts audio and subtitles.
 - [Jellyfin](https://jellyfin.org) is what it is all for. JellyUpload is not affiliated with the Jellyfin project.
 
