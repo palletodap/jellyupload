@@ -1452,8 +1452,8 @@ function queueView({ jobs, paused, trouble }) {
   const sorted = [...jobs].sort((a, b) => rank(a) - rank(b));
   const old = jobs.filter((j) => j.old).length;
   return [h('div', { className: 'films-head' }, h('div', { className: 'grow' }, h('h3', {}, paused ? 'Copies, paused' : 'Copies'), h('p', { id: 'reformat-sum', className: 'soft' })),
-    (paused || has('waiting')) && button(paused ? 'Go on' : 'Pause', () => api('POST', 'reformat/pause', { on: !paused }))),
-  paused && has('working') && h('p', { className: 'job-notes soft' }, 'The film that is being made is finished first.'), trouble && h('p', { className: 'job-notes bad' }, `Waiting: ${trouble}`),
+    (paused || has('waiting') || jobs.some((j) => j.reread)) && button(paused ? 'Go on' : 'Pause', () => api('POST', 'reformat/pause', { on: !paused }))),
+  paused && jobs.some((j) => j.status === 'working' || j.reread === 'working') && h('p', { className: 'job-notes soft' }, 'The one that is being worked on is finished first.'), trouble && h('p', { className: 'job-notes bad' }, `Waiting: ${trouble}`),
   h('ul', { className: 'jobs' }, sorted.map(row)),
   old > 0 && h('div', { className: 'card-foot better' }, h('p', { className: 'soft grow' }, `JellyUpload has become better at reading subtitles since ${old === 1 ? 'one of these was' : `${old} of these were`} made. Only the subtitles are made again, and what you have corrected is kept. Try one first if you like.`), button(old === 1 ? 'Read it again' : 'Read all again', () => api('POST', 'reformat/reread', {}))),
   has('waiting', 'sent', 'failed', 'ready') && h('div', { className: 'card-foot' },
