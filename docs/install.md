@@ -76,7 +76,7 @@ Open the address in a browser on your normal computer or phone, for example `htt
    - Follow the link next to **MakeMKV key**, and copy the key into the field.
    - Press **Test drive**.
    - Put your audio and subtitle languages in the order you prefer.
-5. **Jellyfin** (optional): lets JellyMaker ask Jellyfin to scan the libraries that got something new, when everything has been sent, and lets **Library** show which films a browser can play as they are.
+5. **Jellyfin** (optional): lets JellyMaker ask Jellyfin to scan the libraries that got something new, when a film or the last episode on its way has been sent, and lets **Library** show which films a browser can play as they are.
    - In Jellyfin, open **Dashboard**, **API Keys** and create a key. Enter it with the address, for example `http://192.168.1.20:8096`, and press **Test Jellyfin**.
    - JellyMaker makes the preview images for Jellyfin's timeline. To use them, turn on trickplay, **Save trickplay images next to media** and **Extract trickplay images during the library scan** for each library in Jellyfin. Without the last one they first show up after Jellyfin's nightly trickplay task.
 

@@ -22,6 +22,7 @@ export class HttpError extends Error {
 const RESERVE = 1024 ** 3; // always leave 1 GB free
 const FORMATS = ['original', 'mp4']; // as on the disc, or a copy that browsers can play
 const HARD = 'Subtitles were hard to read, or are missing';
+const SCAN_PACE = 600000; // between two scans while there is more to send
 const CHECKS = [10, 30, 90, 180, 360, 600, 1200, 1800]; // seconds after Jellyfin was asked to scan
 const LATE = 3600000; // how often it looks for a video that it has told the user about
 const LATEST = 14 * 86400000; // and for how long
@@ -910,11 +911,12 @@ export class Queue {
     this.draw();
     this.checkJellyfin();
     if (this.working) return;
-    const next = [...this.items.values()].find((i) => this.canSend(i));
+    const due = this.dueScan();
+    const next = !due && [...this.items.values()].find((i) => this.canSend(i));
     // It may have been changed or removed while another file was moved.
-    const work = next ? this.turn(() => (!this.closed && this.items.get(next.id) === next && this.canSend(next) ? this.send(next) : null)) : this.needScan && this.mayScan() ? this.scan() : null;
+    const work = next ? this.turn(() => (!this.closed && this.items.get(next.id) === next && this.canSend(next) ? this.send(next) : null)) : due ? this.scan(due) : null;
     if (!work) return;
-    this.working = work.catch((e) => console.error(e)).finally(() => { this.working = null; if (next) this.kick(); });
+    this.working = work.catch((e) => console.error(e)).finally(() => { this.working = null; if (next || due) this.kick(); });
   }
 
   async send(item) {
@@ -994,9 +996,22 @@ export class Queue {
     const more = items.some((i) => (i.status === 'queued') || (['waiting', 'ripping'].includes(i.rip) && this.groups.get(i.group)?.auto)) || this.makingCopies?.();
     return !more || Date.now() - this.scanSince > 3600000;
   }
-  async scan() {
-    const roots = [...this.toScan];
-    this.toScan.clear();
+  // The libraries Jellyfin is to look through now, or null. Everything is told when nothing more is on its way. Before that, a film,
+  // or a show with no more episodes on their way, is not kept waiting for the others, as they can take hours.
+  dueScan() {
+    if (!this.needScan) return null;
+    if (this.mayScan()) return [...this.toScan];
+    if (Date.now() < this.nextScan || Date.now() - (this.scannedAt ?? 0) < SCAN_PACE) return null;
+    const ready = this.checks.filter((c) => !c.asked && this.toScan.has(c.root));
+    if (!ready.length) return null;
+    const coming = [...this.items.values()].filter((i) => ['queued', 'sending'].includes(i.status) || (['waiting', 'ripping'].includes(i.rip) && this.groups.get(i.group)?.auto)).map((i) => i.dest).concat(this.copiesComing?.() ?? []).filter(Boolean);
+    // The folder of the film or the show.
+    const folder = (c) => posix.join(c.root, posix.relative(c.root, c.path).split('/')[0]);
+    const roots = new Set(ready.filter((c) => { const own = folder(c); return !coming.some((p) => p === own || p.startsWith(`${own}/`)); }).map((c) => c.root));
+    return roots.size ? [...roots] : null;
+  }
+  async scan(roots = [...this.toScan]) {
+    for (const root of roots) this.toScan.delete(root);
     this.dirty = true;
     const began = Date.now();
     const { jellyfinUrl, jellyfinKey } = this.settings.values;
@@ -1004,6 +1019,7 @@ export class Queue {
     try {
       this.scanStatus = { ok: true, at: Date.now(), names: await scanLibraries(this.settings.values, roots, this.settings.libraries()) };
       this.nextScan = this.scanFails = 0;
+      this.scannedAt = Date.now();
       for (const c of this.checks) if (roots.includes(c.root) && c.at <= began) Object.assign(c, { asked: Date.now(), tries: 0, next: null });
       for (const c of this.checks) if (c.asked) this.setSeen(c.id, 'asked');
     } catch (e) {

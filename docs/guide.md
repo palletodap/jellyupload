@@ -63,7 +63,7 @@ flowchart TD
   S -- Yes --> F[/Queue for sending: one file at a time/]
   S -- "No, and always for shows" --> E2[You check the title and episodes on Home, and press Send] --> F
   F --> G[In the library. A copy of a film that was there replaces it, unless you keep both]
-  G --> K[/Waits until the rest has been sent/] --> L[Jellyfin is asked to scan] --> M[Ready to watch]
+  G --> K[/Waits for more of the same show/] --> L[Jellyfin is asked to scan] --> M[Ready to watch]
 ```
 
 - **The title is checked once.** By hand you do it before the rip, and with hands-free after it, just before it is sent. A title that has been ripped is made playable meanwhile, so nothing waits for you but the sending.
@@ -76,15 +76,17 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A[A file has been sent] --> B{More on its way by itself?}
-  B -- No --> D[Jellyfin scans only the libraries with something new]
+  A[A file has been sent] --> B{More of the same film or show on its way by itself?}
+  B -- No --> H{Asked within the last 10 minutes, and other things on their way?}
+  H -- No --> D[Jellyfin scans only the libraries with something new]
+  H -- Yes --> I[Wait until the 10 minutes are over] --> D
   B -- Yes --> C[Wait for the rest, at most an hour] --> D
   D --> E{Did it turn up?}
   E -- Yes --> F[In Jellyfin is shown under Done]
   E -- Not within half an hour --> G[You are told on Home]
 ```
 
-Films that wait for you, or a library that is paused, do not hold the scan back. After an hour it only waits for files that are ready to be sent. **Ask now** under **Finished** does it at once.
+A film is not kept waiting for the next one, and a show is ready when its last episode on the way has been sent. Films that wait for you, or a library that is paused, do not hold the scan back. After an hour it only waits for files that are ready to be sent. **Ask now** under **Finished** does it at once.
 
 | You can change | Until |
 | --- | --- |
@@ -230,7 +232,7 @@ Rips are kept on the JellyMaker machine until they have been sent. If its own di
 - A file only appears in your library when it is complete. Until then it is in a `.jellymaker` folder next to your movies and shows.
 - If the connection drops, it continues where it left off.
 - If a file with the same name exists, you are asked before it is replaced.
-- Jellyfin can be asked to scan afterwards. Set it up under **Settings, Jellyfin**. It happens when everything has been sent, and only the libraries that got something new are scanned. If a disc is still being ripped with **Send when ripped**, or more copies are on their way, JellyMaker waits for them, but not for more than an hour. **Test Jellyfin** tells which library in Jellyfin belongs to each of yours. When one cannot be found, all are scanned.
+- Jellyfin can be asked to scan afterwards. Set it up under **Settings, Jellyfin**. It happens when a film has been sent, or the last episode of a show that is on its way, and only the libraries that got something new are scanned. Other films on their way are not waited for, but there are at least 10 minutes between two scans until everything has been sent. More episodes of the same show are waited for, but not for more than an hour. **Test Jellyfin** tells which library in Jellyfin belongs to each of yours. When one cannot be found, all are scanned.
 - If Jellyfin does not answer, it is asked again until it does, also after a restart. After the scan, JellyMaker looks whether each video has turned up, and shows **In Jellyfin** next to it. You can also see when Jellyfin was asked, and press **Ask now** if you do not want to wait for the rest. That can take a while in a big library. If a video has not turned up after half an hour, Jellyfin is asked once more, and after another half an hour you are told on **Home**. The file is in your library all the same. A scan of a large library can take hours, so JellyMaker goes on looking every hour for two weeks, and the message goes away by itself when the video turns up. **Look**, **Ask Jellyfin again** does it at once.
 - Finished files are deleted from the JellyMaker machine right away. Under **Settings, Storage** you can keep them longer.
 

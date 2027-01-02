@@ -845,7 +845,7 @@ const scanLooks = {};
 function showScan(id) {
   const s = state.scan;
   const again = s?.again > Date.now() + 90000 ? `in ${Math.ceil((s.again - Date.now()) / 60000)} minutes` : 'in a moment';
-  const text = !s ? '' : s.waits ? (s.ok === false ? `Jellyfin could not be asked to scan: ${s.error}. It is asked again ${again}.` : 'Jellyfin is asked to scan when everything that is on its way is done.')
+  const text = !s ? '' : s.waits ? (s.ok === false ? `Jellyfin could not be asked to scan: ${s.error}. It is asked again ${again}.` : 'Jellyfin is asked to scan when no more of the same film or show is on its way, at most every 10 minutes.')
     : s.at ? `Jellyfin was asked to scan ${s.names ? new Intl.ListFormat('en').format(s.names) : 'all libraries'} at ${new Date(s.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.${s.check ? ` It cannot be seen whether the videos have turned up: ${s.check}.` : ''}` : '';
   if (scanLooks[id] === text) return;
   scanLooks[id] = text;
@@ -1808,7 +1808,7 @@ async function showSettings() {
     group(row('When it is ready', choice('whenReady', { many: 'Send it, if I chose several', always: 'Send it', check: 'Send it, if all is well', ask: 'Wait for me' })), row('The original', choice('original', { one: 'Replace it', both: 'Keep it too' })),
       row('Audio', choice('keepAudio', { all: 'All', mine: 'My languages, and the original' })), row('Subtitles', choice('keepSubs', { mine: 'My languages', all: 'All' }))),
     h('p', { className: 'soft' }, 'If all is well: it waits for you when many of its subtitles were hard to read, or some of yours are missing. ', `Your languages are ${[...new Set([v.audioLangs, v.subLangs].flatMap((l) => l.split(',').filter(Boolean)))].map(bothNames).join(', ') || 'not chosen yet'}. You choose them above, under My preferences.`)),
-  pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when everything has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
+  pane('jellyfin', 'Jellyfin', 'Optional. With an address and a key, Jellyfin is asked to scan when a film or the last episode on its way has been sent, and only the libraries that got something new. Create the key in Jellyfin under Dashboard, API Keys.',
     group(h('div', { className: 'setting' }, h('label', { htmlFor: 'set-trickplay' }, 'Timeline images (trickplay)', h('p', { className: 'soft' }, 'For each library in Jellyfin, turn on trickplay, "Save trickplay images next to media" and "Extract trickplay images during the library scan".')), choice('trickplay', { on: 'Make them here', off: 'Leave it to Jellyfin' }))),
     group(row('Address', input('jellyfinUrl', { placeholder: 'http://192.168.1.20:8096' })), row('API key', secret('jellyfinKey'))), tester('jellyfin', 'Test Jellyfin')),
   pane('copies', 'Storage', 'Where rips and files are kept until they have been sent. Plug in a bigger disk if you need more room, and choose it here. Nothing on it is deleted: files go in a folder called JellyMaker.',

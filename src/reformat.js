@@ -199,6 +199,7 @@ export class Reformat {
     // Jellyfin is asked to scan when these are done.
     this.queue.turn = (work) => this.turn(work);
     this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
+    this.queue.copiesComing = () => this.jobs.filter((j) => ['outbox', 'sending'].includes(j.status) || (j.auto && !this.paused && ['waiting', 'fetched', 'working'].includes(j.status))).map((j) => j.path);
     this.queue.makingCopies = () => !this.paused && !this.trouble && this.jobs.some((j) => (j.auto && ['waiting', 'fetched', 'working'].includes(j.status)) || j.reread);
     this.timer = setInterval(() => this.pump(), 5000);
     this.timer.unref();

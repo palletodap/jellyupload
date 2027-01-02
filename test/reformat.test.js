@@ -638,6 +638,57 @@ test('only the libraries with something new are scanned', async () => {
   rmSync(dir, { recursive: true });
 });
 
+test('a film is not kept waiting for the others before Jellyfin is asked', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
+  const [tv, movies] = [join(dir, 'tv'), join(dir, 'movies')];
+  const asked = [];
+  const server = createServer((req, res) => { if (req.method === 'POST') asked.push(req.url.split('/')[2]); res.end(JSON.stringify([['TV', tv], ['Film', movies]].map(([Name, path]) => ({ Name, Locations: [path], ItemId: Name })))); }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const values = new Settings(join(dir, 'settings.json'));
+  values.update(values.merge({ jellyfinUrl: `http://127.0.0.1:${server.address().port}`, jellyfinKey: 'k', storage: 'local', trickplay: 'off', libraries: [{ type: 'tv', name: 'TV', path: tv }, { type: 'movie', name: 'Film', path: movies }] }));
+  const queue = new Queue({ dataDir: dir, settings: values });
+  const send = (root, name) => queue.changed(root, { id: name, path: join(root, name) });
+  const coming = (id, dest, more) => queue.items.set(id, { id, status: 'queued', received: 0, size: 1, dest, ...more });
+  const due = () => queue.dueScan()?.map((r) => r.slice(dir.length + 1)) ?? null;
+  // The next film is on its way, and the show has one more episode.
+  coming('next', join(movies, 'Alf 2 (1990)/Alf 2 (1990).mkv'));
+  coming('more', join(tv, 'Show/Season 02/Show S02E01.mkv'));
+  send(tv, 'Show/Season 01/Show S01E01.mkv');
+  assert.equal(due(), null);
+  send(movies, 'Alf (1990)/Alf (1990).mkv');
+  assert.deepEqual(due(), ['movies']);
+  queue.kick();
+  await queue.working;
+  assert.deepEqual([asked, [...queue.toScan], queue.checks.map((c) => Boolean(c.asked))], [['Film'], [tv], [false, true]]);
+  // Not again at once, unless it was the last.
+  queue.items.delete('more');
+  assert.equal(due(), null);
+  queue.scannedAt -= 600000;
+  assert.deepEqual(due(), ['tv']);
+  // The rest may come from a disc, or from the library.
+  queue.groups.set('g', { id: 'g', auto: true });
+  coming('more', join(tv, 'Show/Season 01/Show S01E02.mkv'), { status: 'review', rip: 'waiting', group: 'g' });
+  assert.equal(due(), null);
+  queue.groups.get('g').auto = false; // that one waits for the user
+  assert.deepEqual(due(), ['tv']);
+  queue.copiesComing = () => [join(tv, 'Show/Season 01/Show S01E03.mkv')];
+  assert.equal(due(), null);
+  queue.copiesComing = () => [join(tv, 'Show 2/Season 01/Show 2 S01E03.mkv')];
+  assert.deepEqual(due(), ['tv']);
+  queue.nextScan = Date.now() + 1000; // Jellyfin did not answer
+  assert.equal(due(), null);
+  queue.nextScan = 0;
+  queue.scannedAt = Date.now();
+  queue.items.clear();
+  assert.deepEqual(due(), ['tv']);
+  await queue.scan(queue.dueScan());
+  assert.deepEqual([asked, due()], [['Film', 'TV'], null]);
+  queue.groups.clear();
+  await queue.close();
+  server.close();
+  rmSync(dir, { recursive: true });
+});
+
 test('everything can be kept just as it is on the disc', { skip: missing }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const [film, output] = [join(dir, 'film.mkv'), join(dir, 'sorted.mkv')];
