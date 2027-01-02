@@ -27,7 +27,7 @@ The bar on the left has four pages. On a phone it is at the bottom.
 | Yellow, **Paused** | Press play to go on |
 | Green | Everything is done. A number is how many things there are for you to do |
 
-- **Pause the rest** at **Working on**, or the pause sign next to the ring, pauses making films playable. What has begun is finished first, and no more are started. Films that were fetched stay where they are, also when the machine is restarted, so this is the way to update with a long list. Discs are still ripped, and files are still sent.
+- **Pause the rest** at **Working on**, or the pause sign next to the ring, pauses everything that is converted, fetched and sent, both from discs and from your library. What has begun is finished first, and no more are started. A disc in the drive is still ripped to the end, and its titles wait here. Everything stays where it is, also when the machine is restarted, so this is the way to update with a long list. Press **Go on** afterwards.
 - **Working on** shows each title step by step, such as **Rip**, **Make playable** and **Send**. Under each you see how fast it goes: MB/s when something is ripped, fetched or sent, and when it is converted, how many times faster than the film is played, and frames per second. Press the arrow for the details of what is being sent, and to cancel it.
 - **Finished** shows the latest, with episodes of a season on one line. Press a line to see them one by one, compare, or look at the subtitles. **Clear list** only empties the list. Your files stay in your library.
 - **Not now** hides something you do not need to do, such as checking a few subtitles. You still find it under **Finished**.
@@ -86,7 +86,7 @@ flowchart TD
   E -- Not within half an hour --> G[You are told on Home]
 ```
 
-A film is not kept waiting for the next one, and a show is ready when its last episode on the way has been sent. Films that wait for you, or a library that is paused, do not hold the scan back. After an hour it only waits for files that are ready to be sent. **Ask now** under **Finished** does it at once.
+A film is not kept waiting for the next one, and a show is ready when its last episode on the way has been sent. Films that wait for you, or for a pause to end, do not hold the scan back. After an hour it only waits for files that are ready to be sent. **Ask now** under **Finished** does it at once.
 
 | You can change | Until |
 | --- | --- |

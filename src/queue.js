@@ -908,13 +908,13 @@ export class Queue {
     if (this.closed) return;
     this.autoApprove();
     this.expire();
-    this.draw();
+    if (!this.halted?.()) this.draw();
     this.checkJellyfin();
     if (this.working) return;
     const due = this.dueScan();
-    const next = !due && [...this.items.values()].find((i) => this.canSend(i));
+    const next = !due && !this.halted?.() && [...this.items.values()].find((i) => this.canSend(i));
     // It may have been changed or removed while another file was moved.
-    const work = next ? this.turn(() => (!this.closed && this.items.get(next.id) === next && this.canSend(next) ? this.send(next) : null)) : due ? this.scan(due) : null;
+    const work = next ? this.turn(() => (!this.closed && !this.halted?.() && this.items.get(next.id) === next && this.canSend(next) ? this.send(next) : null)) : due ? this.scan(due) : null;
     if (!work) return;
     this.working = work.catch((e) => console.error(e)).finally(() => { this.working = null; if (next || due) this.kick(); });
   }
@@ -992,6 +992,7 @@ export class Queue {
   mayScan() {
     if (Date.now() < this.nextScan) return false;
     const items = [...this.items.values()];
+    if (this.halted?.()) return !this.sendingCopy?.() && !items.some((i) => i.status === 'sending'); // the rest can wait for long
     if (items.some((i) => i.status === 'queued' && !this.needsCopy(i)) || this.sendingCopy?.()) return false;
     const more = items.some((i) => (i.status === 'queued') || (['waiting', 'ripping'].includes(i.rip) && this.groups.get(i.group)?.auto)) || this.makingCopies?.();
     return !more || Date.now() - this.scanSince > 3600000;

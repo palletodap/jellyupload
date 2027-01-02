@@ -592,7 +592,7 @@ function wayText(item) {
     : item.status === 'conflict' ? 'The file already exists on the server'
       : item.status === 'sending' ? `Sending ${Math.floor(part * 100)}% of ${bytes(item.size)}${speedText(item)}`
         : item.away ? 'Waiting: connect the disk it is on' : item.received < item.size ? `Receiving ${Math.floor(part * 100)}%` : item.error ? `Tries again by itself: ${item.error}`
-          : copyText(item) ?? (state.drawing === item.id ? 'Making timeline images' : 'Waiting to be sent');
+          : copyText(item) ?? (state.drawing === item.id ? 'Making timeline images' : state.reformat.paused ? 'Paused, and is sent afterwards' : 'Waiting to be sent');
   return { text, part, tone: item.status === 'done' ? item.seen === 'no' ? 'warn' : 'good' : item.status === 'conflict' || item.error || item.away ? 'warn' : 'soft' };
 }
 // A title that is on its way, or has been sent. It keeps its place among the others, but cannot be changed any more.
@@ -669,7 +669,7 @@ function progressText({ phase, part, left, speedNow, fps, flow }, otherwise) {
 // Where a title from a disc is with being converted, if it is going to be.
 function copyText(item) {
   if (item.copying) return progressText(item.copying, 'Making it playable');
-  if (item.rip === 'done' && (item.format ?? 'original') !== 'original' && !item.copy && !item.copyFailed) return item.copyWait ?? 'Waiting to be made playable';
+  if (item.rip === 'done' && (item.format ?? 'original') !== 'original' && !item.copy && !item.copyFailed) return state.reformat.paused ? 'Paused, and is made playable afterwards' : item.copyWait ?? 'Waiting to be made playable';
   return null;
 }
 const hardOf = (item) => item.copy?.subs.filter((s) => !s.checked).reduce((sum, s) => sum + (s.hard ?? 0), 0) ?? 0;
@@ -862,7 +862,7 @@ function transferRow(item) {
   const type = state.groups.find((g) => g.id === item.group)?.type;
   const until = item.deleteAt && new Date(item.deleteAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const status = {
-    queued: item.away ? 'Waiting: connect the disk it is on' : receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : copyText(item) ?? 'Waiting',
+    queued: item.away ? 'Waiting: connect the disk it is on' : receiving ? `Receiving, ${percent}%` : item.error ? `Retrying automatically: ${item.error}` : state.drawing === item.id ? 'Making timeline images' : copyText(item) ?? (state.reformat.paused ? 'Paused' : 'Waiting'),
     sending: `Sending, ${percent}% of ${bytes(item.size)}${speedText(item)}`,
     conflict: 'The file already exists on the server',
     done: `Done${item.tilesSent ? ', with timeline images' : ''}${!item.local ? '' : until ? `. Local copy is deleted on ${until}` : '. Local copy is kept'}`,
@@ -949,29 +949,29 @@ function renderDrives() {
 const atClock = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 function put(el, text) { if (el.textContent !== text) el.textContent = text; }
 const waitingJobs = () => state.reformat.jobs.filter((j) => ['waiting', 'fetched'].includes(j.status) || j.reread === 'waiting');
-// The library can be paused as long as something from it is not finished, also when nothing waits behind it.
-const canPause = () => waitingJobs().length > 0 || state.reformat.jobs.some((j) => j.status === 'working' || j.reread === 'working');
+// Also when nothing is left to do, so that a pause is never forgotten.
+const canPause = () => state.work.count > 0 || state.reformat.paused;
+const movesNow = () => state.items.some((i) => i.status === 'sending' || i.copying) || state.reformat.jobs.some(jobBusy);
 // Why nothing moves, when something should.
 function stuck() {
   const { paused, trouble, jobs } = state.reformat;
   const moving = state.drives.some((d) => d.status === 'ripping') || state.items.some((i) => i.status === 'sending' || i.copying || i.received < i.size) || jobs.some(jobBusy);
-  if (moving) return null;
+  if (moving || paused) return null;
   const item = state.items.find((i) => i.status === 'queued' && (i.away || i.error));
-  return item ? (item.away ? 'Connect the disk the files are on' : item.error) : !paused && waitingJobs().length ? trouble : null;
+  return item ? (item.away ? 'Connect the disk the files are on' : item.error) : waitingJobs().length ? trouble : null;
 }
 let step = 0;
 function renderRing(needs) {
   const { count, part, left } = state.work;
-  const { paused, jobs } = state.reformat;
+  const { paused } = state.reformat;
   const waits = stuck();
-  const others = state.drives.some((d) => d.status === 'ripping') || state.items.some((i) => i.status === 'sending');
-  const halted = paused && canPause();
+  const ripping = state.drives.some((d) => d.status === 'ripping');
   const percent = count ? Math.min(99, Math.floor(part * 100)) : 100;
-  const look = !count ? 'done' : waits ? 'waits' : halted && !others && !jobs.some(jobBusy) ? 'paused' : 'works';
+  const look = paused && !ripping && !movesNow() ? 'paused' : !count ? 'done' : waits ? 'waits' : 'works';
   const [title, text] = { done: needs ? ['Your turn', plural(needs, 'thing to do', 'things to do')] : ['All done', 'Insert a disc'], waits: ['Waiting', waits], paused: ['Paused', 'Press play to go on'],
-    works: ['Working', halted ? 'The library is paused' : left ? `Done at ${atClock(left)}` : `${count} in progress`] }[look];
+    works: ['Working', paused ? (movesNow() ? 'Pauses after this' : 'Paused, but still ripping') : left ? `Done at ${atClock(left)}` : `${count} in progress`] }[look];
   $('ring').className = look;
-  put($('ring-number'), { done: needs ? String(needs) : 'OK', waits: '!' }[look] ?? `${percent}%`);
+  put($('ring-number'), { done: needs ? String(needs) : 'OK', waits: '!', paused: count ? null : String(needs || '') }[look] ?? `${percent}%`);
   put($('ring-text').firstElementChild, title);
   put($('ring-text').lastElementChild, text);
   $('ring').title = text;
@@ -982,10 +982,10 @@ function renderRing(needs) {
   const name = paused ? 'Go on' : 'Pause';
   for (const id of ['pause', 'pause-rest']) $(id).hidden = !canPause();
   put($('pause-rest'), paused ? 'Go on' : 'Pause the rest');
-  $('pause-rest').title = paused ? '' : 'What has begun is finished first. Then you can update or restart, and go on afterwards';
+  $('pause-rest').title = paused ? '' : 'Nothing more is converted or sent. What has begun is finished first. Then you can update or restart, and go on afterwards';
   if ($('pause').dataset.name !== name) {
     $('pause').dataset.name = name;
-    $('pause').title = paused ? 'Go on making films playable' : 'Pause making films playable. What is being worked on is finished first';
+    $('pause').title = paused ? 'Go on converting and sending' : 'Pause converting and sending. What is being worked on is finished first';
     $('pause').setAttribute('aria-label', $('pause').title);
     $('pause').replaceChildren(icon(paused ? 'play' : 'pause'));
   }
@@ -1308,15 +1308,15 @@ function doneRows() {
 }
 function renderHome(needs) {
   const work = working();
-  put($('home-title'), needs.length ? plural(needs.length, 'thing to do', 'things to do') : work.length ? 'Everything is on track' : 'All caught up');
-  put($('home-text'), work.length ? needs.length ? 'The rest takes care of itself.' : 'There is nothing you need to do.' : needs.length ? 'Nothing else is going on.' : 'Insert a disc, or choose something in your library.');
+  put($('home-title'), needs.length ? plural(needs.length, 'thing to do', 'things to do') : work.length ? state.reformat.paused ? 'Paused' : 'Everything is on track' : 'All caught up');
+  put($('home-text'), work.length ? state.reformat.paused ? 'Press Go on when it may continue.' : needs.length ? 'The rest takes care of itself.' : 'There is nothing you need to do.' : needs.length ? 'Nothing else is going on.' : 'Insert a disc, or choose something in your library.');
   lines($('needs'), needs.map(needLine));
   const { paused, trouble } = state.reformat;
   const { left } = state.work;
   $('working-section').hidden = !work.length;
-  const halted = paused && canPause();
-  $('working-note').className = `grow ${trouble ? 'bad' : halted ? 'warn' : 'soft'}`;
-  put($('working-note'), trouble ? `Waiting: ${trouble}` : halted ? state.reformat.jobs.some(jobBusy) ? 'Paused. What has begun is finished first. Then you can update or restart' : 'Paused. You can update or restart now, and the rest waits' : left ? `All done around ${atClock(left)}` : '');
+  const ripping = state.drives.some((d) => d.status === 'ripping');
+  $('working-note').className = `grow ${paused ? 'warn' : trouble ? 'bad' : 'soft'}`;
+  put($('working-note'), paused ? movesNow() ? 'Paused. What has begun is finished first' : ripping ? 'Paused. The disc is still ripped' : 'Paused. You can update or restart now, and the rest waits' : trouble ? `Waiting: ${trouble}` : left ? `All done around ${atClock(left)}` : '');
   lines($('working'), work);
   const done = doneRows();
   $('done-section').hidden = !done.length && !state.scan;

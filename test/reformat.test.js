@@ -291,6 +291,43 @@ test('a copy for browsers', { skip: missing }, async () => {
   rmSync(dir, { recursive: true });
 });
 
+test('a pause also holds back what comes from a disc', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', trickplay: 'off', libraries: [{ type: 'tv', name: 'TV', path: join(dir, 'tv') }] }));
+  const queue = new Queue({ dataDir: dir, settings });
+  const reformat = new Reformat({ dataDir: dir, settings, queue, atOnce: 1 });
+  const made = [];
+  let finish;
+  reformat.convertItem = (item) => { made.push(item.id); return new Promise((resolve) => { finish = () => { item.copy = { subs: [] }; resolve(); }; }); };
+  const add = (id, more) => {
+    writeFileSync(queue.stagePath({ id }), 'film');
+    queue.items.set(id, { id, group: 'g', kind: 'video', status: 'queued', size: 4, received: 4, sent: 0, attempts: 0, nextTry: 0, rip: 'done', dest: join(dir, `tv/Alf/${id}.mkv`), part: join(dir, `tv/.jellymaker/${id}.part`), ...more });
+  };
+  const rest = () => new Promise((r) => { setTimeout(r, 60); });
+  queue.groups.set('g', { id: 'g', type: 'tv' });
+  add('one', { format: 'mp4' });
+  add('two', { format: 'mp4' });
+  reformat.pump();
+  assert.deepEqual(made, ['one']);
+  reformat.pause(true);
+  add('ready', {});
+  finish();
+  await rest();
+  queue.kick();
+  reformat.pump();
+  await rest();
+  // The one that had begun is finished, and then nothing more is converted or sent.
+  assert.deepEqual([made, queue.items.get('one').status, queue.items.get('ready').status, queue.mayScan()], [['one'], 'queued', 'queued', true]);
+  reformat.pause(false);
+  for (let n = 0; ['one', 'ready'].some((id) => queue.items.get(id)?.status !== 'done'); n++) { assert.ok(n < 100, JSON.stringify([...queue.items.values()])); await rest(); }
+  assert.deepEqual([made, readdirSync(join(dir, 'tv/Alf')).sort().join()], [['one', 'two'], 'one.mkv,ready.mkv']);
+  finish();
+  await reformat.close();
+  await queue.close();
+  rmSync(dir, { recursive: true });
+});
+
 test('every JellyMaker knows the originals that were replaced', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
   const open = (name, path) => {

@@ -200,8 +200,9 @@ export class Reformat {
     this.queue.onMoved = (path) => { for (const o of this.originals) o.kept = path(o.kept); this.save(); };
     // Jellyfin is asked to scan when these are done.
     this.queue.turn = (work) => this.turn(work);
-    this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error));
-    this.queue.copiesComing = () => this.jobs.filter((j) => ['outbox', 'sending'].includes(j.status) || (j.auto && !this.paused && ['waiting', 'fetched', 'working'].includes(j.status))).map((j) => j.path);
+    this.queue.sendingCopy = () => this.jobs.some((j) => j.status === 'sending' || (j.status === 'outbox' && !j.error && !this.paused));
+    this.queue.halted = () => this.paused;
+    this.queue.copiesComing = () => this.jobs.filter((j) => j.status === 'sending' || (!this.paused && j.status === 'outbox') || (j.auto && !this.paused && ['waiting', 'fetched', 'working'].includes(j.status))).map((j) => j.path);
     this.queue.makingCopies = () => !this.paused && !this.trouble && this.jobs.some((j) => (j.auto && ['waiting', 'fetched', 'working'].includes(j.status)) || j.reread);
     this.timer = setInterval(() => this.pump(), 5000);
     this.timer.unref();
@@ -455,15 +456,16 @@ export class Reformat {
   }
   // Something has changed, so what could not be done before may be possible now.
   go() { this.retryAt = 0; this.save(); this.pump(); }
-  pause(on) { this.paused = Boolean(on); this.go(); }
+  // Nothing more is converted, fetched or sent, whether it comes from a disc or from the library. What has begun is finished.
+  pause(on) { this.paused = Boolean(on); this.go(); this.queue.kick(); }
   // Converting goes on while the next film is fetched and the one before it is sent. Only one file is moved at a time, since they
   // would only slow each other down, and only one is fetched ahead, for the sake of the space.
   pump() {
     if (this.closing) return;
     const now = Date.now();
     if (now >= this.shareAt && !this.sharing && this.libraries().length && (!this.sharedAt || this.originals.some((o) => !o.note && !this.moving(o)))) this.syncOriginals();
-    const out = !this.sending && this.jobs.find((j) => j.status === 'outbox' && (j.again ?? 0) <= now);
-    if (out) this.sending = this.turn(() => (out.status === 'outbox' && this.jobs.includes(out) ? this.send(out) : null)).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
+    const out = !this.sending && !this.paused && this.jobs.find((j) => j.status === 'outbox' && (j.again ?? 0) <= now);
+    if (out) this.sending = this.turn(() => (out.status === 'outbox' && this.jobs.includes(out) && !this.paused ? this.send(out) : null)).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
     while (this.busy < this.atOnce && this.startOne(now));
     if (this.atOnce === 2 && !this.gain && !this.measuring && this.encoders.size === 2) this.measure().catch((e) => console.error(e));
     const go = !this.paused && now >= this.retryAt;
@@ -509,12 +511,12 @@ export class Reformat {
   get local() { return this.settings.values.storage === 'local'; }
   // Titles from discs go first, and then subtitles to be read again, which is quick.
   startOne(now) {
+    if (this.paused) return false;
     const item = now >= this.itemRetryAt && this.queue.nextCopy(this.running);
     if (item) {
       this.discs.set(item.id, item);
       return this.start(item.id, () => this.convertItem(item).finally(() => this.discs.delete(item.id)), () => { this.itemRetryAt = Date.now() + 30000; });
     }
-    if (this.paused) return false;
     const free = this.jobs.filter((j) => !this.running.has(j.id));
     const late = (e) => this.later(e.message);
     const ahead = this.jobs.filter((j) => j.reread === 'working');

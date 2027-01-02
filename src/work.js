@@ -99,7 +99,7 @@ export class Work {
     const jobs = this.reformat.jobs.filter((j) => here.has(j.id));
     const items = [...this.queue.items.values()].filter((i) => here.has(i.id));
     const library = jobs.some((j) => ['waiting', 'fetched', 'working'].includes(j.status));
-    if (jobs.some((j) => j.reread) || (library && made.paused) || (made.trouble && (library || items.some((i) => i.format && i.format !== 'original')))) return null;
+    if (jobs.some((j) => j.reread) || made.paused || (made.trouble && (library || items.some((i) => i.format && i.format !== 'original')))) return null;
     // How many are made now, and so how much of the machine each of them has.
     const making = (x) => Boolean(x) && !['fetching', 'fetched', 'turn'].includes(x.phase);
     const count = jobs.filter((j) => j.status === 'working' && making(j)).length + items.filter((i) => making(i.copying)).length;
