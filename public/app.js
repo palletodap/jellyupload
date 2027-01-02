@@ -779,7 +779,7 @@ function showScan(id) {
   const s = state.scan;
   const again = s?.again > Date.now() + 90000 ? `in ${Math.ceil((s.again - Date.now()) / 60000)} minutes` : 'in a moment';
   const text = !s ? '' : s.waits ? (s.ok === false ? `Jellyfin could not be asked to scan: ${s.error}. It is asked again ${again}.` : 'Jellyfin is asked to scan when everything that is on its way is done.')
-    : s.at ? `Jellyfin was asked to scan ${s.names ? new Intl.ListFormat('en').format(s.names) : 'all libraries'} at ${new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.${s.check ? ` It cannot be seen whether the videos have turned up: ${s.check}.` : ''}` : '';
+    : s.at ? `Jellyfin was asked to scan ${s.names ? new Intl.ListFormat('en').format(s.names) : 'all libraries'} at ${new Date(s.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.${s.check ? ` It cannot be seen whether the videos have turned up: ${s.check}.` : ''}` : '';
   if (scanLooks[id] === text) return;
   scanLooks[id] = text;
   $(id).replaceChildren(text, ...(s?.waits ? [' ', h('button', { type: 'button', className: 'link', onclick: () => act(() => api('POST', 'scan', {})) }, 'Ask now')] : []));
@@ -879,7 +879,7 @@ function renderDrives() {
   }
 }
 // --- The bar: how far everything has come ---
-const atClock = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const atClock = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 function put(el, text) { if (el.textContent !== text) el.textContent = text; }
 const waitingJobs = () => state.reformat.jobs.filter((j) => ['waiting', 'fetched'].includes(j.status) || j.reread === 'waiting');
 // The library can be paused as long as something from it is not finished, also when nothing waits behind it.
