@@ -892,6 +892,7 @@ function stuck() {
   const item = state.items.find((i) => i.status === 'queued' && (i.away || i.error));
   return item ? (item.away ? 'Connect the disk the files are on' : item.error) : !paused && waitingJobs().length ? trouble : null;
 }
+let step = 0;
 function renderRing(needs) {
   const { count, part, left } = state.work;
   const { paused, jobs } = state.reformat;
@@ -907,6 +908,8 @@ function renderRing(needs) {
   put($('ring-text').firstElementChild, title);
   put($('ring-text').lastElementChild, text);
   $('ring').title = text;
+  // A step for every answer, like the second hand of a clock. An animation makes the browser draw the page 60 times a second for as long as it runs.
+  if (look === 'works') $('ring').querySelector('.point').style.transform = `rotate(${step = (step + 30) % 360}deg)`;
   $('ring').querySelector('.part').setAttribute('stroke-dasharray', `${percent} 200`);
   $('ring').setAttribute('aria-label', `${title}. ${text}${count ? `. ${percent}%` : ''}. Go to Home`);
   const name = paused ? 'Go on' : 'Pause';
