@@ -326,6 +326,18 @@ test('a title from a disc waits when its subtitles were hard to read', async () 
   await queue.editGroup(own.id, { careful: false });
   await queue.copyDone(last, bad());
   assert.equal(last.status, 'queued');
+  // One that is being made playable waits too, when the user says so meanwhile. One that is being sent goes on.
+  const [late, mine] = await rip('Late');
+  late.copying = { phase: 'converting', part: 0.3 };
+  await queue.editGroup(mine.id, { auto: false });
+  await queue.copyDone(late, { subs: [] });
+  await queue.autoApprove();
+  assert.equal(late.status, 'review');
+  const [going, ours] = await rip('Going');
+  await queue.copyDone(going, { subs: [] });
+  Object.assign(going, { status: 'sending', sent: 5 });
+  await queue.editGroup(ours.id, { auto: false });
+  assert.equal(going.status, 'sending');
   await queue.close();
   rmSync(dir, { recursive: true });
 });

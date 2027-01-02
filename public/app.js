@@ -1193,7 +1193,12 @@ function groupWork(group) {
   const sends = sending && `Sending ${moving.length > 1 ? `${plural(moving.length, 'file')}, ` : ''}${bytes(moving.reduce((n, i) => n + i.size - (i.sent ?? 0), 0))} left${speedText(sending) || ''}`;
   // A disc can be ripped while its first titles are made playable and sent. Each has a line of its own.
   const made = copying.map((i) => `${all.length > 1 && i.episode ? `Episode ${i.episode}: ` : ''}${copyText(i)}`);
+  // So that nobody wonders whether those that wait are sent anyway.
+  const sent = all.filter((i) => i.status === 'done').length;
+  const checks = yours ? review.filter((i) => (!i.rip || i.rip === 'done') && !beingMade(i)).length : 0;
+  const tally = all.length > 1 && [!ripping && sent > 0 && `${sent} of ${all.length} sent`, checks > 0 && `${checks} ${checks === 1 ? 'is' : 'are'} ready and ${checks === 1 ? 'waits' : 'wait'} for you`].filter(Boolean).join(' · ');
   const busy = [ripping && `${copying.length || sending ? 'Ripping · ' : ''}${sum.text}`, ...made, sends].filter(Boolean);
+  if (busy.length && tally) busy.push(tally);
   const text = busy.length ? busy.join('\n') : wrong ? (wrong.away ? 'Connect the disk it is on' : `Tries again by itself: ${wrong.error}`) : all.map(copyText).find(Boolean) ?? (receiving ? 'Receiving from your browser' : 'Waiting for its turn');
   return workLine({ key: `work-${group.id}`, name: groupName(group), steps, text, tone: wrong && !busy.length ? 'warn' : 'soft', time: sum?.time ? [sum.time, sum.done.toLowerCase()].filter(Boolean).join(', ') : '',
     next: group.disc && open.length ? [makes && !all.every((i) => i.copy || i.copying || i.copyFailed) && 'made playable', yours ? 'waits for you' : 'sent by itself'].filter(Boolean).join(', then ') : '',

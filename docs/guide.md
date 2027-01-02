@@ -96,7 +96,7 @@ Films that wait for you, or a library that is paused, do not hold the scan back.
 
 **Send if all is well** stops only those that need you. A film then waits on **Home** when more than 2 in 100 of its subtitles were hard to read, and more than 5 in all, or when some in your languages could not be made into text. Check the subtitles, and it is sent by itself. For discs, it is **Subtitles are hard to read** under **Settings, Workflow**, and works for titles that are made to play everywhere.
 
-If you say **Wait for me** while a title from a disc is being made playable, it goes on, and then waits under what needs you.
+If you say **Wait for me** while a title from a disc is being made playable, it goes on, and then waits under what needs you. What has been sent, or is being sent, when you say so is not called back. **Home** shows how many have been sent, and how many wait for you.
 
 **Your usual way** is under **Settings, Workflow**. It is what happens when you choose nothing else. From the start, films from your library are sent by themselves when you choose several at once, and a single one waits for you. The copy replaces the original, except for films that look like Blu-ray or 4K, where both are kept. When you press **Make playable**, you can change it for all of them, or press one of them to choose something else just for that. **Do it this way from now on** saves your choice.
 
