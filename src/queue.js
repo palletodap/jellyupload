@@ -479,6 +479,11 @@ export class Queue {
     if ('tracks' in input) this.pickTracks(group, input.tracks);
     if (input.skipThere) for (const i of this.itemsOf(group)) if (i.rip === 'pending' && i.there) i.selected = false;
     if ('firstEpisode' in input) this.numberEpisodes(group, integer(input.season) ?? 1, integer(input.firstEpisode));
+    else if (group.disc && integer(input.season) > 0) {
+      // The same episodes, in another season. Specials have their own place.
+      group.disc.season = integer(input.season);
+      for (const i of this.itemsOf(group, 'review')) if (!i.extra && (i.season || (group.type === 'tv' && i.season === null && (i.rip !== 'pending' || i.selected)))) i.season = group.disc.season;
+    }
     await this.refresh(group);
     this.save();
     this.onCopy?.();

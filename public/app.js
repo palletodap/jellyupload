@@ -88,8 +88,10 @@ function showAuth(setup) {
     } }, input, h('button', { className: 'primary' }, setup ? 'Continue' : 'Log in'))));
   input.focus();
 }
+const stopVideos = () => { for (const v of $('dialog-body').querySelectorAll('video')) { v.removeAttribute('src'); v.load(); } }; // stops the download at once
 function openDialog(title, ...content) {
   listing = null;
+  stopVideos();
   $('dialog-title').textContent = title;
   $('dialog-body').replaceChildren(...content.filter(Boolean));
   if (!$('dialog').open) $('dialog').showModal();
@@ -97,8 +99,9 @@ function openDialog(title, ...content) {
 const closeDialog = () => $('dialog').close();
 $('dialog-close').onclick = closeDialog;
 $('dialog').addEventListener('close', () => {
+  if ($('dialog').open) return; // the browser tells it late, and something else may have been opened meanwhile
   listing = null;
-  for (const v of $('dialog-body').querySelectorAll('video')) { v.removeAttribute('src'); v.load(); } // stops the download at once
+  stopVideos();
   $('dialog-body').replaceChildren();
 });
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog')) closeDialog(); });
@@ -210,12 +213,12 @@ const poster = (path, title) => (path
   ? h('img', { className: 'poster', src: `https://image.tmdb.org/t/p/w342${path}`, alt: `Poster: ${title}`, loading: 'lazy' })
   : h('div', { className: 'poster', icon: 'film' }));
 
-function openFinder(group) {
+function openFinder(group, after = () => {}) {
   let type = group.type;
   let query = group.title ?? '';
   const results = h('div', {});
   const choose = async (choice) => {
-    try { await api('PUT', `groups/${group.id}/match`, choice); closeDialog(); await poll(); } catch (e) { notice(e.message); }
+    try { await api('PUT', `groups/${group.id}/match`, choice); closeDialog(); await poll(); after(); } catch (e) { notice(e.message); }
   };
   const list = (hits, searched) => results.replaceChildren(hits.length
     ? h('div', { className: 'hits' }, hits.map((m) => h('button', { type: 'button', className: 'hit', title: m.overview, onclick: () => choose({ type: m.type, tmdb: m.tmdb }) },
@@ -241,6 +244,7 @@ function openFinder(group) {
 
 const minutes = (seconds) => `${Math.round(seconds / 60)} min`;
 const seasons = new Map();
+let menuFields = null; // draws what can be chosen in the window with the disc menu
 // Episodes from TMDB, fetched once per show and season.
 function episodesOf(group, season) {
   if (group.type !== 'tv' || !group.match?.tmdb || season === null) return [];
@@ -251,6 +255,7 @@ function episodesOf(group, season) {
       seasons.set(key, list);
       const now = state.groups.find((g) => g.id === group.id);
       if (now && card?.id === group.id) renderCard(now);
+      menuFields?.();
     }, () => setTimeout(() => seasons.delete(key), 10000));
   }
   return seasons.get(key);
@@ -366,12 +371,12 @@ async function openDetails(groupId) {
       notice(document.execCommand('copy') ? 'Copied' : 'Select the text and copy it yourself'); // the newer way needs https
     } }, 'Copy')));
 }
-async function openMenu(groupId) {
+async function openMenu(groupId, start) {
   let menus;
   try { menus = await api('GET', `groups/${groupId}/menus`); } catch (e) { notice(e.message); return; }
   if (!menus.length) { notice('No menu was found on this disc'); return; }
-  const box = h('div', { className: 'menus' });
-  openDialog('Disc menu', box);
+  const [top, box, titles] = [h('div', { className: 'menu-head' }), h('div', { className: 'menus' }), h('ul', { className: 'menu-titles' })];
+  openDialog('Disc menu', top, box, titles);
   const itemOf = (title) => state.items.find((i) => i.group === groupId && i.title === title);
   const named = (t) => state.groups.find((g) => g.id === groupId)?.titles?.find((x) => x.index === t)?.label ?? t + 1;
   const label = (b) => {
@@ -396,15 +401,35 @@ async function openMenu(groupId) {
     return select;
   };
   // How long a title is, and a box to choose it with while nothing has been ripped yet.
-  const titleRow = (t, again) => {
+  const titleRow = (t) => {
     const known = state.groups.find((g) => g.id === groupId)?.titles?.find((x) => x.index === t);
     const item = itemOf(t);
     const pending = item?.rip === 'pending';
-    const box = pending && h('input', { type: 'checkbox', id: `menu-pick-${t}`, checked: item.selected, onchange: async (e) => { await act(() => api('PATCH', `items/${item.id}`, { selected: e.target.checked })); again(); } });
+    const box = pending && h('input', { type: 'checkbox', id: `menu-pick-${t}`, checked: item.selected, onchange: async (e) => { await act(() => api('PATCH', `items/${item.id}`, { selected: e.target.checked })); fields(); } });
     return h('li', {}, h(pending ? 'label' : 'span', { className: 'which', ...(pending && { htmlFor: `menu-pick-${t}` }) }, box, h('span', {}, `Title ${named(t)}`, known && h('span', { className: 'soft small' }, known.seconds < 90 ? `${known.seconds} s` : minutes(known.seconds)))), episodeField(t));
   };
   let marks = true;
+  let at = 0;
+  const shownTitles = () => [...new Set(menus[at].buttons.map((b) => b.title).filter((t) => t !== null))].sort((a, b) => a - b);
+  // The show, the season and the episodes. The menu plays on meanwhile.
+  const fields = () => {
+    if (!box.isConnected) { menuFields = null; return; }
+    const active = document.activeElement;
+    const focus = top.contains(active) || titles.contains(active) ? active.id : null;
+    if (focus && active.matches('input:not([type=checkbox])') && active.value !== active.defaultValue) return; // do not disturb typing
+    const group = state.groups.find((g) => g.id === groupId);
+    const open = group ? groupItems(group) : [];
+    const first = open.find((i) => !i.extra && i.season !== 0 && i.season !== null && (i.rip !== 'pending' || i.selected));
+    top.hidden = !group;
+    if (group) top.replaceChildren(...[h('strong', { className: 'grow' }, groupName(group)),
+      group.type === 'tv' && open.length > 0 && h('label', {}, 'Season', h('input', { id: 'menu-season', inputMode: 'numeric', defaultValue: first?.season ?? group.disc?.season ?? 1, onchange: async (e) => { if (Number(e.target.value) > 0) await act(() => api('PATCH', `groups/${groupId}`, { season: e.target.value })); e.target.value = e.target.defaultValue; fields(); } })),
+      open.length > 0 && h('button', { type: 'button', id: 'menu-wrong', disabled: group.searching, onclick: () => openFinder(group, () => openMenu(groupId, at)) }, group.match ? 'Wrong title?' : 'Find title')].filter(Boolean));
+    titles.replaceChildren(...shownTitles().map(titleRow));
+    titles.hidden = !titles.children.length;
+    if (focus) $(focus)?.focus();
+  };
   const draw = (n) => {
+    at = n;
     const menu = menus[n];
     const address = `/api/groups/${groupId}/menu`;
     const video = menu.video && h('video', { src: `${address}-video?n=${n}`, poster: `${address}?n=${n}`, muted: true, loop: true, autoplay: true, playsInline: true });
@@ -423,7 +448,6 @@ async function openMenu(groupId) {
         return el;
       }));
     const step = (name, text, to) => h('button', { type: 'button', className: 'icon', icon: name, title: text, 'aria-label': text, disabled: !menus[to], onclick: () => draw(to) });
-    const here = [...new Set(menu.buttons.map((b) => b.title).filter((t) => t !== null))].sort((a, b) => a - b);
     box.replaceChildren(...[
       menus.length > 1 && h('div', { className: 'steps' }, step('back', 'Previous menu', n - 1), h('span', { className: 'soft' }, `Menu ${n + 1} of ${menus.length}`), step('forward', 'Next menu', n + 1)),
       picture,
@@ -431,13 +455,14 @@ async function openMenu(groupId) {
         h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: marks, onchange: (e) => { marks = e.target.checked; picture.classList.toggle('plain', !marks); } }), 'Show titles')),
       !screen && h('p', { className: 'soft' }, `${menu.protected ? 'The picture is copy protected and cannot be shown.' : 'The picture could not be read.'} The boxes show where the buttons are.`,
         menu.protected && !menu.tried && [' ', h('a', { href: 'https://github.com/palletodap/jellymaker/blob/HEAD/docs/install.md#copy-protected-discs', target: '_blank', rel: 'noreferrer' }, 'How to show it')]),
-      here.length > 0 && h('ul', { className: 'menu-titles' }, here.map((t) => titleRow(t, () => draw(n)))),
     ].filter(Boolean));
+    fields();
   };
   // Start with the menu that says most about the titles.
   const count = menus.map((m) => new Set(m.buttons.map((b) => b.title).filter((t) => t !== null)).size);
-  draw(count.indexOf(Math.max(...count)));
-  box.after(h('p', {}, h('button', { type: 'button', className: 'link', onclick: () => openDetails(groupId) }, 'Disc details')));
+  menuFields = fields;
+  draw(start ?? count.indexOf(Math.max(...count)));
+  titles.after(h('p', {}, h('button', { type: 'button', className: 'link', onclick: () => openDetails(groupId) }, 'Disc details')));
 }
 // What TMDB writes about the episodes this file could be, to compare with the video.
 function renderPlots(box, groupId, itemId) {

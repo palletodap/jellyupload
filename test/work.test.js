@@ -444,3 +444,28 @@ test('the time left follows the whole queue', () => {
   assert.equal(work.state().left, null);
   work.close();
 });
+
+test('the season of a disc is changed without losing the episodes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-season-'));
+  const settings = new Settings(join(dir, 'settings.json'));
+  settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'tv', name: 'TV', path: join(dir, 'tv') }] }));
+  const queue = new Queue({ dataDir: dir, settings, tmdbBase: 'http://127.0.0.1:1' });
+  queue.kick = () => {};
+  const group = queue.addDisc({ title: 'Alf', season: 1, disc: null, label: 'ALF', type: 'tv', titles: [0, 1, 2, 3].map((index) => ({ index, label: index + 1, seconds: 1500, bytes: 1000, tracks: [] })) });
+  await queue.setMatch(group.id, { type: 'tv', title: 'Alf', year: 1986 });
+  await queue.editGroup(group.id, { season: 1, firstEpisode: 1 });
+  const items = queue.itemsOf(group);
+  await queue.editItem(items[1].id, { episode: 7, episodeEnd: 7 });
+  await queue.editItem(items[2].id, { type: 'special' });
+  await queue.editItem(items[2].id, { episode: 2 });
+  await queue.editItem(items[3].id, { type: 'extras' });
+  items[0].status = 'queued'; // approved already
+  await queue.editGroup(group.id, { season: '3' });
+  assert.deepEqual(items.slice(0, 3).map((i) => [i.season, i.episode]), [[1, 1], [3, 7], [0, 2]]);
+  assert.equal(items[3].extra, 'extras');
+  assert.match(items[1].dest, /Season 03\/.*S03E07/);
+  for (const season of ['', '0', 'x']) await queue.editGroup(group.id, { season });
+  assert.equal(items[1].season, 3);
+  await queue.close();
+  rmSync(dir, { recursive: true });
+});
