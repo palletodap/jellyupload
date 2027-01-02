@@ -143,6 +143,8 @@ A disc does not say which episodes it holds. On the first disc of a season, Jell
 
 Many discs also hold one long title with all the episodes, or the same episodes again. Those are left unticked.
 
+**Forgot a title?** You can add it while the disc is being ripped. Press **Rip this one too** at the title under **Show disc menu**, or at **Titles that were not chosen** in the window of the disc. It gets the episode after the title before it, so check that it is right. When the rip is over, insert the disc again and tick only the one you need. Turn off **Hands-free** first, or the disc may be skipped.
+
 On some discs the picture of the menu is copy protected, and only the buttons can be shown, unless you [add support for it](install.md#copy-protected-discs).
 
 ## Specials and extra material

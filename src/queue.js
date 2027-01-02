@@ -398,7 +398,7 @@ export class Queue {
   // Consecutive episodes. If the first is unknown (disc 2 onwards) it must be filled in, so nothing gets a wrong number.
   numberEpisodes(group, season, first) {
     let next = first;
-    for (const i of this.itemsOf(group, 'review')) {
+    for (const i of this.itemsOf(group, 'review').sort((a, b) => (group.disc ? a.title - b.title : 0))) {
       if (i.extra || (i.season === 0 && season !== 0)) continue; // extra material and specials have their own place
       const on = group.type === 'tv' && (i.rip !== 'pending' || i.selected);
       i.season = on ? season : null;
@@ -423,6 +423,32 @@ export class Queue {
     this.applyFormat(group);
     this.save();
     return items;
+  }
+  // A title that was not chosen before the rip began. `check` tells whether it is still going on.
+  async addToRip(groupId, title, { all, label, check }) {
+    const group = this.group(groupId);
+    const have = () => { if (this.itemsOf(group).some((i) => i.title === title.index)) throw new HttpError(409, 'That title is in the list already'); };
+    have();
+    const { disk, free } = await this.room();
+    if (free - RESERVE < title.bytes * 2) throw new HttpError(507, 'Not enough space for that title. Deleting local copies may help');
+    check();
+    have();
+    this.addTitles(group, [title], all, label);
+    const item = this.itemsOf(group).find((i) => i.title === title.index);
+    item.selected = true;
+    this.sortSelected(group, item);
+    if (group.type === 'tv' && item.season) {
+      // It most likely follows the one before it on the disc.
+      const others = this.itemsOf(group).filter((i) => i !== item && !i.extra && i.season === item.season && i.episode !== null);
+      const before = others.filter((i) => i.title < item.title).sort((a, b) => b.title - a.title)[0];
+      const next = before && before.episodeEnd + 1;
+      if (next && !others.some((i) => i.episode <= next && i.episodeEnd >= next)) item.episode = item.episodeEnd = next;
+    }
+    Object.assign(item, { rip: 'waiting', disk });
+    this.applyFormat(group);
+    await this.refresh(group).catch(() => {});
+    this.save();
+    return item;
   }
   async ripDone(item, file) {
     if (!this.items.has(item.id)) return;

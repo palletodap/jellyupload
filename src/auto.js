@@ -52,6 +52,14 @@ export class Discs {
     const left = this.list.filter((d) => !test(d));
     if (left.length !== this.list.length) { this.list = left; this.save(); }
   }
+  // One more title is going to be ripped.
+  add(print, plan) {
+    const disc = this.find(print);
+    if (disc?.state !== 'ripping') return; // it is written down when the rip begins
+    disc.missing = [...disc.missing.filter((m) => m.title !== plan.title), plan];
+    disc.total++;
+    this.save();
+  }
   // One more title is safe.
   done(print, title) {
     const disc = this.find(print);

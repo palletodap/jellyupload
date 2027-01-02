@@ -152,8 +152,13 @@ export function pickTitles(all, type) {
   if (!titles.length) return [];
   if (type === 'movie') return [titles.reduce((a, b) => (b.seconds > a.seconds ? b : a)).index];
   const groups = titles.map((t) => titles.filter((o) => Math.abs(o.seconds - t.seconds) <= t.seconds * 0.2));
-  return groups.reduce((a, b) => (b.length > a.length ? b : a)).map((t) => t.index);
+  const alike = groups.reduce((a, b) => (b.length > a.length ? b : a));
+  // One episode is often a little longer than the rest, such as the last one of a season.
+  const usual = alike.map((t) => t.seconds).sort((a, b) => a - b)[alike.length >> 1];
+  return titles.filter((t) => alike.includes(t) || (alike.length > 2 && t.seconds > usual && t.seconds <= usual * 1.35)).map((t) => t.index);
 }
+// What is needed to go on with a title another time.
+const planOf = (i) => ({ title: i.title, season: i.season, episode: i.episode, episodeEnd: i.episodeEnd, extra: i.extra, extraName: i.extraName, label: i.label });
 export const looksLikeSeries = (titles, season) => season !== null || pickTitles(titles, 'tv').length >= 3;
 
 const unquote = (s) => s.replace(/^"|"$/g, '').replace(/\\(["\\])/g, '$1');
@@ -365,6 +370,11 @@ export class Drives {
     if (!drive) throw Object.assign(new Error('The disc is no longer in the drive'), { status: 409 });
     return drive.start(groupId, input);
   }
+  addTitle(groupId, title) {
+    const drive = [...this.all.values()].find((d) => d.group === groupId);
+    if (!drive) throw Object.assign(new Error('The disc is no longer in the drive'), { status: 409 });
+    return drive.addTitle(title);
+  }
   async test(draft) {
     const drives = await this.candidates(draft.dvdDrive);
     if (!drives.length) throw new Error('No DVD drive found. Check that it is connected to the JellyMaker machine');
@@ -566,6 +576,19 @@ class Drive {
     return new Promise((resolve) => { spawn('eject', [this.device], { stdio: 'ignore', timeout: 30000 }).on('error', resolve).on('close', resolve); });
   }
 
+  // One more title from the disc that is being ripped. It is read after the others, or on the way when that is possible.
+  async addTitle(title) {
+    const check = () => { if (!this.taking) throw Object.assign(new Error('The disc is not being ripped any more. Insert it again, or press Read again on the drive'), { status: 409 }); };
+    check();
+    const found = [...this.titles, ...this.extra].find((t) => t.index === title);
+    if (!found) throw Object.assign(new Error('That title is not on the disc'), { status: 404 });
+    const item = await this.queue.addToRip(this.group, found, { all: this.titles, label: this.label, check });
+    const gone = this.plan.findIndex((i) => i.title === title && i.rip === 'removed');
+    if (gone >= 0) this.plan.splice(gone, 1);
+    this.plan.push(item);
+    if (this.batch && this.titles.includes(found) && title > this.readAt) this.batch.push(item);
+    this.queue.discs.add(this.print, planOf(item));
+  }
   start(groupId, input) {
     if (this.starting || this.state.status !== 'ready') throw Object.assign(new Error('The drive is busy. Try again in a moment'), { status: 409 });
     this.starting = true;
@@ -578,16 +601,19 @@ class Drive {
   }
   async rip(items) {
     this.set('ripping');
+    this.plan = items;
+    this.taking = true;
+    try { await this.ripDisc(items); } finally { this.taking = false; }
+  }
+  async ripDisc(items) {
     await this.wake();
     await this.reading;
     const group = this.queue.groups.get(items[0].group);
     const before = this.queue.discs.find(this.print);
-    const plan = (i) => ({ title: i.title, season: i.season, episode: i.episode, episodeEnd: i.episodeEnd, extra: i.extra, extraName: i.extraName, label: i.label });
-    const total = before?.missing.length ? before.total : items.length;
+    const earlier = before?.missing.length ? before.total - items.length : 0; // those that were ripped another time
     const others = (before?.missing ?? []).filter((m) => !items.some((i) => i.title === m.title));
-    const about = (more) => ({ print: this.print, label: this.label, title: group.match?.title ?? null, match: group.certain ? group.match : null, group: group.id, drive: this.name, total, ...more });
-    this.queue.discs.put(about({ state: 'ripping', missing: [...others, ...items.map(plan)] }));
-    this.plan = items;
+    const about = (more) => ({ print: this.print, label: this.label, title: group.match?.title ?? null, match: group.certain ? group.match : null, group: group.id, drive: this.name, total: earlier + items.length, ...more });
+    this.queue.discs.put(about({ state: 'ripping', missing: [...others, ...items.map(planOf)] }));
     this.eta = new Eta(this.places?.size || this.titles.reduce((sum, t) => sum + t.bytes, 0) / 2048, this.memory ??= {});
     const guard = group.self ? this.guard() : null;
     await this.ripAll(items);
@@ -597,13 +623,15 @@ class Drive {
       for (const i of failed) Object.assign(i, { rip: 'waiting', error: null, ripped: 0 });
       if (failed.length) await this.ripAll(items, true);
     }
+    while (!this.closed && items.some((i) => i.rip === 'waiting')) await this.ripAll(items, true); // added at the last moment
+    this.taking = false;
     clearInterval(guard);
     this.eta.remember();
     this.remember?.();
     if (this.closed) return; // the disc is taken up again after the restart
     await this.settle(items, group);
     const bad = items.filter((i) => i.rip === 'failed' || (i.rip === 'done' && i.readError));
-    const missing = [...others, ...bad.map(plan)];
+    const missing = [...others, ...bad.map(planOf)];
     const removed = items.some((i) => i.rip === 'removed');
     const saved = items.filter((i) => i.rip === 'done').length;
     const lost = bad.some((i) => this.queue.away(i)) ? 'The disk for rips was disconnected' : null; // not the fault of the disc
@@ -775,6 +803,7 @@ class Drive {
     first.phase = 'opening';
     this.eta?.end();
     this.readAt = -1;
+    this.batch = items;
     let skipping = false;
     try {
       await this.makemkv.ripAll(this.source, this.titles.length, dir, {
@@ -815,6 +844,7 @@ class Drive {
         },
       });
     } catch (e) { if (e.name !== 'AbortError') console.log(`The titles are ripped one by one: ${e.message}`); }
+    this.batch = null;
     // What was not finished is tried again on its own.
     for (const i of items) if (i.rip === 'ripping' && i.phase !== 'tracks') Object.assign(i, { rip: 'waiting', phase: null, ripped: 0 });
     this.begin(null);

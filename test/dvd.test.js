@@ -27,6 +27,10 @@ test('choosing titles', () => {
   const t = [130, 22, 23, 21, 22, 44].map((m, index) => ({ index, seconds: m * 60 }));
   assert.deepEqual(pickTitles(t, 'tv'), [1, 2, 3, 4]);
   assert.deepEqual(pickTitles(t, 'movie'), [0]);
+  // A longer episode among the others, but not two in one.
+  const real = (list) => list.map((m, index) => ({ index, seconds: m * 60 }));
+  assert.deepEqual(pickTitles(real([124, 24, 24, 23, 24, 29]), 'tv'), [1, 2, 3, 4, 5]);
+  assert.deepEqual(pickTitles(real([124, 23, 23, 24, 30, 46]), 'tv'), [1, 2, 3, 4]);
 });
 test('titles that repeat other titles are left out', () => {
   const cell = (first, last) => ({ set: 1, first, last });
@@ -533,6 +537,31 @@ test('titles are ripped from one opening of the disc', async (t) => {
   assert.deepEqual(await log(), ['1', '2']);
   assert.deepEqual(await rip([0, 1, 3], undefined, (drive) => { drive.titles[2].bytes = 1e9; }), ['rip 0', 'rip 1', 'rip 3']);
   assert.deepEqual(await log(), ['all', '3']);
+  // One that was forgotten is added during the rip: on the way when it comes later on the disc, and otherwise afterwards.
+  const add = (title, when) => async (items) => {
+    await until(() => when(items));
+    await drives.addTitle(items[0].group, title);
+    await assert.rejects(drives.addTitle(items[0].group, title), /already/);
+    const item = [...queue.items.values()].find((i) => i.group === items[0].group && i.title === title);
+    added = item;
+    assert.equal(item.rip, 'waiting');
+    assert.equal(item.selected, true);
+    assert.ok(queue.discs.find([...drives.all.values()][0].print).missing.some((m) => m.title === title));
+  };
+  let added;
+  const started = (n) => (items) => items[n].rip === 'ripping' && items[n].ripped > 0;
+  assert.deepEqual(await rip([0, 1], add(2, started(0))), ['rip 0', 'rip 1']);
+  assert.deepEqual([added.rip, added.season, added.episode, await fs.readFile(queue.stagePath(added), 'utf8')], ['done', 2, 3, 'rip 2']);
+  assert.deepEqual(await log(), ['all']);
+  assert.deepEqual(await rip([1, 2], add(0, started(1))), ['rip 1', 'rip 2']);
+  assert.deepEqual([added.rip, added.episode, await fs.readFile(queue.stagePath(added), 'utf8')], ['done', null, 'rip 0']);
+  assert.deepEqual(await log(), ['all', '0']);
+  // Also while the last title is being finished, and not when the rip is over.
+  assert.deepEqual(await rip([0], add(1, started(0))), ['rip 0']);
+  assert.equal(added.rip, 'done');
+  assert.deepEqual(await log(), ['0', '1']);
+  await assert.rejects(drives.addTitle(added.group, 2), /not being ripped any more/);
+
   // Cancelling one, and one that cannot be saved, do not touch the others.
   assert.deepEqual(await rip([0, 1, 2], async (items) => { await until(() => items[1].rip === 'ripping' && items[1].ripped > 0); await queue.remove(items[1].id); }), ['rip 0', 'removed', 'rip 2']);
   assert.equal((await log())[0], 'all');

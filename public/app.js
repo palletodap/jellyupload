@@ -388,6 +388,7 @@ async function openMenu(groupId, start) {
     const group = state.groups.find((g) => g.id === groupId);
     const item = itemOf(title);
     if (item?.extra && item.status === 'review' && (item.rip !== 'pending' || item.selected)) return extraName(item, `menu-title-${title}`);
+    if (!item && notRipped(group).some((t) => t.index === title)) return ripToo(group, title, () => fields());
     if (!item) return h('span', { className: 'soft' }, state.items.some((i) => i.group === groupId && i.rip && i.rip !== 'pending') || !group ? 'Not ripped, as it was not chosen' : 'Removed from the list');
     if (item.rip === 'pending' && !item.selected) return h('span', { className: 'soft' }, 'Not chosen for ripping');
     if (group?.type !== 'tv') return h('span', { className: 'soft' }, item.rip === 'pending' ? 'Chosen for ripping' : item.status !== 'review' ? 'On its way' : item.rip === 'done' ? 'Ripped' : item.rip === 'failed' ? 'Could not be ripped' : 'Being ripped');
@@ -719,6 +720,16 @@ function footer(group, items) {
     ripping ? h('button', { className: 'danger', onclick: () => stopRipping(group.id) }, 'Stop ripping')
       : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(async () => { await api('POST', `groups/${group.id}/approve`); closeSheet(); }) }, items.length > 1 ? 'Send all' : 'Send'));
 }
+// Titles on a disc that is being ripped, which were not chosen.
+const notRipped = (group) => (group && driveOf(group)?.status === 'ripping' ? (group.titles ?? []).filter((t) => !state.items.some((i) => i.group === group.id && i.title === t.index)) : []);
+const ripToo = (group, title, after = () => {}) => h('button', { type: 'button', id: `rip-too-${title}`, onclick: async () => { await act(async () => { await api('POST', `groups/${group.id}/titles`, { title }); notice(group.type === 'tv' ? 'It is ripped too. Check that the episode is right' : 'It is ripped too, as extra material'); }); after(); } }, 'Rip this one too');
+let leftOpen = false;
+function leftOut(group) {
+  const left = notRipped(group);
+  if (!left.length) return null;
+  return h('details', { className: 'choices-more left-out', open: leftOpen, ontoggle: (e) => { leftOpen = e.target.open; } }, h('summary', {}, 'Titles that were not chosen', h('span', { className: 'soft' }, `: ${left.length}`)),
+    h('ul', {}, left.map((t) => h('li', {}, h('span', { className: 'grow' }, `Title ${t.label ?? t.index + 1}`, h('span', { className: 'soft' }, `, ${t.seconds < 90 ? `${t.seconds} s` : minutes(t.seconds)}`)), ripToo(group, t.index)))));
+}
 const waitingGroups = () => state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
 // What the disc offers that is right from the start most of the time.
 let moreOpen = localStorage.getItem('more') === 'yes';
@@ -812,6 +823,7 @@ function renderCard(group, force) {
     skipRow(group, items),
     h('ul', {}, list.map((i) => (i.status === 'review' ? fileRow(group, i, list.length === 1) : wayItem(i)))),
     shortTitles(group, items),
+    leftOut(group),
     lengthsFit(group, items) && h('p', { className: 'more good' }, icon('check'), 'The lengths fit the episodes'),
     wayRow(group, items),
     (group.way !== 'disc' || !items.some((i) => i.rip === 'pending')) && moreChoices(group, items),
