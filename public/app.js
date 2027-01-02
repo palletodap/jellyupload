@@ -559,6 +559,31 @@ function fileRow(group, item, alone) {
       item.kind === 'video' && item.received === item.size && h('button', { className: 'icon', icon: 'play', title: 'Watch', 'aria-label': 'Watch', onclick: () => openClip(group, item) }),
       !alone && h('button', { className: 'icon', icon: item.rip === 'ripping' ? 'close' : 'trash', title: item.rip === 'ripping' ? 'Cancel' : 'Remove', 'aria-label': `${item.rip === 'ripping' ? 'Cancel' : 'Remove'} ${source}`, onclick: () => act(() => api('DELETE', `items/${item.id}`)) })));
 }
+// Where a title is after it has been approved.
+function wayText(item) {
+  const part = item.status === 'sending' ? item.sent / item.size : item.received < item.size ? item.received / item.size : item.copying?.part ?? null;
+  const text = item.status === 'done' ? `Sent${item.seen ? `. ${seenText[item.seen]}` : ''}`
+    : item.status === 'conflict' ? 'The file already exists on the server'
+      : item.status === 'sending' ? `Sending ${Math.floor(part * 100)}% of ${bytes(item.size)}${speedText(item)}`
+        : item.away ? 'Waiting: connect the disk it is on' : item.received < item.size ? `Receiving ${Math.floor(part * 100)}%` : item.error ? `Tries again by itself: ${item.error}`
+          : copyText(item) ?? (state.drawing === item.id ? 'Making timeline images' : 'Waiting to be sent');
+  return { text, part, tone: item.status === 'done' ? item.seen === 'no' ? 'warn' : 'good' : item.status === 'conflict' || item.error || item.away ? 'warn' : 'soft' };
+}
+// A title that is on its way, or has been sent. It keeps its place among the others, but cannot be changed any more.
+function wayItem(item) {
+  const { text, part, tone } = wayText(item);
+  const about = item.seconds ? `Title ${item.label ?? item.title + 1}, ${minutes(item.seconds)}, ${bytes(item.size)}` : bytes(item.size);
+  const post = (action) => () => act(() => api('POST', `items/${item.id}/${action}`));
+  return h('li', { className: 'file' },
+    h('div', { className: 'grow' },
+      h('p', { className: 'name', title: item.dest }, base(item.dest)),
+      h('p', { className: 'soft' }, `${item.rip ? 'Ripped · ' : ''}${about}`),
+      h('p', { className: tone, id: `way-text-${item.id}` }, text),
+      item.copyFailed && h('p', { className: 'warn' }, `Could not be made playable everywhere, and is sent as it is on the disc: ${item.copyFailed}`),
+      part !== null && h('progress', { id: `way-${item.id}`, max: 1, value: part, 'aria-label': 'Progress' })),
+    h('div', { className: 'buttons' }, compareButton(item), checkButton(item), item.status === 'conflict' && h('button', { type: 'button', onclick: post('overwrite') }, 'Overwrite'), item.status === 'queued' && item.error && h('button', { type: 'button', onclick: post('retry') }, 'Try now'),
+      item.status !== 'done' && h('button', { type: 'button', className: 'icon', icon: 'close', title: 'Cancel', 'aria-label': `Cancel ${base(item.dest)}`, onclick: () => act(() => api('DELETE', `items/${item.id}`)) })));
+}
 function numbering(group, items) {
   if (group.type !== 'tv' || !group.disc || items.length < 2) return null;
   const first = items.find((i) => (i.rip !== 'pending' || i.selected) && !i.extra && i.season !== 0);
@@ -648,6 +673,7 @@ function stopRipping(id) {
       h('button', { onclick: closeDialog }, 'Continue ripping')));
 }
 function footer(group, items) {
+  if (!items.length) return null;
   const pending = items.some((i) => i.rip === 'pending');
   const ripping = ripsNow(items);
   const blocked = !group.match || !state.ready;
@@ -663,10 +689,10 @@ function footer(group, items) {
       ? h('label', { className: 'toggle' }, h('input', { type: 'checkbox', role: 'switch', id: `auto-${group.id}`, checked: group.auto, onchange: (e) => act(() => api('PATCH', `groups/${group.id}`, { auto: e.target.checked })) }), 'Send when ripped')
       : h('button', { className: 'link danger', onclick: () => {
         const ripped = items.filter((i) => i.rip === 'done').length;
-        if (!ripped || confirm(`Delete ${titles(ripped)} already ripped? You will need the disc to rip again.`)) act(() => api('DELETE', `groups/${group.id}`));
-      } }, items.length === 1 ? 'Remove' : 'Remove all'),
+        if (!ripped || confirm(`Delete ${titles(ripped)} already ripped? You will need the disc to rip again.`)) act(async () => { await api('DELETE', `groups/${group.id}`); closeSheet(); });
+      } }, items.length === 1 ? 'Remove' : state.items.some((i) => i.group === group.id && i.status !== 'review') ? 'Remove those not sent' : 'Remove all'),
     ripping ? h('button', { className: 'danger', onclick: () => stopRipping(group.id) }, 'Stop ripping')
-      : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(() => api('POST', `groups/${group.id}/approve`)) }, items.length > 1 ? 'Send all' : 'Send'));
+      : h('button', { className: 'primary', disabled: blocked || items.some((i) => i.rip === 'failed'), onclick: () => act(async () => { await api('POST', `groups/${group.id}/approve`); closeSheet(); }) }, items.length > 1 ? 'Send all' : 'Send'));
 }
 const waitingGroups = () => state.groups.filter((g) => state.items.some((i) => i.group === g.id && i.status === 'review'));
 // What the disc offers that is right from the start most of the time.
@@ -713,11 +739,14 @@ function summary(group, items) {
     text: [`${Math.floor(part * 100)}%`, !at ? (busy ? 'Finding the next title' : 'Waiting for the drive') : all.length > 1 ? `Title ${at} of ${all.length}` : 'Ripping', at > 0 && !all[at - 1].phase && drive?.speed > 0 && `${bytes(drive.speed)}/s`, uploaded, state.drives.length > 1 && drive?.name].filter(Boolean).join(' · ') };
 }
 function renderCard(group, force) {
-  const items = state.items.filter((i) => i.group === group.id && i.status === 'review');
-  const signature = JSON.stringify([group, state.auto.way, state.auto.rules, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size, i.format, i.copying?.phase, i.copyWait, i.copyFailed, i.copy]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
+  const all = state.items.filter((i) => i.group === group.id);
+  const items = all.filter((i) => i.status === 'review');
+  const way = all.filter((i) => i.status !== 'review');
+  const signature = JSON.stringify([group, way.map((i) => [i.id, i.dest, i.status, i.error, i.away, i.seen, i.copy, i.copyFailed, wayText(i).part === null]), state.auto.way, state.auto.rules, state.ready, state.libraries, state.drives.length > 1, driveOf(group)?.name, driveOf(group)?.status, items.map((i) => [i.id, i.dest, i.season, i.episode, i.episodeEnd, i.extra, i.extraName, i.there, i.lang, i.selected, i.rip, i.phase, i.tracks, i.discTracks, i.error, i.readError, i.tiles, state.drawing === i.id, i.received === i.size, i.format, i.copying?.phase, i.copyWait, i.copyFailed, i.copy]), group.type === 'tv' && items.map((i) => episodesOf(group, i.season))]);
   const old = card?.id === group.id ? card : null;
   if (!old) return;
   if (old.el && !force) {
+    for (const i of way) { const { text, part } = wayText(i); const [line, bar] = [$(`way-text-${i.id}`), $(`way-${i.id}`)]; if (line) put(line, text); if (bar && part !== null) bar.value = part; }
     for (const i of items) if (i.copying && $(`copy-${i.id}`)) { $(`copy-${i.id}`).value = i.copying.part; put($(`copy-text-${i.id}`), copyText(i)); }
     for (const i of items) if (i.rip === 'ripping' && $(`rip-${i.id}`)) { $(`rip-${i.id}`).value = i.ripped; const text = $(`rip-text-${i.id}`); if (text) text.textContent = percentOf(i); }
     if (old.signature === signature) return;
@@ -726,7 +755,8 @@ function renderCard(group, force) {
   }
   const m = group.match;
   const shown = shorts.has(group.id) || items.every(isShort) ? items : items.filter((i) => !isShort(i));
-  const main = items.some((i) => i.dest && !i.extra) ? items.filter((i) => !i.extra) : items;
+  const list = all.filter((i) => i.status !== 'review' || shown.includes(i));
+  const main = all.some((i) => i.dest && !i.extra) ? all.filter((i) => !i.extra) : all;
   const dirs = [...new Set(main.filter((i) => i.dest).map((i) => parent(i.dest).join('/')))];
   const folder = !dirs.length ? null : group.type === 'movie' ? tail(dirs[0].split('/'), 2) : dirs.length === 1 ? tail(dirs[0].split('/'), 3) : tail(parent(dirs[0]), 2);
   const el = h('article', { className: 'card' },
@@ -751,11 +781,11 @@ function renderCard(group, force) {
           : !state.libraries.some((l) => l.type === group.type) && h('p', { className: 'pill' }, `Add a library for ${group.type === 'tv' ? 'shows' : 'movies'} under Settings first`),
         group.waits?.length > 0 && h('p', { className: 'pill' }, `Waiting for you. ${group.waits.join('. ')}`),
         group.error && h('p', { className: 'bad' }, group.error)),
-      h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Wrong title?' : 'Find title')),
-    libraryRow(group),
+      items.length > 0 && h('button', { className: m ? '' : 'primary', disabled: group.searching, onclick: () => openFinder(group) }, m ? 'Wrong title?' : 'Find title')),
+    items.length > 0 && libraryRow(group),
     numbering(group, items),
     skipRow(group, items),
-    h('ul', {}, shown.map((i) => fileRow(group, i, shown.length === 1))),
+    h('ul', {}, list.map((i) => (i.status === 'review' ? fileRow(group, i, list.length === 1) : wayItem(i)))),
     shortTitles(group, items),
     lengthsFit(group, items) && h('p', { className: 'more good' }, icon('check'), 'The lengths fit the episodes'),
     wayRow(group, items),
@@ -1167,7 +1197,7 @@ function groupWork(group) {
   const text = busy.length ? busy.join('\n') : wrong ? (wrong.away ? 'Connect the disk it is on' : `Tries again by itself: ${wrong.error}`) : all.map(copyText).find(Boolean) ?? (receiving ? 'Receiving from your browser' : 'Waiting for its turn');
   return workLine({ key: `work-${group.id}`, name: groupName(group), steps, text, tone: wrong && !busy.length ? 'warn' : 'soft', time: sum?.time ? [sum.time, sum.done.toLowerCase()].filter(Boolean).join(', ') : '',
     next: group.disc && open.length ? [makes && !all.every((i) => i.copy || i.copying || i.copyFailed) && 'made playable', yours ? 'waits for you' : 'sent by itself'].filter(Boolean).join(', then ') : '',
-    open: review.length > 0 && (() => openSheet(group.id)), details: (moving.length > 0 || (group.disc && open.length > 0)) && (() => [group.disc && open.length > 0 && h('li', { className: 'flow' }, groupChoices(group, yours, formats)), ...moving.map(transferRow)].filter(Boolean)),
+    open: () => openSheet(group.id), details: (moving.length > 0 || (group.disc && open.length > 0)) && (() => [group.disc && open.length > 0 && h('li', { className: 'flow' }, groupChoices(group, yours, formats)), ...moving.map(transferRow)].filter(Boolean)),
     look: [moving, state.drawing, moving.length && state.speed, yours, group.careful, formats.map((i) => i.format)] });
 }
 const INNER = { turn: 0, fetching: 0, fetched: 0, reading: 0.02, subtitles: 0.05, checking: 0.12, converting: 0.15, comparing: 0.92 };
@@ -1266,7 +1296,7 @@ function clearDone() {
 // --- The window for one disc, or for files that were added ---
 function openSheet(id) {
   const group = state.groups.find((g) => g.id === id);
-  if (!group || !groupItems(group).length) return;
+  if (!group) return;
   card = null;
   $('sheet-body').replaceChildren();
   card = { id, el: null, signature: null };
@@ -1378,7 +1408,7 @@ function render() {
   if (view === 'home') renderHome(needs);
   if (view === 'add') { renderDrives(); renderAuto(); renderServer(); }
   if (view === 'library') renderLibrary();
-  if (card) { const group = waitingGroups().find((g) => g.id === card.id); if (group) renderCard(group); else closeSheet(); }
+  if (card) { const group = state.groups.find((g) => g.id === card.id); if (group) renderCard(group); else closeSheet(); }
   if (listing && listing.look !== listLook(listing.kind)) openList(listing.kind, listing.key);
 }
 let offline = false;
