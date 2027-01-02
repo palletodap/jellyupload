@@ -13,6 +13,7 @@ import { kindOf } from './parse.js';
 import { doubtful, language, languageList } from './tracks.js';
 import { fromSrt, pictures, readable, readSubtitles, sameText, toVtt, write } from './ocr.js';
 import { readLibrary } from './library.js';
+import { folderOf, fromNote, isNote, notePath, toNote } from './originals.js';
 import { Speed } from './speed.js';
 import { createTarget, fetchFile, sendFile } from './target.js';
 import { readJson, writeJson } from './settings.js';
@@ -176,7 +177,8 @@ export class Reformat {
     this.gain = saved?.gain?.machine === MACHINE ? saved.gain : null;
     if (this.gain && this.gain.times < WORTH) this.atOnce = Math.min(1, atOnce);
     this.moved = saved?.moved ?? {}; // how fast files were fetched and sent the last time, in bytes per second
-    this.originals = saved?.originals ?? []; // those that a copy took the place of, and where they are now
+    this.originals = saved?.originals ?? []; // those that a copy took the place of, and where they are now. `note` is the size of the note about it in the library
+    Object.assign(this, { sharing: null, shareAt: 0, sharedAt: 0 });
     for (const job of this.jobs) {
       if (job.reread) job.reread = 'waiting';
       if (job.status === 'sending') this.back(job, 'outbox');
@@ -266,6 +268,59 @@ export class Reformat {
     const target = createTarget({ ...this.settings.values }, (hostKey) => { this.settings.values.hostKey = hostKey; this.settings.save(); });
     try { await this.queue.moveFolders(target); return await work(target); } finally { target.close(); }
   }
+  // One that is being moved has no note yet.
+  moving(o) { return this.swapping || this.jobs.some((j) => j.id === o.id && ['outbox', 'sending'].includes(j.status)); }
+  // The notes in the libraries and the list here are made alike: another JellyMaker may have replaced, put back or deleted some.
+  syncOriginals() {
+    this.sharing ??= this.withTarget(async (target) => {
+      for (const { path } of this.libraries()) await this.syncIn(target, path);
+    }).then(() => { this.sharedAt = Date.now(); }, (e) => { if (!this.closing) console.error(`The list of originals could not be shared: ${e.message}`); })
+      .finally(() => { this.sharing = null; this.shareAt = Date.now() + 600000; if (!this.closing) this.save(); });
+    return this.sharing;
+  }
+  async syncIn(target, root) {
+    const gone = (e) => { if (e.code === 'ENOENT' || e.code === 2) return { files: [] }; throw e; };
+    const notes = new Map((await target.look(folderOf(root)).catch(gone)).files.filter((f) => isNote(f.name) && f.size < 1e6).map((f) => [f.name.slice(0, -5), f.size]));
+    const todo = [...new Set([...notes.keys(), ...this.originals.filter((o) => o.root === root).map((o) => o.id)])];
+    const one = async (id) => {
+      const known = this.originals.find((o) => o.id === id);
+      if (known && (known.root !== root || this.moving(known))) return;
+      const size = notes.get(id);
+      if (known?.note && known.note === size) return;
+      if (size !== undefined && (!known || known.note)) {
+        const found = fromNote(root, id, await readText(target, posix.join(folderOf(root), `${id}.json`), size));
+        if (!found) return;
+        if (known) { Object.assign(known, { files: found.files, copy: found.copy, note: size }); return; }
+        if ((await target.size(found.kept)) === null) { await target.remove(notePath(found)); return; }
+        if (this.closing || this.originals.some((o) => o.id === id)) return;
+        this.originals.push({ ...found, note: size });
+        if (!found.files.includes(found.path)) this.queue.forget(found.path); // the video has another name now
+        return;
+      }
+      if ((await target.size(known.kept)) === null) {
+        if (!known.note || !this.originals.includes(known) || this.moving(known)) return;
+        // It was put back or deleted from another JellyMaker.
+        const back = (await target.size(known.path)) === known.size;
+        this.originals = this.originals.filter((o) => o !== known);
+        const job = back && this.jobs.find((j) => j.id === id && j.status === 'sent' && !j.reread);
+        if (job) { this.jobs = this.jobs.filter((j) => j !== job); await fs.rm(job.folder, { recursive: true, force: true }); }
+        return;
+      }
+      if (this.closing || this.moving(known) || !this.originals.includes(known)) return;
+      const text = Buffer.from(toNote(known));
+      const file = await target.open(notePath(known), false);
+      try { await file.write(text, 0); } finally { await file.close(); }
+      known.note = text.length;
+    };
+    await Promise.all(Array.from({ length: 6 }, async () => { while (todo.length && !this.closing) await one(todo.shift()); }));
+  }
+  // It has been changed here, so its note is written again.
+  noteAgain(o) { o.note = null; this.shareAt = 0; }
+  // For the page. What is known here is shown when the library cannot be reached at once.
+  async listOriginals() {
+    await Promise.race([this.syncOriginals(), new Promise((resolve) => { setTimeout(resolve, 8000).unref(); })]);
+    return this.originals;
+  }
   async list(path) {
     if (!path) return { path: null, dirs: this.libraries().map((l) => ({ name: l.name, path: l.path })), files: [] };
     const { path: at, library } = this.allowed(path);
@@ -290,6 +345,7 @@ export class Reformat {
   async overview(path, fresh) {
     const { path: root, library } = this.allowed(path);
     if (root !== library.path) throw new HttpError(400, 'Choose a library');
+    if (Date.now() - this.sharedAt > 60000) this.syncOriginals();
     let known = this.seen.get(root);
     if (!known || fresh || known.at <= (this.queue.changedAt ?? 0) || Date.now() - known.at > 600000) {
       const at = Date.now();
@@ -405,6 +461,7 @@ export class Reformat {
   pump() {
     if (this.closing) return;
     const now = Date.now();
+    if (now >= this.shareAt && !this.sharing && this.libraries().length && (!this.sharedAt || this.originals.some((o) => !o.note && !this.moving(o)))) this.syncOriginals();
     const out = !this.sending && this.jobs.find((j) => j.status === 'outbox' && (j.again ?? 0) <= now);
     if (out) this.sending = this.turn(() => (out.status === 'outbox' && this.jobs.includes(out) ? this.send(out) : null)).catch((e) => console.error(e)).finally(() => { this.sending = null; this.save(); this.pump(); });
     while (this.busy < this.atOnce && this.startOne(now));
@@ -902,7 +959,7 @@ export class Reformat {
       job.sent = [...video, ...files.map((f) => f.to)];
     });
     const original = this.originals.find((o) => o.id === job.id);
-    if (original) original.files = job.sent;
+    if (original) { original.files = job.sent; this.noteAgain(original); }
     this.queue.changed(job.root);
   }
   async stopReading(jobs) {
@@ -1059,6 +1116,7 @@ export class Reformat {
       await target.mkdirp(posix.dirname(kept));
       job.moved = true;
       this.originals.push({ id: job.id, name: job.name, path: job.path, kept, size: job.size, copy: job.after.size, root: job.root, files: this.files(job).map((f) => f.to), at: Date.now() });
+      this.shareAt = 0;
       this.save(); // before it is done, so that it is never lost
       try { await target.rename(job.path, kept); } catch (e) { if ((await target.size(job.path).catch(() => null)) !== null) this.unmoved(job); throw e; }
     }
@@ -1113,6 +1171,7 @@ export class Reformat {
       if (there !== null) await target.remove(o.path);
       await target.rename(o.kept, o.path);
       for (const f of o.files) if (f !== o.path && (await target.size(f)) !== null) await target.remove(f);
+      await target.remove(notePath(o)).catch(() => {}); // or it is removed when it is seen that the original is gone
     });
     this.originals = this.originals.filter((x) => x !== o);
     const job = this.jobs.find((j) => j.id === id);
@@ -1187,7 +1246,7 @@ export class Reformat {
       const lists = [...this.jobs.filter((j) => j.status === 'sent').map((j) => [j.subs, this.files(j).slice(1)]), ...[...this.queue.items.values()].filter((i) => i.status === 'done' && i.copy).map((i) => [i.copy.subs, this.queue.textsOf(i)])];
       for (const [subs, files] of lists) for (const f of files) if (gone.has(f.to)) for (const s of subs) if (s.file === f.from) Object.assign(s, { gone: true, checked: true });
       for (const j of this.jobs) if (j.sent) j.sent = j.sent.filter((p) => !gone.has(p));
-      for (const o of this.originals) o.files = o.files.filter((p) => !gone.has(p));
+      for (const o of this.originals) if (o.files.some((p) => gone.has(p))) { o.files = o.files.filter((p) => !gone.has(p)); this.noteAgain(o); }
       for (const root of new Set([...gone].map((p) => this.allowed(p).library.path))) this.queue.changed(root);
       this.save();
       if (gone.size) this.queue.save();
@@ -1201,6 +1260,7 @@ export class Reformat {
       for (const o of mine) {
         if ((await target.size(o.files[0])) !== o.copy) { kept.push(o.name); continue; }
         if ((await target.size(o.kept)) !== null) await target.remove(o.kept);
+        await target.remove(notePath(o)).catch(() => {});
         this.originals = this.originals.filter((x) => x !== o);
         this.save();
       }
@@ -1230,7 +1290,7 @@ export class Reformat {
     this.closing = true;
     clearInterval(this.timer);
     for (const a of this.aborts.values()) a.abort();
-    await Promise.all([...this.running.values(), this.fetching, this.sending]);
+    await Promise.all([...this.running.values(), this.fetching, this.sending, this.sharing && Promise.race([this.sharing, new Promise((resolve) => { setTimeout(resolve, 2000); })])]);
     this.save();
   }
 }

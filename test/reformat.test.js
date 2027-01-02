@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -288,6 +288,77 @@ test('a copy for browsers', { skip: missing }, async () => {
   assert.deepEqual([existsSync(kept), again.originals], [false, []]);
   await again.close();
   await queue.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('every JellyMaker knows the originals that were replaced', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jellymaker-'));
+  const open = (name, path) => {
+    const dataDir = join(dir, name);
+    mkdirSync(dataDir, { recursive: true });
+    const settings = new Settings(join(dataDir, 'settings.json'));
+    settings.update(settings.merge({ storage: 'local', libraries: [{ type: 'movie', name: 'Film', path }] }));
+    const queue = new Queue({ dataDir, settings });
+    return { queue, r: new Reformat({ dataDir, settings, queue }) };
+  };
+  const end = async ({ queue, r }) => { await r.close(); await queue.close(); };
+  const root = join(dir, 'movies');
+  symlinkSync(root, join(dir, 'box')); // the same library, reached in another way
+  const put = (name, text) => { mkdirSync(join(root, name, '..'), { recursive: true }); writeFileSync(join(root, name), text); };
+  const original = (id, film) => {
+    put(`.jellymaker/originals/${film}/${film}.mkv`, 'the original');
+    put(`${film}/${film}.mp4`, 'copy');
+    put(`${film}/${film}.da.srt`, 'text');
+    return { id, name: `${film}.mkv`, path: join(root, film, `${film}.mkv`), kept: join(root, '.jellymaker/originals', film, `${film}.mkv`), size: 12, copy: 4, root, files: [join(root, film, `${film}.mp4`), join(root, film, `${film}.da.srt`)], at: 5 };
+  };
+  const note = (id) => join(root, '.jellymaker/originals', `${id}.json`);
+  // A list from before there were notes.
+  mkdirSync(join(dir, 'a'));
+  writeFileSync(join(dir, 'a/reformat.json'), JSON.stringify({ jobs: [], originals: [original('one', 'Alf'), original('two', 'Bo'), original('three', 'Cy')] }));
+  const a = open('a', root);
+  await a.r.syncOriginals();
+  assert.deepEqual(['one', 'two', 'three'].map((id) => existsSync(note(id))), [true, true, true]);
+  const b = open('b', join(dir, 'box'));
+  const ids = async ({ r }) => { await r.syncOriginals(); await r.syncOriginals(); return r.originals.map((o) => o.id).sort(); };
+  assert.deepEqual(await ids(b), ['one', 'three', 'two']);
+  assert.deepEqual(b.r.originals.find((o) => o.id === 'one').files, [join(dir, 'box/Alf/Alf.mp4'), join(dir, 'box/Alf/Alf.da.srt')]);
+  // Put back and deleted in one is seen in the other, and its job with the copy is gone too.
+  a.r.jobs.push({ id: 'one', status: 'sent', folder: join(dir, 'none'), subs: [], sent: [] }, { id: 'two', status: 'sent', folder: join(dir, 'none'), subs: [], sent: [] });
+  await b.r.restore('one');
+  assert.deepEqual(readdirSync(join(root, 'Alf')), ['Alf.mkv']);
+  assert.deepEqual(await b.r.deleteOriginals(['two']), { deleted: 1, kept: [] });
+  assert.deepEqual([await ids(a), a.r.jobs.map((j) => j.id)], [['three'], ['two']]);
+  assert.deepEqual([existsSync(note('one')), existsSync(note('two'))], [false, false]);
+  // What changes in one changes in the other.
+  const three = a.r.originals[0];
+  three.files.pop();
+  a.r.noteAgain(three);
+  await ids(a);
+  await ids(b);
+  assert.equal(b.r.originals[0].files.length, 1);
+  // One that is being moved waits. A lost note is written again.
+  rmSync(note('three'));
+  a.r.jobs.push({ id: 'three', status: 'sending' });
+  await ids(a);
+  assert.equal(existsSync(note('three')), false);
+  a.r.jobs.pop();
+  await ids(a);
+  assert.equal(existsSync(note('three')), true);
+  // A note about a file that is gone is removed, and one that leads out of the library is not used.
+  put('.jellymaker/originals/gone.json', readFileSync(note('three'), 'utf8').replaceAll('Cy', 'Di'));
+  put('.jellymaker/originals/bad.json', readFileSync(note('three'), 'utf8').replaceAll('Cy/', '../'));
+  put('.jellymaker/originals/half.json', '{"name":');
+  assert.deepEqual(await ids(b), ['three']);
+  assert.deepEqual([existsSync(note('gone')), existsSync(note('bad'))], [false, true]);
+  // Installed again, with nothing left from before.
+  await end(a);
+  rmSync(join(dir, 'a'), { recursive: true });
+  const c = open('a', root);
+  assert.deepEqual((await c.r.listOriginals()).map((o) => o.name), ['Cy.mkv']);
+  await c.r.restore('three');
+  assert.equal(readFileSync(join(root, 'Cy/Cy.mkv'), 'utf8'), 'the original');
+  await end(b);
+  await end(c);
   rmSync(dir, { recursive: true });
 });
 

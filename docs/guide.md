@@ -291,7 +291,7 @@ If you kept both, you can press **Details** and **Replace the original** later, 
 
 <img src="compare.png" width="700" alt="The original and the copy on top of each other, with a line between them">
 
-**Originals that were replaced** are listed under **Library**. Press **See them** to put one back, which deletes the copy, or to delete them all for good when you are happy with the copies. An original is not deleted if its copy is not there any more.
+**Originals that were replaced** are listed under **Library**. Press **See them** to put one back, which deletes the copy, or to delete them all for good when you are happy with the copies. An original is not deleted if its copy is not there any more. A small note about each original is kept next to them in the library. So the list is the same in every JellyMaker that uses the same library folder, and it is back if you install JellyMaker again.
 
 - Jellyfin has to scan the library before it shows the change. JellyMaker asks it to, when it is set up under **Settings, Jellyfin**.
 - Jellyfin remembers what you have watched when it knows the TMDB or TVDB number of the title. Without a number, the copy is shown as not watched.

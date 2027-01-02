@@ -224,7 +224,7 @@ export function createApp({ dataDir, tmdbBase, retryMs, makemkv, pollMs, hardwar
         const [job, n, sub] = ['job', 'n', 'sub'].map((k) => url.searchParams.get(k));
         if (id === 'poster') return poster(url.searchParams.get('id'), res);
         if (id === 'overview') return reformat.overview(url.searchParams.get('path'), url.searchParams.has('fresh'));
-        if (id === 'originals') return reformat.originals;
+        if (id === 'originals') return reformat.listOriginals();
         if (id === 'details') return reformat.details(job);
         if (id === 'video') return sendVideo(reformat.video(job), req, res);
         if (id === 'compare') return sendVideo(reformat.clip(job, Number(n)), req, res);
